@@ -355,12 +355,13 @@ are. The code is in `hud/`, apart from the diff viewer.
 ### From Claude: skeleton view
 
 The *skeleton* tickbox (key `n`) swaps the diff for its table of contents:
-every public name the range adds, grouped by file, with its signature and the
-first paragraph of its docstring. A name with no docstring shows *No
-docstring.* in amber with an amber rule, so the view doubles as a docs check;
-*only undocumented* leaves just the gaps. Clicking a name shows the diff at its definition. The
-skeleton is for the same range as the diff, and *hide tests* takes the test
-files out of both. It rides in the URL as `skeleton=1`.
+every public name the range adds, grouped by file, as signatures only. A name
+with no docstring has an amber rule, so the view doubles as a docs check.
+*show docstrings* adds the first paragraph of each name's docstring under it,
+and *No docstring.* in amber where there is none; the browser remembers the
+choice, and it rides in the URL as `docs=1`. Clicking a name shows the diff at
+its definition. The skeleton is for the same range as the diff, and *hide
+tests* takes the test files out of both. It rides in the URL as `skeleton=1`.
 
 Public means a Python `def` or `class` with no leading `_`, at module level or
 in a public class (a function nested in a function is a local), a TypeScript

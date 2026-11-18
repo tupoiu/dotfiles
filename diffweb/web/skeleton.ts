@@ -50,24 +50,25 @@ export function docHtml(doc: string): string {
   return esc(doc).replace(/\[?`([^`]+)`\]?/g, "<code>$1</code>");
 }
 
-export function skeletonHtml(data: SkeletonResponse): string {
+// `docs`: whether the "show docstrings" box starts ticked. The docstrings are
+// always drawn; the box shows or hides them with a class on the view.
+export function skeletonHtml(data: SkeletonResponse, docs = false): string {
   const missing = data.names - data.documented;
   const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
   const head =
     `<div class="skel-head"><span>${plural(data.names, "public name")} added` +
     ` · ${missing} without a docstring</span>` +
-    `<label class="chk"><input type="checkbox" id="skel-undoc"> only undocumented</label></div>`;
+    `<label class="chk"><input type="checkbox" id="skel-docs"${docs ? " checked" : ""}> show docstrings</label></div>`;
   if (!data.files.length) return head + `<p class="skel-empty">This range adds no public names.</p>`;
   const groups = data.files.map((f) => {
-    const allDoc = !f.error && f.documented === f.names.length;
     const items = f.names.map((n) =>
       `<div class="skel-item${n.doc ? "" : " nodoc"}">` +
       `<a class="sg" href="#" data-path="${esc(f.path)}" data-line="${n.line}"` +
       ` title="Go to ${esc(n.qual)} in the diff (line ${n.line})">${signatureHtml(n)}</a>` +
       `<div class="doc">${n.doc ? docHtml(n.doc) : "No docstring."}</div></div>`,
     );
-    if (f.error) items.push(`<div class="skel-item nodoc"><div class="doc">${esc(f.error)}</div></div>`);
-    return `<section class="skel-group${allDoc ? " all-doc" : ""}">` +
+    if (f.error) items.push(`<div class="skel-item nodoc"><div class="doc err">${esc(f.error)}</div></div>`);
+    return `<section class="skel-group">` +
       `<div class="skel-file">${esc(f.path)}</div>` +
       items.join("") + `</section>`;
   });

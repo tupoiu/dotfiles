@@ -247,6 +247,7 @@ function syncUrl(): void {
   if ($trueDiff.checked) q.set("remerge", "0");
   if ($hideTests?.checked) q.set("tests", "0");
   if ($skeletonBox.checked) q.set("skeleton", "1");
+  if ($skeleton.classList.contains("show-docs")) q.set("docs", "1");
   if (scope) q.set("scope", scope);
   history.replaceState(null, "", `${location.pathname}?${q}`);
 }
@@ -908,6 +909,14 @@ let skeletonFor = "";  // the range the drawn skeleton is for; "" when stale
 let skeletonGen = 0;
 $skeletonBox.checked = params.get("skeleton") === "1";
 
+// Docstrings under each name, or signatures only (the default): a compact
+// table of contents. The URL's docs= wins over what this browser last chose.
+const DOCS_KEY = "diffweb.skeleton-docs";
+let docsOn = false;
+try { docsOn = localStorage.getItem(DOCS_KEY) === "1"; } catch { /* private mode */ }
+if (params.has("docs")) docsOn = params.get("docs") === "1";
+$skeleton.classList.toggle("show-docs", docsOn);
+
 function showSkeleton(on: boolean): void {
   $skeletonBox.checked = on;
   $diff.hidden = on;
@@ -932,16 +941,17 @@ async function renderSkeleton(): Promise<void> {
     $skeleton.innerHTML = `<span class="warn">${esc(data.error ?? `loading skeleton failed (${r.status})`)}</span>`;
     return;
   }
-  const onlyUndoc = $skeleton.classList.contains("only-undoc");
-  $skeleton.innerHTML = skeletonHtml(data);
-  byId<HTMLInputElement>("skel-undoc").checked = onlyUndoc;
+  $skeleton.innerHTML = skeletonHtml(data, $skeleton.classList.contains("show-docs"));
   skeletonFor = want;
 }
 
 $skeletonBox.addEventListener("change", () => toggleSkeleton($skeletonBox.checked));
 $skeleton.addEventListener("change", (e) => {
   const box = e.target as HTMLInputElement;
-  if (box.id === "skel-undoc") $skeleton.classList.toggle("only-undoc", box.checked);
+  if (box.id !== "skel-docs") return;
+  $skeleton.classList.toggle("show-docs", box.checked);
+  try { localStorage.setItem(DOCS_KEY, box.checked ? "1" : "0"); } catch { /* private mode */ }
+  syncUrl();
 });
 $skeleton.addEventListener("click", (e) => {
   const link = (e.target as Element).closest<HTMLElement>("a.sg");

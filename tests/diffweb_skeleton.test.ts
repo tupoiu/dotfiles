@@ -31,13 +31,22 @@ test("a Rust method shows its impl type", () => {
   expect(html).toContain('<span class="k">fn</span> <span class="owner">Backend::</span><span class="nm">new</span>() -&gt; Self');
 });
 
-test("a name with no docstring is flagged, and a fully documented file can hide", () => {
+test("a name with no docstring is flagged, with its docstring line ready to show", () => {
   const html = skeletonHtml(data);
   expect(html).toContain('<div class="skel-item nodoc">');
-  expect(html).toContain("No docstring.");
-  expect(html).not.toContain("all-doc");
-  const done = skeletonHtml({ ...data, documented: 2, files: [{ ...data.files[0]!, documented: 2 }] });
-  expect(done).toContain('class="skel-group all-doc"');
+  expect(html).toContain('<div class="doc">No docstring.</div>');
+  expect(html).toContain('<div class="doc">Mute <code>pr</code>.</div>');
+  expect(html).not.toContain("only undocumented");
+});
+
+test("the show docstrings box starts as asked, off by default", () => {
+  expect(skeletonHtml(data)).toContain('<input type="checkbox" id="skel-docs"> show docstrings');
+  expect(skeletonHtml(data, true)).toContain('<input type="checkbox" id="skel-docs" checked> show docstrings');
+});
+
+test("a file that cannot be read says so whether or not docstrings show", () => {
+  const html = skeletonHtml({ names: 0, documented: 0, files: [{ path: "m.py", documented: 0, error: "SyntaxError: line 1", names: [] }] });
+  expect(html).toContain('<div class="doc err">SyntaxError: line 1</div>');
 });
 
 test("docstrings draw backticks as code and escape everything else", () => {

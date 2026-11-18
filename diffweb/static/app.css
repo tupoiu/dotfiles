@@ -433,7 +433,12 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .skel-item .doc code { font-size: 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
 .skel-item.nodoc { border-left-color: var(--warn); }
 .skel-item.nodoc .doc { color: var(--warn); font-style: italic; }
-.only-undoc .skel-item:not(.nodoc), .only-undoc .skel-group.all-doc { display: none; }
+/* Without "show docstrings", signatures only: a compact table of contents.
+   The amber rule still marks a name with no docstring. */
+#skeleton-view:not(.show-docs) .skel-item .doc:not(.err) { display: none; }
+#skeleton-view:not(.show-docs) .skel { gap: 10px; }
+#skeleton-view:not(.show-docs) .skel-group { gap: 2px; }
+#skeleton-view:not(.show-docs) .skel-item { padding: 1px 12px; }
 /* A definition jumped to from the skeleton, for a moment. */
 tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--accent) 18%, transparent); }
 
