@@ -2,7 +2,7 @@
 // the first paint, a poll and the refresh button all share one renderer.
 // Text from GitHub (titles, logins) only ever goes in through textContent.
 
-export {};
+import { age } from "../age.ts";
 
 interface Worktree {
   id: string;
@@ -82,21 +82,6 @@ let details: Record<string, Detail> = {};
 let checks: Record<string, Check> = {};
 let muted = new Map<string, number>();
 let lastPoll = 0;
-
-function age(seconds: number): string {
-  seconds = Math.max(0, seconds);
-  const steps: [limit: number, divisor: number, suffix: string][] = [
-    [60, 1, "s"],
-    [3600, 60, "m"],
-    [86400, 3600, "h"],
-    [7 * 86400, 86400, "d"],
-    [365 * 86400, 7 * 86400, "w"],
-  ];
-  for (const [limit, divisor, suffix] of steps) {
-    if (seconds < limit) return `${Math.floor(seconds / divisor)}${suffix}`;
-  }
-  return `${Math.floor(seconds / (365 * 86400))}y`;
-}
 
 function since(at: number | null): string {
   return at === null ? "?" : age(Date.now() / 1000 - at);

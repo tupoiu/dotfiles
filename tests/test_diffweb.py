@@ -84,6 +84,7 @@ def config(world: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPat
                 "roots": [f"{world['root']}/proj", f"{world['root']}/proj.*"],
                 "state_db": str(tmp_path / "state.db"),
                 "profile_log": str(tmp_path / "profiles.jsonl"),
+                "pr_cache": str(tmp_path / "prs"),
                 "features": {"structural": False, "reviewed_state": True, "live_reload": True},
             }
         )

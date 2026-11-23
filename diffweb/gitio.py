@@ -39,13 +39,16 @@ class GitError(RuntimeError):
     pass
 
 
-def run_git(cwd: str | os.PathLike[str], *args: str, env: dict[str, str] | None = None) -> str:
+def run_git(
+    cwd: str | os.PathLike[str], *args: str, env: dict[str, str] | None = None, timeout: float | None = None
+) -> str:
     proc = subprocess.run(
         ["git", *args],
         cwd=str(cwd),
         capture_output=True,
         text=True,
         env={**os.environ, **(env or {})},
+        timeout=timeout,
     )
     if proc.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
@@ -89,10 +92,16 @@ class Worktree:
     path: str
     name: str
     branch: str
+    # A pull request is read like a worktree that has no working tree: its
+    # commits are in a bare repo diffweb owns (see prs.py). These four say so.
+    key: str = ""       # its id, when the path alone does not name it
+    head: str = "HEAD"  # the ref its commits end at
+    base: str = ""      # the ref it is diffed against, when that is a given
+    live: bool = True   # has a working tree and an index
 
     @property
     def id(self) -> str:
-        return hashlib.sha1(self.path.encode()).hexdigest()[:12]
+        return self.key or hashlib.sha1(self.path.encode()).hexdigest()[:12]
 
 
 def _is_git_dir(p: Path) -> bool:
@@ -308,6 +317,25 @@ def commits(path: str, start: str, end: str = "HEAD", limit: int = 500) -> list[
             }
         )
     return rows
+
+
+_INSERTIONS = re.compile(r"(\d+) insertion")
+_DELETIONS = re.compile(r"(\d+) deletion")
+
+
+def commit_stats(path: str, start: str, end: str, limit: int = 500) -> dict[str, tuple[int, int]]:
+    """Lines added and removed by each commit in start..end, keyed on its sha.
+
+    A merge commit has no diff of its own here, so it counts as nothing.
+    """
+    start_sha, end_sha = resolve_ref(path, start), resolve_ref(path, end)
+    out = _try_git(path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", f"{start_sha}..{end_sha}") or ""
+    stats: dict[str, tuple[int, int]] = {}
+    for chunk in out.split("\x1e")[1:]:
+        sha, _, rest = chunk.partition("\n")
+        added, removed = _INSERTIONS.search(rest), _DELETIONS.search(rest)
+        stats[sha.strip()] = (int(added.group(1)) if added else 0, int(removed.group(1)) if removed else 0)
+    return stats
 
 
 def _diff_args(start: str, end: str) -> list[str]:

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Pull request &middot; diffweb{% endblock %}
+{% block content %}
+<div class="landing">
+  <h1><label for="pr-url">Open a pull request</label></h1>
+  <form class="pr-form" action="/pr" method="get">
+    <input class="pr-url big" id="pr-url" name="url" type="text" value="{{ url }}"
+           placeholder="https://github.com/owner/repo/pull/123" autocomplete="off" spellcheck="false" autofocus>
+    <button type="submit" class="btn big">Show diff</button>
+  </form>
+  {% if error %}<p class="pr-error" id="pr-error">{{ error }}</p>{% endif %}
+  <p class="hint">Also takes <code>owner/repo#123</code>. Read with <code>gh</code>; nothing is checked out or written to your worktrees.</p>
+
+  {# Filled by the page from /api/pr, so the box above paints at once. #}
+  <section class="hud-section" id="recent" hidden>
+    <h2>Recently opened <span class="hud-count" id="count-recent"></span></h2>
+    <div id="section-recent"></div>
+  </section>
+  <section class="hud-section" id="review" hidden>
+    <h2>Waiting for my review <span class="hud-count" id="count-review"></span></h2>
+    <div id="section-review"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('dist/pr-landing.js') }}"></script>{% endblock %}

@@ -179,6 +179,7 @@ def write_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: Path 
         "roots": [str(tmp_path / "widgets")],
         "state_db": str(tmp_path / "state.db"),
         "profile_log": str(tmp_path / "profiles.jsonl"),
+        "pr_cache": str(tmp_path / "prs"),
         "features": {"live_reload": False, "pr_links": False},
         "tools": {"gh_path": str(fake_gh or tmp_path / "no-gh")},
         "hud": {"repos": ["acme/widgets", "acme/gears"]},

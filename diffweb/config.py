@@ -163,6 +163,9 @@ class DiffwebConfig(BaseModel):
     profile_log: str = "~/.local/state/diffweb/profiles.jsonl"
     # Older profiles are dropped so the log cannot grow without bound.
     profile_keep: int = 500
+    # Where the PR page keeps the commits it fetches: one bare repo per GitHub
+    # repo. Safe to delete; the next visit fetches again.
+    pr_cache: str = "~/.cache/diffweb/prs"
 
     def hud_enabled(self) -> bool:
         if self.features.hud is None:
@@ -174,6 +177,9 @@ class DiffwebConfig(BaseModel):
 
     def state_db_path(self) -> Path:
         return Path(os.path.expanduser(self.state_db))
+
+    def pr_cache_path(self) -> Path:
+        return Path(os.path.expanduser(self.pr_cache))
 
     def profile_log_path(self) -> Path:
         return Path(os.path.expanduser(self.profile_log))

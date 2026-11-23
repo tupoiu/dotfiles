@@ -149,6 +149,13 @@ def overview(state: State, config: DiffwebConfig, mode: Mode = "cached", today: 
     return result
 
 
+def stored_overview(state: State, config: DiffwebConfig, today: date | None = None) -> dict[str, Any] | None:
+    """The overview as last stored, or None. Never asks GitHub, so it is quick."""
+    scope, _ = _overview_scope(config, today or date.today())
+    found = _stored(state, "hud:overview", scope)
+    return found[0] if found else None
+
+
 # The page offers an hour and a day. Anything up to a week is allowed, so a
 # third button needs no server change.
 MAX_MUTE_SECONDS = 7 * 24 * 3600

@@ -15,6 +15,7 @@ const KEYS: [key: string, does: string][] = [
   ["n", "skeleton: the public names the range adds"],
   ["m", "show or hide the map of where the change is"],
   ["g / G", "first / last file"],
+  ...(document.getElementById("rail-toggle") ? [["b", "hide or show the rail"] as [string, string]] : []),
   ["?", "this help"],
 ];
 
@@ -126,6 +127,12 @@ document.addEventListener("keydown", (e) => {
     case "t": if (!toggleCheckbox("hide-tests")) return; break;
     case "n": toggleCheckbox("skeleton"); break;
     case "m": toggleCheckbox("show-map"); break;
+    case "b": {
+      const rail = document.getElementById("rail-toggle");
+      if (!rail) return;
+      rail.click();
+      break;
+    }
     case "?": helpOverlay(); break;
     default: return;
   }

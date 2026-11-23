@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS cache (
     payload    TEXT NOT NULL, -- JSON
     checked_at REAL NOT NULL  -- unix time
 );
+CREATE TABLE IF NOT EXISTS pr_views (
+    pr         TEXT PRIMARY KEY,  -- prs.PrRef.id
+    payload    TEXT NOT NULL,     -- JSON: what gh said about the PR
+    checked_at REAL NOT NULL,     -- when gh was last asked
+    opened_at  REAL NOT NULL,     -- when the PR page last showed it; 0 before it has
+    seen_head  TEXT,              -- the head commit the page last showed
+    prev_head  TEXT               -- the head at the end of the look before this one
+);
 CREATE TABLE IF NOT EXISTS hud_mutes (
     pr_id TEXT PRIMARY KEY,   -- GitHub's node id
     until REAL NOT NULL       -- unix time
@@ -140,6 +148,41 @@ class State:
     def unmute_hud_pr(self, pr_id: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM hud_mutes WHERE pr_id = ?", (pr_id,))
+            self._conn.commit()
+
+    def pr_view(self, pr: str) -> dict | None:
+        """What is stored about a PR the PR page has opened, or None."""
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM pr_views WHERE pr = ?", (pr,)).fetchone()
+        return self._pr_view(row) if row else None
+
+    @staticmethod
+    def _pr_view(row: sqlite3.Row) -> dict:
+        return {**dict(row), "payload": json.loads(row["payload"])}
+
+    def pr_views(self, limit: int) -> list[dict]:
+        """The PRs the page has shown, the latest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM pr_views WHERE opened_at > 0 ORDER BY opened_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._pr_view(r) for r in rows]
+
+    def save_pr_view(self, pr: str, payload: dict, checked_at: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO pr_views (pr, payload, checked_at, opened_at) VALUES (?, ?, ?, 0) "
+                "ON CONFLICT(pr) DO UPDATE SET payload = excluded.payload, checked_at = excluded.checked_at",
+                (pr, json.dumps(payload), checked_at),
+            )
+            self._conn.commit()
+
+    def set_pr_seen(self, pr: str, seen_head: str, prev_head: str | None, opened_at: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE pr_views SET seen_head = ?, prev_head = ?, opened_at = ? WHERE pr = ?",
+                (seen_head, prev_head, opened_at, pr),
+            )
             self._conn.commit()
 
     def reviewed(self, worktree: str) -> dict[str, str]:

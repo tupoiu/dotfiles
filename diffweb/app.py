@@ -24,7 +24,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import forge, gitio, profiling, projects, rust_tests, skeleton
+from . import forge, gitio, profiling, projects, prs, rust_tests, skeleton
 from .config import DiffwebConfig, load_config
 from .gitio import INDEX, UPSTREAM, WORKTREE, Worktree
 from .hud import routes as hud_routes
@@ -40,6 +40,12 @@ app = FastAPI(title="diffweb")
 def _bad_ref_handler(request: Request, exc: Exception) -> JSONResponse:
     """A ref the user typed is bad input, not a server fault."""
     return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.exception_handler(prs.PrError)
+def _pr_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """gh or the fetch failed: the fault is upstream, and the message says how."""
+    return JSONResponse({"error": str(exc)}, status_code=502)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=[HERE / "templates", hud_routes.TEMPLATES])
 
@@ -94,10 +100,29 @@ app.include_router(hud_routes.make_router(get_config, get_state, templates))
 
 
 def find_worktree(wt_id: str, config: DiffwebConfig) -> Worktree:
+    """The worktree with this id, or the pull request: the diff routes read both."""
+    if wt_id.startswith(prs.ID_PREFIX):
+        ref = prs.from_id(wt_id)
+        pr = prs.source(ref, config) if ref else None
+        if pr is None:
+            raise HTTPException(404, f"unknown pull request {wt_id}")
+        return pr
     for wt in gitio.discover(config):
         if wt.id == wt_id:
             return wt
     raise HTTPException(404, f"unknown worktree {wt_id}")
+
+
+def _base(wt: Worktree, base: str | None) -> str:
+    """The ref the range is measured from: asked for, remembered, the PR's own, or guessed."""
+    return base or get_state().base_ref(wt.id) or wt.base or gitio.auto_base(wt.path)
+
+
+def _rev(wt: Worktree, rev: str) -> str:
+    """A rev to read a file at. A pull request has no working tree or index to read."""
+    if not wt.live and rev in (WORKTREE, INDEX):
+        raise ValueError(f"{wt.name} has no {rev.lower()}")
+    return rev
 
 
 # Resolved diffs are immutable once both ends are commits, so they cache well.
@@ -198,12 +223,15 @@ def _range(wt: Worktree, base: str, start: str | None, end: str | None) -> tuple
     if start in (WORKTREE, INDEX):
         raise ValueError(f"{start} is not a valid start of a range")
     try:
-        resolved_start = gitio.resolve_ref(wt.path, start) if start else gitio.merge_base(wt.path, base)
+        resolved_start = gitio.resolve_ref(wt.path, start) if start else gitio.merge_base(wt.path, base, wt.head)
     except gitio.GitError:
         # An unset upstream is an ordinary state of a local branch, not a typo.
         if start == UPSTREAM:
             raise ValueError(f"{wt.branch} has no upstream branch, so nothing is pushed") from None
         raise
+    if not wt.live:
+        # A pull request ends at its head commit: there is nothing uncommitted.
+        return resolved_start, gitio.resolve_ref(wt.path, _rev(wt, end or wt.head))
     resolved_end = gitio.resolve_ref(wt.path, end) if end else WORKTREE
     return resolved_start, resolved_end
 
@@ -277,6 +305,8 @@ def worktree_page(
     end: str | None = None,
     config: DiffwebConfig = Depends(get_config),
 ) -> Any:
+    if ref := prs.from_id(wt_id):
+        return RedirectResponse(ref.page)
     wt = find_worktree(wt_id, config)
     state = get_state()
     candidates = gitio.base_candidates(wt.path)
@@ -312,9 +342,9 @@ def worktree_page(
 @app.get("/api/w/{wt_id}/commits")
 def api_commits(wt_id: str, base: str | None = None, config: DiffwebConfig = Depends(get_config)) -> Any:
     wt = find_worktree(wt_id, config)
-    base = base or get_state().base_ref(wt_id) or gitio.auto_base(wt.path)
-    mb = gitio.merge_base(wt.path, base)
-    return {"base": base, "merge_base": mb, "commits": gitio.commits(wt.path, mb, "HEAD")}
+    base = _base(wt, base)
+    mb = gitio.merge_base(wt.path, base, wt.head)
+    return {"base": base, "merge_base": mb, "commits": gitio.commits(wt.path, mb, wt.head)}
 
 
 def _scope(scope: str | None) -> str:
@@ -370,7 +400,7 @@ def api_diff(
     timer = profiling.Timer(enabled=config.features.profiling and not files)
 
     with timer.stage("refs"):
-        base = base or state.base_ref(wt_id) or gitio.auto_base(wt.path)
+        base = _base(wt, base)
         s, e = _range(wt, base, start, end)
         # Exactly one merge commit (first parent -> merge) has two readings: the
         # first-parent diff, which is mostly the other branch, and the remerge
@@ -614,7 +644,7 @@ def api_blob(wt_id: str, rev: str, path: str, config: DiffwebConfig = Depends(ge
     kind, _ = mimetypes.guess_type(path)
     if not kind or not kind.startswith("image/"):
         raise HTTPException(415, f"{path} is not an image")
-    body = gitio.blob_bytes(wt.path, rev, path)
+    body = gitio.blob_bytes(wt.path, _rev(wt, rev), path)
     if body is None:
         raise HTTPException(404, f"{path} does not exist at {rev}")
     # Only a full sha names something that can never change; HEAD, the index
@@ -644,7 +674,7 @@ def api_skeleton(
     test files out and `scope` narrows it to a folder, as they do there."""
     wt = find_worktree(wt_id, config)
     scope = _scope(scope)
-    base = base or get_state().base_ref(wt_id) or gitio.auto_base(wt.path)
+    base = _base(wt, base)
     s, e = _range(wt, base, start, end)
     spec = gitio.test_pathspecs(config.tests.paths, exclude=True) if not tests else []
     changes = {
@@ -679,7 +709,7 @@ def api_text(wt_id: str, rev: str, path: str, config: DiffwebConfig = Depends(ge
     there is served: the server only listens on localhost and never writes.
     """
     wt = find_worktree(wt_id, config)
-    body = gitio.blob_bytes(wt.path, rev, path)
+    body = gitio.blob_bytes(wt.path, _rev(wt, rev), path)
     if body is None:
         raise HTTPException(404, f"{path} does not exist at {rev}")
     # git's own test for binary content.
@@ -716,6 +746,8 @@ async def events(wt_id: str, config: DiffwebConfig = Depends(get_config)) -> Any
     if not config.features.live_reload:
         raise HTTPException(404, "live reload is disabled in config")
     wt = find_worktree(wt_id, config)
+    if not wt.live:
+        raise HTTPException(404, f"{wt.name} has no working tree to watch")
 
     async def stream():
         last = await asyncio.to_thread(_worktree_fingerprint, wt.path)
@@ -729,6 +761,78 @@ async def events(wt_id: str, config: DiffwebConfig = Depends(get_config)) -> Any
                 yield ": keepalive\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+# --- pull requests ----------------------------------------------------------
+#
+# A PR is fetched into a repo diffweb owns (prs.py) and then read by the routes
+# above under its id, so these only open it and list the ones opened before.
+
+
+def _pr_ref(owner: str, repo: str, number: int) -> prs.PrRef:
+    try:
+        return prs.make_ref(owner, repo, number)
+    except prs.PrError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@app.get("/pr", response_class=HTMLResponse)
+def pr_landing(request: Request, url: str | None = None) -> Any:
+    """The URL box. `?url=` is the box submitted: on to the PR, or back with what is wrong."""
+    error = None
+    if url and url.strip():
+        try:
+            return RedirectResponse(prs.parse(url).page, status_code=303)
+        except prs.PrError as exc:
+            error = str(exc)
+    # The lists under the box are drawn by the page from /api/pr, so the box
+    # paints at once however many PRs there are to count.
+    return templates.TemplateResponse(request, "pr_landing.html", {"url": url or "", "error": error})
+
+
+@app.get("/pr/{owner}/{repo}/{number}", response_class=HTMLResponse)
+def pr_page(
+    request: Request,
+    owner: str,
+    repo: str,
+    number: int,
+    start: str | None = None,
+    end: str | None = None,
+    config: DiffwebConfig = Depends(get_config),
+) -> Any:
+    ref = _pr_ref(owner, repo, number)
+    # Only a shell: the page opens the PR itself (/api/pr/...), which may wait
+    # on GitHub the first time, and says so while it does.
+    return templates.TemplateResponse(
+        request,
+        "pr.html",
+        {
+            "ref": ref,
+            "start": start or "",
+            "end": end or "",
+            "features": config.features,
+            "difft_available": bool(config.tools.difft_path or shutil.which("difft")),
+            "has_test_paths": bool(config.tests.paths),
+            "max_highlight_bytes": config.limits.max_highlight_bytes,
+        },
+    )
+
+
+@app.get("/api/pr")
+def api_pr_landing(config: DiffwebConfig = Depends(get_config)) -> Any:
+    return prs.landing(get_state(), config)
+
+
+@app.get("/api/pr/{owner}/{repo}/{number}")
+def api_pr(
+    owner: str, repo: str, number: int, mode: prs.Mode = "cached", config: DiffwebConfig = Depends(get_config)
+) -> Any:
+    return prs.open_pr(get_state(), config, _pr_ref(owner, repo, number), mode)
+
+
+@app.get("/api/pr/{owner}/{repo}/{number}/commit-stats")
+def api_pr_commit_stats(owner: str, repo: str, number: int, config: DiffwebConfig = Depends(get_config)) -> Any:
+    return prs.commit_stats(config, _pr_ref(owner, repo, number))
 
 
 @app.get("/favicon.ico", include_in_schema=False)

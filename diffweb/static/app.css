@@ -517,3 +517,121 @@ tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--acce
   background: var(--bg); color: var(--fg); box-shadow: 0 4px 16px rgb(0 0 0 / .18);
   font: 11px/1.5 ui-monospace, monospace; white-space: pre-line; overflow-wrap: anywhere;
 }
+
+/* PR page: a pull request in the worktree page's views. The chips, tables and
+   review words are the catalog's and the HUD's. */
+.pr-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pr-url {
+  flex: 1 1 380px; min-width: 0; max-width: 560px; padding: 4px 9px;
+  font-family: ui-monospace, monospace; font-size: 12px;
+  color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+}
+.pr-url.big { max-width: none; font-size: 14px; padding: 10px 12px; }
+.pr-url:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.btn {
+  font: inherit; font-weight: 550; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--bg);
+}
+.btn.big { padding: 10px 18px; font-size: 14px; }
+.pr-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-side { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.arrow { color: var(--dim); margin: 0 2px 0 6px; }
+.hint { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+.pr-error { color: var(--del); margin: 8px 0 0; }
+.head-note { color: var(--dim); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
+.head-note code { font-size: 11px; }
+.head-note .warn { color: var(--del); cursor: help; }
+
+/* The page before a PR is picked. */
+.landing { max-width: 920px; margin: 28px auto 0; }
+.landing h1 { font-size: 16px; margin: 0 0 10px; }
+.landing .hud-section { margin-top: 32px; }
+.landing .catalog td.num, .landing .catalog th.num { white-space: nowrap; }
+.landing .hud-table th:first-child { width: 46%; }
+.landing .hud-table th:nth-child(2) { width: 22%; }
+
+/* The rail beside the diff: the PR, its commits, its files. */
+.pr-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.rail { flex: 1 1 280px; min-width: 0; display: grid; gap: 14px; }
+.pr-main { flex: 999 1 560px; min-width: 0; }
+/* Beside the diff, the rail stays put and scrolls by itself. Stacked above it
+   on a narrow page, it scrolls away like anything else. */
+@media (min-width: 900px) {
+  .rail {
+    position: sticky; top: calc(var(--topbar-h, 41px) + 16px);
+    max-height: calc(100vh - var(--topbar-h, 41px) - 32px); overflow-y: auto;
+  }
+}
+/* The rail folds to a narrow strip: the toggle, and what is left to do. */
+.rail-toggle {
+  justify-self: start; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--dim); background: none;
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px;
+}
+.rail-toggle:hover { color: var(--fg); border-color: var(--dim); }
+.rail-mini { display: none; }
+.pr-layout:not(.rail-collapsed) .when-closed { display: none; }
+.rail-collapsed .when-open, .rail-collapsed .rail-card { display: none; }
+.rail-collapsed .rail { flex: 0 0 auto; }
+.rail-collapsed .rail-mini {
+  display: grid; gap: 6px; justify-items: center; font-size: 11px; color: var(--dim);
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+.rail-collapsed .rail-mini .new { color: var(--warn); }
+.rail-card { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.rail-h {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  font-size: 11px; font-weight: 550; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
+}
+.rail-h .n { text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.kv {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px;
+  margin: 0; padding: 9px 10px; font-size: 12px;
+}
+.kv dt { color: var(--dim); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.kv .branch { margin-left: 0; }
+.kv .hud-wt { margin-left: 0; }
+.kv .hud-ci, .kv .hud-decision { margin-right: 4px; }
+/* A long PR's commits scroll in their own box, so the files stay in reach. */
+.commits { list-style: none; margin: 0; padding: 4px 0; max-height: 322px; overflow-y: auto; }
+.commit {
+  display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 9px; width: 100%; padding: 5px 10px;
+  font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer;
+}
+.commit:hover { background: var(--panel); }
+.commit .dot {
+  width: 10px; height: 10px; margin-top: 5px; border-radius: 50%;
+  border: 1.5px solid var(--dim); background: var(--bg);
+}
+.commit[aria-pressed="true"] { background: var(--accent-soft); }
+.commit[aria-pressed="true"] .dot { background: var(--accent); border-color: var(--accent); }
+.commit .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit .sha { font: 11px ui-monospace, monospace; color: var(--dim); }
+.seen-mark {
+  display: flex; align-items: center; gap: 8px; padding: 2px 10px; font-size: 11px; color: var(--warn);
+}
+.seen-mark::before, .seen-mark::after { content: ""; flex: 1 1 0; border-top: 1px dashed currentColor; }
+.empty-note { padding: 4px 10px; color: var(--dim); font: 12px/1.5 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+.range-btns { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--line); }
+/* `.scope-btn` sets display, which beats the hidden attribute, so restore it. */
+.range-btns .scope-btn[hidden] { display: none; }
+.progress { height: 3px; background: var(--line); }
+.progress span { display: block; height: 100%; width: 0; background: var(--add); }
+.tree { list-style: none; margin: 0; padding: 6px 0; font: 12px/1.7 ui-monospace, monospace; }
+.tree li { display: flex; align-items: center; gap: 6px; padding: 0 10px; min-width: 0; }
+.tree .dir { color: var(--dim); }
+.tree a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .st { margin-left: auto; flex: none; font-size: 11px; white-space: nowrap; }
+.tree .chg { color: var(--del); }
+.tree .done a { color: var(--dim); }
+.tree .tick { flex: none; width: 12px; color: var(--add); font-weight: 700; }
+.tree .here { background: var(--accent-soft); }
+.viewbar { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; color: var(--dim); margin-bottom: 12px; }
+.viewbar .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+/* `display: inline-flex` above beats the hidden attribute, so restore it. */
+.viewbar label[hidden] { display: none; }
+.pr-desc { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
+.pr-desc summary { cursor: pointer; color: var(--dim); }
+.pr-desc-body { margin: 8px 0 0; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }

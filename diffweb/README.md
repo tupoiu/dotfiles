@@ -41,7 +41,8 @@ $ diffweb --root '~/src/*' --print-config > ~/.config/diffweb.yaml
 lists every flag.
 
 The server binds `127.0.0.1`, so only you can open the page. It reads your repos
-and never writes to them. Its only network use is `gh`.
+and never writes to them. Its only network use is `gh`, and a `git fetch` from
+GitHub into diffweb's own cache when you open a pull request on the PR page.
 
 ## Work on it (from the dotfiles)
 
@@ -104,6 +105,7 @@ hud:
 state_db: "~/.local/state/diffweb/state.db"
 profile_log: "~/.local/state/diffweb/profiles.jsonl"   # catalog loads go beside it, in profiles-catalog.jsonl
 profile_keep: 500          # older profiles are dropped
+pr_cache: "~/.cache/diffweb/prs"   # the PR page's fetched commits; safe to delete
 ```
 
 Discovery is the union of those globs and `git worktree list` run from each hit,
@@ -402,6 +404,70 @@ whole range (less the tests, with *hide tests* on), and comes in the diff
 response's `map`, each file with its kind and project, so it costs no second
 request. The rules are in `projects.py` and `web/flame.ts`.
 
+### From Claude: PR page
+
+`/pr`, linked as *PR* in the header of every page, takes a GitHub pull request
+URL and shows that PR in the worktree page's views. Any tab of the PR works
+(`.../pull/123/files`), and so does `owner/repo#123`.
+
+**The landing page** is the URL box, and under it the PRs opened here before
+(with their diffstat and how many files are ticked reviewed) and, when the HUD
+is on, the PRs that wait for my review, from the HUD's stored answer. The box
+is drawn by the server and paints at once; the lists are filled in after from
+`/api/pr`, which asks nothing of GitHub.
+
+**The review page** (`/pr/{owner}/{repo}/{number}`) has a rail beside the diff:
+
+- *Pull request*: author, branch and base, checks, reviews, and a link to the
+  local worktree that is on the PR's branch, if there is one.
+- *Commits*, oldest first. Click one to see it on its own, click it again for
+  the whole PR, shift-click for every commit from the last one clicked to that
+  one. Under them: *whole PR*, *new since I looked*, *last commit*. The range
+  rides in the URL as `start` and `end`.
+- *Files*, as a tree, with each file's diffstat, a tick when it is reviewed and
+  *changed* when it has changed since. Click one to go to it; the one being
+  read is highlighted.
+
+*« hide rail* (key `b`) folds the rail to a strip with what is left to do, and
+the browser remembers it.
+
+Everything else is the worktree page: unified or side-by-side, expanders,
+highlighting, the map, the skeleton, the structural diff, *hide tests*, review
+ticks, image diffs and the keys. Review ticks are kept per PR. What a PR has
+no use for is left out: the working tree, staged and unpushed ranges,
+untracked files, the base picker and live reload. In place of live reload the
+header says `head <sha> · checked 40s ago`, and the refresh glyph asks GitHub
+again. The page paints from what is stored and asks again by itself if that is
+over two minutes old; a refresh that fails keeps what is on screen.
+
+**New since I looked.** diffweb remembers the head commit each look at a PR
+ended on. Page loads less than 30 minutes apart are one look. When commits
+were pushed after the look before this one, the commit list draws a line (*you
+looked up to here · 2 new*) and *new since I looked* shows only those. If the
+branch was rewritten there is no line to draw, and the list says so.
+
+**Where the commits come from.** `gh pr view` says what the PR is, and the
+answer is stored in the state DB. The commits are fetched into a bare repo
+that diffweb owns, one per GitHub repo, under `pr_cache`:
+`refs/diffweb/pr/<number>/head` is the PR's head and `.../base` is what it is
+diffed against (the base branch, or for a merged or closed PR the base commit
+GitHub recorded, since the branch now holds the PR). Nothing is checked out
+and nothing is written to your own checkouts. A local checkout of the same
+repo is only borrowed from: its object store is listed as an alternate, so on
+a big repo only the PR's own commits are downloaded. With no local checkout,
+the fetch leaves file contents out (`--filter=blob:none`) and git fetches the
+files a diff needs when it needs them, with gh's login. The diff routes then
+read the PR as a worktree with no working tree, under the id
+`pr~owner~repo~number`, so `/api/w/{id}/diff`, `/text`, `/skeleton` and
+`/reviewed` all work on it.
+
+Two things to know. The cache can be deleted at any time; the next visit
+fetches again. And a repo that borrowed objects from a local checkout breaks
+if that checkout later deletes them (a deleted branch, after `git gc`):
+delete that repo's folder under `pr_cache` to fix it.
+
+Not built: GitHub's review comments are not shown.
+
 ## Alternatives that were tried first
 
 - **Forgejo** (`codeberg.org/forgejo/forgejo:9` under docker) - genuinely nice
@@ -431,6 +497,9 @@ request. The rules are in `projects.py` and `web/flame.ts`.
 | `app.py` | FastAPI routes |
 | `hud/` | the PR dashboard: `github.py` (GraphQL queries + parsing), `service.py` (state DB cache, worktree matching), `routes.py`, `templates/hud.html` |
 | `web/hud/hud.ts` | the HUD page script: draws every row from `/api/hud` and `/api/hud/details` |
+| `prs.py` | the PR page: naming a PR, `gh pr view`, fetching its commits into `pr_cache`, "new since I looked", the landing lists |
+| `web/pr.ts` | the PR page's header and rail (facts, commits, files), imported by `worktree.ts`, which draws the diff |
+| `web/pr-landing.ts` | the `/pr` page script: fills the lists under the URL box from `/api/pr` |
 | `static/favicon.svg` | the diff mark: a rounded square, red half and green half; also the browser icon |
 | `web/*.ts` | the page scripts: one entry per page (`catalog`, `worktree`, `profiles`), bundled by bun into `static/dist/` |
 | `web/diff/parse.ts` | reads git's unified diff into files, hunks and lines |
@@ -512,7 +581,9 @@ on save under `poe diffweb-dev`.
 ## Tests
 
 `tests/test_diffweb.py`, and `tests/test_diffweb_hud.py` for the HUD, whose
-fake `gh` answers both GraphQL queries from canned JSON. Two rules, both load-bearing:
+fake `gh` answers both GraphQL queries from canned JSON. `tests/test_diffweb_pr.py`
+is the PR page: GitHub there is a bare repo under `tmp_path` and a fake `gh pr view`.
+Two rules, both load-bearing:
 
 - **Nothing may touch the developer's real repos or home.** The `world` fixture
   builds a temp git repo, a linked worktree and a bare origin under `tmp_path`;

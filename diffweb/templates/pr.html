@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}{{ ref.slug }}#{{ ref.number }} &middot; diffweb{% endblock %}
+{% block toolbar %}
+<span class="wt-name"><span id="pr-repo">{{ ref.slug }}</span><a class="pr-chip" id="pr-chip" href="{{ ref.url }}"
+   target="_blank" rel="noopener" title="Open on GitHub">#{{ ref.number }}</a></span>
+<span class="pr-title" id="pr-title"></span>
+<span class="pr-side">
+  <span class="head-note"><span id="pr-head"></span>
+    <button type="button" class="pr-refresh" id="pr-refresh" aria-label="Ask GitHub again"
+            title="Ask GitHub again"><svg viewBox="0 0 24 24" width="12" height="12" fill="none"
+        stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
+        aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></button></span>
+</span>
+{% endblock %}
+{% block content %}
+<div class="pr-layout" id="pr-layout">
+  <aside class="rail" id="rail">
+    <button type="button" class="rail-toggle" id="rail-toggle" aria-expanded="true"
+            title="Hide or show the rail (b)"><span class="when-open">&laquo; hide rail</span><span
+            class="when-closed" aria-label="Show the rail">&raquo;</span></button>
+    <div class="rail-mini" id="rail-mini"></div>
+    <section class="rail-card">
+      <div class="rail-h"><span>Pull request</span><a class="n" href="{{ ref.url }}" target="_blank"
+          rel="noopener">on GitHub</a></div>
+      <dl class="kv" id="pr-facts"></dl>
+    </section>
+
+    <section class="rail-card">
+      <div class="rail-h"><span>Commits</span><span class="n" id="commits-n"></span></div>
+      <ol class="commits" id="commits"></ol>
+      <div class="range-btns" id="scopes">
+        <button type="button" class="scope-btn" data-scope="pr"
+                title="Whole PR: merge base with the base branch, up to the PR's head">whole PR</button>
+        <button type="button" class="scope-btn" data-scope="new" id="scope-new" hidden
+                title="New since I looked: the commits pushed after the head you last saw here">new since I looked</button>
+        <button type="button" class="scope-btn" data-scope="last"
+                title="Last commit: the PR's head commit on its own">last commit</button>
+      </div>
+    </section>
+
+    <section class="rail-card">
+      <div class="rail-h"><span>Files</span><span class="n" id="files-n"></span></div>
+      <div class="progress"><span id="files-progress"></span></div>
+      <ul class="tree" id="tree"></ul>
+    </section>
+  </aside>
+
+  <div class="pr-main">
+    {# The same controls, by the same ids, as the worktree page: one script draws both. #}
+    <div class="viewbar"
+         data-wt="{{ ref.id }}"
+         data-pr="/api{{ ref.page }}"
+         data-wt-name="{{ ref.repo }}"
+         data-start="{{ start }}"
+         data-end="{{ end }}"
+         data-live="0"
+         data-highlight-max="{{ max_highlight_bytes }}">
+      {# The range is picked in the rail; these hold it for the script. #}
+      <select id="base" hidden><option value="" selected></option></select>
+      <select id="start" hidden></select>
+      <select id="end" hidden></select>
+      <label class="chk"><input type="checkbox" id="sbs"> side&#8209;by&#8209;side</label>
+      <label class="chk"><input type="checkbox" id="hide-reviewed"> hide reviewed</label>
+      {% if has_test_paths %}
+      <label class="chk" title="Leave out test files (tests.paths in the config) to read only the code">
+        <input type="checkbox" id="hide-tests"> hide tests</label>
+      {% endif %}
+      <label class="chk" title="Show where the change is, by project, as a flamegraph; click a bar to narrow the diff to it (m)">
+        <input type="checkbox" id="show-map"> map</label>
+      <label class="chk" title="Swap the diff for its skeleton: every public name the range adds, with its signature and docstring (n)">
+        <input type="checkbox" id="skeleton"> skeleton</label>
+      <label class="chk" id="true-diff-wrap" hidden
+             title="A merge commit shows only its conflict resolution (git show --remerge-diff) by default. Tick to see the whole diff against the first parent instead.">
+        <input type="checkbox" id="true-diff"> true diff</label>
+      {% if features.structural %}
+      <label class="chk"><input type="checkbox" id="structural" {% if not difft_available %}disabled{% endif %}>
+        structural</label>
+      {% endif %}
+      <button type="button" id="toggle-all" class="linkish">collapse all</button>
+      <button type="button" id="key-help-btn" class="linkish" title="Keyboard shortcuts">?</button>
+      <span id="status" class="status"></span>
+    </div>
+
+    <details class="pr-desc" id="pr-desc" hidden>
+      <summary>Description, from GitHub</summary>
+      <div class="pr-desc-body" id="pr-desc-body"></div>
+    </details>
+
+    <div id="flame" class="flame" hidden></div>
+    <div id="summary" class="summary"></div>
+    <div id="diff"></div>
+    <div id="skeleton-view" hidden></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ asset('vendor/highlight.min.js') }}"></script>
+<script src="{{ asset('vendor/highlight-nix.min.js') }}"></script>
+<script src="{{ asset('vendor/diff.min.js') }}"></script>
+<script src="{{ asset('dist/worktree.js') }}"></script>
+{% endblock %}

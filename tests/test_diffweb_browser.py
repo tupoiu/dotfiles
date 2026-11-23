@@ -11,6 +11,7 @@ from __future__ import annotations
 import socket
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from diffweb import app as app_module
 from diffweb import gitio
 from diffweb.config import DiffwebConfig, load_config
 from test_diffweb import world  # noqa: F401 - a fixture
+from test_diffweb_pr import author, end_the_look, fake_gh, push_another, write_config  # noqa: F401 - fixtures
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -49,6 +51,7 @@ def lazy_config(world: dict[str, Path], tmp_path: Path, monkeypatch: pytest.Monk
                 "roots": [f"{world['root']}/proj"],
                 "state_db": str(tmp_path / "state.db"),
                 "profile_log": str(tmp_path / "profiles.jsonl"),
+                "pr_cache": str(tmp_path / "prs"),
                 "features": {"structural": False, "live_reload": False, "pr_links": False},
                 "limits": {"max_inline_files": 0},
             }
@@ -58,8 +61,9 @@ def lazy_config(world: dict[str, Path], tmp_path: Path, monkeypatch: pytest.Monk
     return load_config()
 
 
-@pytest.fixture
-def server(lazy_config: DiffwebConfig) -> Iterator[str]:
+@contextmanager
+def serving() -> Iterator[str]:
+    """diffweb on a free port, with whatever config $DIFFWEB_CONFIG names."""
     app_module.reset_for_tests()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -74,6 +78,22 @@ def server(lazy_config: DiffwebConfig) -> Iterator[str]:
     srv.should_exit = True
     thread.join(5)
     app_module.reset_for_tests()
+
+
+@pytest.fixture
+def server(lazy_config: DiffwebConfig) -> Iterator[str]:
+    with serving() as url:
+        yield url
+
+
+@pytest.fixture
+def pr_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: Path, author: Path  # noqa: F811
+) -> Iterator[str]:
+    """diffweb with pull request 7 of acme/widgets behind a fake gh (see test_diffweb_pr)."""
+    write_config(tmp_path, monkeypatch, fake_gh)
+    with serving() as url:
+        yield url
 
 
 def test_a_stale_lazy_load_does_not_add_files_to_a_newer_render(
@@ -141,4 +161,82 @@ def test_emphasised_files_come_first(
     if max_inline_files:  # the file list only exists when the diff is drawn whole
         listed = page.eval_on_selector_all(".dw-file-list li a", "els => els.map(e => e.textContent)")
         assert listed == ["c.txt", "a.txt", "b.txt"]
+    page.close()
+
+
+
+DRAWN = "() => document.querySelectorAll('#diff [data-path]').length === %d && document.querySelector('#status').textContent === ''"
+
+
+def drawn_paths(page: sync_api.Page) -> list[str]:
+    return page.eval_on_selector_all("#diff [data-path]", "els => els.map(e => e.dataset.path)")
+
+
+def test_the_pr_page_picks_its_range_in_the_rail(browser: sync_api.Browser, pr_server: str) -> None:
+    """The rail lists the commits and files; a commit narrows the diff, and a review tick shows in the rail."""
+    page = browser.new_page()
+    page.goto(f"{pr_server}/pr/acme/widgets/7")
+    page.wait_for_function(DRAWN % 2)
+    assert page.text_content("#pr-title") == "Shout the second line"
+    assert page.text_content("#commits-n") == "2 · showing all"
+    assert page.eval_on_selector_all("#commits .sub", "els => els.map(e => e.textContent)") == ["change a", "add c"]
+    assert page.eval_on_selector_all("#tree li[data-path] a", "els => els.map(e => e.textContent)") == ["a.txt", "c.py"]
+    assert page.query_selector(".dw-file-list") is None  # the rail is the file list
+    assert not page.is_visible("#scope-new")  # nothing is new on a first look
+
+    page.click("#commits .commit >> nth=0")
+    page.wait_for_function(DRAWN % 1)
+    assert drawn_paths(page) == ["a.txt"]
+    assert page.text_content("#commits-n") == "2 · showing 1"
+    pressed = page.eval_on_selector_all("#commits .commit", "els => els.map(e => e.getAttribute('aria-pressed'))")
+    assert pressed == ["true", "false"]
+    assert "end=" in page.url  # the range rides in the URL
+
+    page.click("#scopes [data-scope=pr]")
+    page.wait_for_function(DRAWN % 2)
+    page.click("#diff .dw-file[data-path='c.py'] .review-tick input")
+    page.wait_for_function("() => document.querySelector('#files-n').textContent.startsWith('1 / 2 reviewed')")
+    assert page.eval_on_selector_all("#tree li.done", "els => els.map(e => e.dataset.path)") == ["c.py"]
+
+    page.evaluate("document.activeElement.blur()")  # keys are not taken from a focused tickbox
+    page.keyboard.press("b")
+    assert "rail-collapsed" in page.get_attribute("#pr-layout", "class")
+    assert page.is_visible("#rail-mini") and not page.is_visible("#tree")
+    page.reload()
+    page.wait_for_function(DRAWN % 2)
+    assert "rail-collapsed" in page.get_attribute("#pr-layout", "class")  # remembered
+    page.close()
+
+
+def test_commits_pushed_since_the_last_look_are_one_click_away(
+    browser: sync_api.Browser, pr_server: str, tmp_path: Path, author: Path  # noqa: F811
+) -> None:
+    page = browser.new_page()
+    page.goto(f"{pr_server}/pr/acme/widgets/7")
+    page.wait_for_function(DRAWN % 2)
+    end_the_look(load_config())
+    push_another(tmp_path, author)
+
+    page.click("#pr-refresh")  # asks GitHub again, and finds the new head
+    page.wait_for_function(DRAWN % 3)
+    assert page.text_content("#commits .seen-mark") == "you looked up to here · 1 new"
+    assert page.text_content("#commits-n") == "3 · showing all"
+    page.click("#scope-new")
+    page.wait_for_function(DRAWN % 1)
+    assert drawn_paths(page) == ["d.txt"]
+    page.close()
+
+
+def test_the_landing_page_lists_what_was_opened(browser: sync_api.Browser, pr_server: str) -> None:
+    page = browser.new_page()
+    page.goto(f"{pr_server}/pr")
+    page.wait_for_selector("#recent:not([hidden])")
+    assert page.text_content("#section-recent") == "No pull request opened here yet."
+    page.fill("#pr-url", "https://github.com/acme/widgets/pull/7")
+    page.keyboard.press("Enter")
+    page.wait_for_function(DRAWN % 2)
+    page.goto(f"{pr_server}/pr")
+    page.wait_for_selector("#section-recent table")
+    assert page.get_attribute("#section-recent td.hud-pr a.pr-chip", "href") == "/pr/acme/widgets/7"
+    assert page.text_content("#section-recent td.hud-pr a.pr-chip") == "#7"
     page.close()

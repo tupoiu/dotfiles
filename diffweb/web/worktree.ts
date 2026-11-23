@@ -4,6 +4,7 @@ import { addInterval, esc, renderBody, renderFile, type FileView, type Interval 
 import { fileLines, highlightFile, highlightLine, languageFor, type HlLine } from "./diff/highlight.ts";
 import { skeletonHtml, type SkeletonResponse } from "./skeleton.ts";
 import { attachFit, attachTips, fitCounts, mapHtml, type MapFile } from "./flame.ts";
+import { initPr } from "./pr.ts";
 
 // --- what the server sends ------------------------------------------------
 
@@ -69,7 +70,9 @@ type Query = Record<string, string>;
 
 const byId = <T extends HTMLElement | null>(id: string) => document.getElementById(id) as T;
 
-const el = document.querySelector<HTMLElement>(".controls")!;
+// The worktree page's controls, or the PR page's: a PR is read through the
+// same routes under its own id, with its range picked in the rail (pr.ts).
+const el = document.querySelector<HTMLElement>(".controls[data-wt], .viewbar[data-wt]")!;
 const WT = el.dataset.wt!;
 const api = (p: string, q: Query) => `/api/w/${WT}/${p}?${new URLSearchParams(q)}`;
 
@@ -101,6 +104,7 @@ const UPSTREAM = "@{upstream}";  // the last commit the remote has
 const INDEX = "INDEX";           // end at the staging area
 
 // The ranges worth a one-click shortcut, keyed by the button's data-scope.
+// The PR page replaces them with its own, once it knows the PR's commits.
 const SCOPES: Record<string, { start: string; end: string }> = {
   working: { start: HEAD, end: WORKTREE },
   branch: { start: MERGE_BASE, end: WORKTREE },
@@ -108,6 +112,21 @@ const SCOPES: Record<string, { start: string; end: string }> = {
   unpushed: { start: UPSTREAM, end: HEAD },
   staged: { start: MERGE_BASE, end: INDEX },
 };
+
+const pr = el.dataset.pr
+  ? initPr({
+      api: el.dataset.pr,
+      start: $start,
+      end: $end,
+      want: { start: el.dataset.start ?? "", end: el.dataset.end ?? "" },
+      scopes: SCOPES,
+      syncScopes,
+      render,
+      jump: showFile,
+      anchor: anchorFor,
+      target: renameTarget,
+    })
+  : null;
 
 // What the last render drew, for the handlers that run after it.
 let currentReview: Record<string, ReviewState> = {};
@@ -255,6 +274,7 @@ function syncUrl(): void {
 // --- loading --------------------------------------------------------------
 
 async function loadCommits(): Promise<boolean> {
+  if (pr) return pr.load();
   const r = await fetch(api("commits", { base: $base.value }));
   const data = (await r.json()) as CommitsResponse;
   if (!r.ok) { status(data.error || `cannot resolve base ref "${$base.value}"`); return false; }
@@ -301,7 +321,8 @@ async function render(): Promise<void> {
 
 // The range both views are drawn for, as the server reads it.
 function rangeQuery(): Query {
-  const q: Query = { base: $base.value };
+  const q: Query = {};
+  if ($base.value) q.base = $base.value;  // a PR has its own base, so it names none
   if ($start.value) q.start = $start.value;
   if ($end.value) q.end = $end.value;
   if ($hideTests?.checked) q.tests = "false";
@@ -357,6 +378,7 @@ async function renderDiff(): Promise<void> {
     mergeNote(data) + structuralNote(data) + scopeNote(data);
   lastMap = data.map ?? [];
   drawMap();
+  pr?.rendered(files, currentReview);
 
   const renderStart = performance.now();
   textObserver.disconnect();
@@ -467,7 +489,8 @@ function emphasisedFirst<T>(items: T[], info: (item: T) => FileInfo | undefined)
 function draw(diffText: string, target?: HTMLElement): void {
   const node = target ?? $diff;
   const files = emphasisedFirst(parseDiff(diffText), (f) => infoByPath[filePath(f)]);
-  const html: string[] = target ? [] : [fileListHtml(files)];
+  // The PR page lists the files in its rail.
+  const html: string[] = target || pr ? [] : [fileListHtml(files)];
   const made: [Drawn, boolean][] = [];
   for (const file of files) {
     const key = filePath(file);
@@ -701,6 +724,7 @@ function decorateFiles(root: HTMLElement): void {
         // Keep the filter honest without waiting for the next render.
         wrapper.classList.toggle("is-reviewed", box.checked);
         applyHideReviewed();
+        pr?.reviewed(reviewKey, box.checked);
         fetch(api("reviewed", { path: reviewKey, blob_sha: shaFor(reviewKey), reviewed: String(box.checked) }),
               { method: "POST" });
       });
@@ -806,6 +830,7 @@ function syncScopes(): void {
     const on = !!want && $start.value === want.start && $end.value === want.end;
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   }
+  pr?.syncRange();
 }
 
 $scopes.addEventListener("click", (e) => {
@@ -983,6 +1008,17 @@ async function jumpTo(path: string, line: number): Promise<void> {
     row.classList.add("dw-target");
     setTimeout(() => row.classList.remove("dw-target"), 2000);
   }
+}
+
+// Bring a file of the diff to the top of the page, under the top bar.
+function showFile(path: string): void {
+  const wrapper = document.getElementById(anchorFor(path));
+  if (!wrapper) { status(`${renameTarget(path)} is not drawn yet`); return; }
+  if ($skeletonBox.checked) toggleSkeleton(false);
+  if (wrapper.offsetParent === null) { status(`${renameTarget(path)} is hidden by “hide reviewed”`); return; }
+  status("");
+  const bar = document.querySelector(".topbar")?.getBoundingClientRect().height ?? 0;
+  window.scrollTo({ top: wrapper.getBoundingClientRect().top + window.scrollY - bar - 8 });
 }
 
 // Only which view is shown: the first render() draws it, once the range is known.
