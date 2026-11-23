@@ -365,6 +365,14 @@ choice, and it rides in the URL as `docs=1`. Clicking a name shows the diff at
 its definition. The skeleton is for the same range as the diff, and *hide
 tests* takes the test files out of both. It rides in the URL as `skeleton=1`.
 
+Each file is on a panel, so it is plain which names are the change and which
+test it: soft blue for implementation, grey for a test file (`tests.paths` in
+the config, as git reads it). A test file says *tests* at the end of its path
+row, and each of its names has a small hollow square before it and is drawn in
+plain text, not the accent colour. The count line says how many of the names
+are in tests. A test with no docstring still gets the amber rule and counts as
+"without a docstring".
+
 Public means a Python `def` or `class` with no leading `_`, at module level or
 in a public class (a function nested in a function is a local), a TypeScript
 `export function` or exported class, and a Rust `pub fn`, `pub struct`, `pub

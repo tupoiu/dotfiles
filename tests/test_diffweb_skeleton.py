@@ -301,7 +301,11 @@ def test_skeleton_endpoint_lists_added_public_names(client: TestClient) -> None:
     assert [(n["name"], n["doc"], n["line"]) for n in by_file["lib.py"]["names"]] == [("new", "Double it.", 5)]
     assert by_file["web.ts"]["documented"] == 0
     assert (data["names"], data["documented"]) == (3, 1)
+    # Each file says whether tests.paths makes it a test file, and the names in those are counted.
+    assert {path: f["test"] for path, f in by_file.items()} == {"lib.py": False, "tests/test_lib.py": True, "web.ts": False}
+    assert data["tests"] == 1
 
     # tests=false leaves the test files out; a commit end reads git, not disk.
     r = client.get(f"/api/w/{client.wt}/skeleton", params={"base": "master", "end": "HEAD", "tests": "false"})  # type: ignore[attr-defined]
-    assert [f["path"] for f in r.json()["files"]] == ["lib.py"]
+    assert [(f["path"], f["test"]) for f in r.json()["files"]] == [("lib.py", False)]
+    assert r.json()["tests"] == 0

@@ -671,7 +671,8 @@ def api_skeleton(
 ) -> Any:
     """The public names the range adds, per file, with signature and docstring
     (see skeleton.py). Takes the same range as /diff; `tests=false` leaves the
-    test files out and `scope` narrows it to a folder, as they do there."""
+    test files out and `scope` narrows it to a folder, as they do there. Each
+    file says whether it is a test file, so the page can tell the two apart."""
     wt = find_worktree(wt_id, config)
     scope = _scope(scope)
     base = _base(wt, base)
@@ -693,10 +694,18 @@ def api_skeleton(
     ]
     found = [f for f in found if f.names or f.error]
     names = [n for f in found for n in f.names]
+    # Which files are tests is git's reading of tests.paths, as it is for
+    # /diff, so the two views agree on what a test file is.
+    test_files = (
+        set(gitio.raw_changes(wt.path, s, e, gitio.test_pathspecs(config.tests.paths, exclude=False)))
+        if tests and config.tests.paths
+        else set()
+    )
     return {
         "start": s, "end": e, "base": base,
-        "files": [f.as_json() for f in found],
+        "files": [f.as_json() | {"test": f.path in test_files} for f in found],
         "names": len(names),
+        "tests": sum(len(f.names) for f in found if f.path in test_files),
         "documented": sum(1 for n in names if n.doc),
     }
 

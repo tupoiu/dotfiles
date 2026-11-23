@@ -412,16 +412,32 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .hud-error[hidden] { display: none; }
 
 /* The skeleton view: the public names a range adds, as a table of contents.
-   A name with no docstring gets an amber rule, so gaps stand out. */
+   A name with no docstring gets an amber rule, so gaps stand out. Every file
+   is on a panel: the accent's soft blue for implementation, grey for tests. */
 .skel-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--dim); margin-bottom: 10px; }
 .skel-head .chk { color: var(--fg); display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
 .skel-empty { color: var(--dim); }
-.skel { display: grid; gap: 14px; }
-.skel-group { display: grid; gap: 6px; min-width: 0; }
+.skel { display: grid; gap: 8px; }
+.skel-group {
+  display: grid; gap: 6px; min-width: 0;
+  border-radius: 6px; padding: 7px 12px 8px; background: var(--accent-soft);
+}
+.skel-group.is-test { background: var(--panel); }
 .skel-file {
-  font: 700 12px ui-monospace, monospace; color: var(--dim);
+  font: 700 12px ui-monospace, monospace; color: var(--ink-soft);
   display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere;
 }
+.skel-group.is-test .skel-file { color: var(--dim); }
+.skel-file .kind-word {
+  margin-left: auto; font: 400 11px ui-sans-serif, -apple-system, "Segoe UI", sans-serif; color: var(--dim);
+}
+/* What the two panel colours mean, next to the count. */
+.skel-key { display: inline-flex; gap: 12px; }
+.skel-key span::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px;
+  border-radius: 2px; border: 1px solid var(--line); background: var(--accent-soft);
+}
+.skel-key .kt::before { background: var(--panel); }
 .skel-item { padding: 4px 12px; border-left: 2px solid var(--line); display: grid; gap: 2px; min-width: 0; }
 .skel-item .sg { font: 12px ui-monospace, monospace; color: var(--fg); overflow-wrap: anywhere; }
 .skel-item .sg:hover { text-decoration: none; }
@@ -431,12 +447,20 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .skel-item .owner { color: var(--dim); }
 .skel-item .doc { font-size: 12px; color: var(--ink-soft); max-width: 90ch; }
 .skel-item .doc code { font-size: 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
-.skel-item.nodoc { border-left-color: var(--warn); }
+/* On blue, a grey rule is lost: a documented name's rule takes the accent. */
+.skel-group:not(.is-test) .skel-item { border-left-color: color-mix(in srgb, var(--accent) 35%, var(--bg)); }
+.skel-item.nodoc, .skel-group:not(.is-test) .skel-item.nodoc { border-left-color: var(--warn); }
 .skel-item.nodoc .doc { color: var(--warn); font-style: italic; }
+/* A test's name: a small hollow square in the tests colour, at half strength,
+   and the name in plain text, so the implementation's names are the loud ones. */
+.is-test .skel-item .sg::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; vertical-align: 1px;
+  border-radius: 2px; border: 1px solid color-mix(in srgb, var(--k-test) 55%, var(--bg));
+}
+.is-test .skel-item .nm { color: var(--fg); }
 /* Without "show docstrings", signatures only: a compact table of contents.
    The amber rule still marks a name with no docstring. */
 #skeleton-view:not(.show-docs) .skel-item .doc:not(.err) { display: none; }
-#skeleton-view:not(.show-docs) .skel { gap: 10px; }
 #skeleton-view:not(.show-docs) .skel-group { gap: 2px; }
 #skeleton-view:not(.show-docs) .skel-item { padding: 1px 12px; }
 /* A definition jumped to from the skeleton, for a moment. */

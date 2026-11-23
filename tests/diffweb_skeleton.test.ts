@@ -54,8 +54,29 @@ test("docstrings draw backticks as code and escape everything else", () => {
   expect(docHtml("A [`Backend`] for it")).toBe("A <code>Backend</code> for it");
 });
 
+test("a test file is on its own kind of panel, and its names are counted", () => {
+  const n = { kind: "function", name: "test_mute", qual: "test_mute", signature: "def test_mute()", doc: "", line: 3 };
+  const withTests: SkeletonResponse = {
+    names: 3, documented: 1, tests: 1,
+    files: [...data.files, { path: "tests/test_state.py", documented: 0, error: "", names: [n], test: true }],
+  };
+  const html = skeletonHtml(withTests);
+  expect(html).toContain("3 public names added · 1 in tests · 2 without a docstring");
+  expect(html).toContain('<span class="skel-key"><span>implementation</span><span class="kt">tests</span></span>');
+  expect(html).toContain('<section class="skel-group"><div class="skel-file">diffweb/state.py</div>');
+  expect(html).toContain('<section class="skel-group is-test"><div class="skel-file">tests/test_state.py<span class="kind-word">tests</span></div>');
+});
+
+test("with no names in tests, the count leaves them out", () => {
+  const html = skeletonHtml(data);
+  expect(html).not.toContain("in tests");
+  expect(html).not.toContain("is-test");
+});
+
 test("an empty range says so", () => {
-  expect(skeletonHtml({ names: 0, documented: 0, files: [] })).toContain("adds no public names");
+  const html = skeletonHtml({ names: 0, documented: 0, files: [] });
+  expect(html).toContain("adds no public names");
+  expect(html).not.toContain("skel-key");  // no panels, so no key to them
 });
 
 test("the keyword before the name is coloured as code, whatever its length", () => {

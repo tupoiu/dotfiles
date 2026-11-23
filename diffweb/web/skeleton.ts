@@ -1,7 +1,8 @@
 // The skeleton view: every public name a range adds, grouped by file, with its
 // signature and the first paragraph of its docstring (diffweb/skeleton.py
 // finds them). A name with no docstring is drawn in amber, so the view is a
-// docs check too.
+// docs check too. Each file is on a panel: grey for a test file, blue for
+// implementation, so it is plain which names are the change and which test it.
 
 import { esc } from "./diff/render.ts";
 
@@ -19,6 +20,7 @@ export interface SkeletonFile {
   names: SkeletonName[];
   documented: number;
   error: string;
+  test?: boolean;     // a test file, by tests.paths in the config
 }
 
 export interface SkeletonResponse {
@@ -26,6 +28,7 @@ export interface SkeletonResponse {
   files: SkeletonFile[];
   names: number;
   documented: number;
+  tests?: number;     // how many of the names are in test files
 }
 
 // The signature as highlighted code: the keyword before the name (`def`,
@@ -57,7 +60,10 @@ export function skeletonHtml(data: SkeletonResponse, docs = false): string {
   const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
   const head =
     `<div class="skel-head"><span>${plural(data.names, "public name")} added` +
+    (data.tests ? ` · ${data.tests} in tests` : "") +
     ` · ${missing} without a docstring</span>` +
+    // What the two panel colours mean. Nothing to explain with no files.
+    (data.files.length ? `<span class="skel-key"><span>implementation</span><span class="kt">tests</span></span>` : "") +
     `<label class="chk"><input type="checkbox" id="skel-docs"${docs ? " checked" : ""}> show docstrings</label></div>`;
   if (!data.files.length) return head + `<p class="skel-empty">This range adds no public names.</p>`;
   const groups = data.files.map((f) => {
@@ -68,8 +74,8 @@ export function skeletonHtml(data: SkeletonResponse, docs = false): string {
       `<div class="doc">${n.doc ? docHtml(n.doc) : "No docstring."}</div></div>`,
     );
     if (f.error) items.push(`<div class="skel-item nodoc"><div class="doc err">${esc(f.error)}</div></div>`);
-    return `<section class="skel-group">` +
-      `<div class="skel-file">${esc(f.path)}</div>` +
+    return `<section class="skel-group${f.test ? " is-test" : ""}">` +
+      `<div class="skel-file">${esc(f.path)}${f.test ? `<span class="kind-word">tests</span>` : ""}</div>` +
       items.join("") + `</section>`;
   });
   return head + `<div class="skel">${groups.join("")}</div>`;
