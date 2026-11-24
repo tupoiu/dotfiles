@@ -376,6 +376,8 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .hud-table tbody tr { cursor: default; }
 .hud-pr .pr-chip { margin: 0 8px 0 0; }
 .hud-ci { margin-right: 8px; font-weight: 700; text-decoration: none; }
+.hud-table th.hud-ci-col { width: 44px; }
+.hud-ci-cell .hud-ci { margin-right: 0; }
 .hud-ci-pass { color: var(--add); }
 .hud-ci-fail { color: var(--del); }
 .hud-ci-wait { color: #d29922; }

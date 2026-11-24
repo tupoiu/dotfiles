@@ -184,16 +184,18 @@ const CI: Record<string, [mark: string, css: string, title: string]> = {
   EXPECTED: ["●", "hud-ci-wait", "CI is waiting for a check to report"],
 };
 
-// A slot after the chip, filled when the checks land. Only my open PRs that
-// are not drafts get one, because only those are checked.
-function ciSlot(cell: HTMLTableCellElement, pr: Pr): HTMLTableCellElement {
+// The CI cell, filled when the checks land. Only my open PRs that are not
+// drafts get a link in it, because only those are checked.
+function ciCell(pr: Pr): HTMLTableCellElement {
+  const cell = el("td", "hud-ci-cell");
+  if (pr.status !== "open") return cell;
   const slot = el("a", "hud-ci");
   slot.dataset.ci = pr.id;
   slot.hidden = true;
   slot.href = `${pr.url}/checks`;
   slot.target = "_blank";
   slot.rel = "noopener";
-  cell.querySelector(".pr-chip")!.after(slot);
+  cell.append(slot);
   return cell;
 }
 
@@ -217,12 +219,12 @@ function applyDetails(): void {
   }
 }
 
-const NUMERIC_HEADERS = new Set(["ready for", "back in"]);
+const HEADER_CLASSES: Record<string, string> = { "ready for": "num", "back in": "num", ci: "hud-ci-col" };
 
 function table(headers: string[], rows: HTMLTableRowElement[]): HTMLTableElement {
   const t = el("table", "catalog hud-table");
   const head = t.createTHead().insertRow();
-  for (const h of headers) head.append(el("th", NUMERIC_HEADERS.has(h) ? "num" : "", h));
+  for (const h of headers) head.append(el("th", HEADER_CLASSES[h] ?? "", h));
   t.createTBody().append(...rows);
   return t;
 }
@@ -311,8 +313,8 @@ function render(): void {
   grouped(
     document.getElementById("section-mine")!,
     [...mine.prs].sort(newestFirst("updated_at")),
-    ["pr", "last activity", "reviews"],
-    (pr) => row(pr.status === "open" ? ciSlot(prCell(pr), pr) : prCell(pr), lazyCell("activity", pr), lazyCell("reviews", pr)),
+    ["pr", "ci", "last activity", "reviews"],
+    (pr) => row(prCell(pr), ciCell(pr), lazyCell("activity", pr), lazyCell("reviews", pr)),
   );
   count("count-mine", mine.prs.length, mine.total);
 
