@@ -48,6 +48,9 @@ interface Activity {
 interface Detail {
   decision: string | null;
   pending: { kind: "user" | "team"; name: string }[];
+  // Everyone who has reviewed, with how they last did. Absent in a cache
+  // stored before it was added.
+  reviewed?: { name: string; state: string; bot: boolean }[];
   last_activity: Activity | null;
   needs_reply: boolean;
 }
@@ -155,6 +158,21 @@ const DECISIONS: Record<string, [label: string, css: string]> = {
   CHANGES_REQUESTED: ["changes requested", "hud-changes"],
 };
 
+// How each person reviewed: a mark, a class for its colour, and a tooltip verb.
+const REVIEWED: Record<string, [mark: string, css: string, verb: string]> = {
+  APPROVED: ["✓", "hud-rv-approved", "approved"],
+  CHANGES_REQUESTED: ["✗", "hud-rv-changes", "requested changes"],
+  COMMENTED: ["○", "hud-rv-commented", "commented"],
+  DISMISSED: ["–", "hud-rv-dismissed", "had their review dismissed"],
+};
+
+// One line of the reviews cell: a dim label, then chips.
+function reviewLine(label: string, chips: HTMLElement[]): HTMLElement {
+  const line = el("div", "hud-review-line");
+  line.append(el("span", "hud-waiting", label), ...chips);
+  return line;
+}
+
 function fillReviews(cell: HTMLElement, d: Detail, c: Check | undefined): void {
   cell.replaceChildren();
   const decision = d.decision ? DECISIONS[d.decision] : undefined;
@@ -164,13 +182,22 @@ function fillReviews(cell: HTMLElement, d: Detail, c: Check | undefined): void {
     ready.title = "Out of draft, every needed review is in, CI is green, and no conflicts";
     cell.append(ready);
   }
+  const reviewed = d.reviewed ?? [];
+  if (reviewed.length) {
+    cell.append(reviewLine("reviewed", reviewed.map((r) => {
+      const [mark, css, verb] = REVIEWED[r.state] ?? ["?", "", r.state.toLowerCase()];
+      const chip = el("span", `hud-reviewer ${css}`);
+      chip.append(el("span", "hud-rv-mark", mark), `@${r.name}`);
+      chip.title = `${r.name} ${verb}`;
+      return chip;
+    })));
+  }
   if (d.pending.length) {
-    cell.append(el("span", "hud-waiting", "waiting on"));
-    for (const r of d.pending) {
+    cell.append(reviewLine("waiting on", d.pending.map((r) => {
       const chip = el("span", `hud-reviewer hud-${r.kind}`, r.kind === "team" ? r.name : `@${r.name}`);
       chip.title = r.kind === "team" ? "team review requested" : "review requested";
-      cell.append(chip);
-    }
+      return chip;
+    })));
   }
   if (!cell.childNodes.length) cell.textContent = "—";
 }

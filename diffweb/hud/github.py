@@ -5,7 +5,8 @@ Three queries, so the page can paint before the slow parts are known:
 - `overview`: four aliased searches in one request - my open PRs, my PRs
   closed since a cutoff, the open PRs that request my review, and the PRs I
   reviewed since the cutoff.
-- `details`: per-PR review state and recent activity, by node id.
+- `details`: per-PR review state (who has reviewed, and how, and who is
+  still requested) and recent activity, by node id.
 - `checks`: CI state and "ready to merge", only for my open PRs that are not
   drafts. CI rollups are the slowest thing GitHub computes, so this is last.
 
@@ -59,6 +60,9 @@ query($ids: [ID!]!) {
     ... on PullRequest {
       id
       reviewDecision
+      author { login }
+      opinions: latestOpinionatedReviews(first: 50) { nodes { state author { __typename login } } }
+      latestReviews(first: 50) { nodes { state author { __typename login } } }
       reviewRequests(first: 30) { nodes { requestedReviewer {
         __typename
         ... on User { login }
@@ -282,6 +286,27 @@ def needs_reply(items: list[dict[str, Any]], viewer: str | None) -> bool:
     return last["kind"] == "comment" or (last["kind"] == "review" and last.get("state") != "APPROVED")
 
 
+def reviewed_by(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Everyone who has reviewed, with how they last did, in GitHub's order.
+
+    `latestReviews` is each person's latest review, so a comment after an
+    approval would hide the approval. `latestOpinionatedReviews` keeps it, so
+    it wins, and `latestReviews` adds the people who only commented. The
+    author is left out: replying to a review thread is a review by them.
+    """
+    author = (node.get("author") or {}).get("login")
+    out: dict[str, dict[str, Any]] = {}
+    for key in ("opinions", "latestReviews"):
+        for raw in (node.get(key) or {}).get("nodes") or []:
+            who = ((raw or {}).get("author") or {})
+            login = who.get("login")
+            state = raw.get("state") if raw else None
+            if not login or login == author or login in out or state in (None, "PENDING"):
+                continue
+            out[login] = {"name": login, "state": state, "bot": who.get("__typename") == "Bot"}
+    return list(out.values())
+
+
 def _detail(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
     requests = (node.get("reviewRequests") or {}).get("nodes") or []
     pending = [r for r in (_reviewer(n.get("requestedReviewer")) for n in requests if n) if r]
@@ -291,6 +316,7 @@ def _detail(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
     return {
         "decision": node.get("reviewDecision"),
         "pending": pending,
+        "reviewed": reviewed_by(node),
         "last_activity": last,
         "needs_reply": needs_reply(items, viewer),
     }

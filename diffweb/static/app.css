@@ -399,6 +399,14 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
   background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
 }
 .hud-team { border-style: dashed; }
+.hud-review-line { margin-top: 2px; }
+.hud-rv-mark { margin-right: 4px; font-weight: 700; }
+.hud-rv-approved { border-color: var(--add); }
+.hud-rv-approved .hud-rv-mark { color: var(--add); }
+.hud-rv-changes { border-color: var(--del); }
+.hud-rv-changes .hud-rv-mark { color: var(--del); }
+.hud-rv-commented .hud-rv-mark { font-weight: 400; }
+.hud-rv-dismissed { color: var(--dim); text-decoration: line-through; }
 .hud-table th:last-child:empty { width: 150px; }
 .hud-actions { text-align: right; white-space: nowrap; }
 .hud-mute {

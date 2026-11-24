@@ -332,7 +332,11 @@ checked out on the PR's branch (matched on the `origin` remote and the branch
 name), a second pill links to its diff page. Two columns load after the first
 paint, because they cost a second, slower query (~2.5s for 20 PRs): *last
 activity* (the latest commit, comment or review, by anyone) and *reviews* (the
-review decision, plus every person or team still requested). A re-request puts
+review decision; everyone who has reviewed, marked with how - ✓ approved,
+✗ changes requested, ○ commented, struck through when dismissed; and every
+person or team still requested). An approval followed by a comment still shows
+as an approval, and the author's own replies to review threads do not count as
+reviews. A re-request puts
 a reviewer back in GitHub's `reviewRequests`, so "requested and has not reviewed
 since" is that list as it is. On my own PRs, `↩ needs your reply` marks a PR
 where a person other than me spoke last and it was not an approval. Bots do not

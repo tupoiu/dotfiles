@@ -87,6 +87,19 @@ DETAILS = {
             {
                 "id": "PR_1",
                 "reviewDecision": "CHANGES_REQUESTED",
+                "author": {"login": ME},
+                # erin approved, then commented: the approval is what counts.
+                "opinions": {"nodes": [
+                    {"state": "CHANGES_REQUESTED", "author": {"__typename": "User", "login": "dave"}},
+                    {"state": "APPROVED", "author": {"__typename": "User", "login": "erin"}},
+                ]},
+                "latestReviews": {"nodes": [
+                    {"state": "CHANGES_REQUESTED", "author": {"__typename": "User", "login": "dave"}},
+                    {"state": "COMMENTED", "author": {"__typename": "User", "login": "erin"}},
+                    {"state": "COMMENTED", "author": {"__typename": "Bot", "login": "claude"}},
+                    # My reply to a review thread is a review by me.
+                    {"state": "COMMENTED", "author": {"__typename": "User", "login": ME}},
+                ]},
                 "reviewRequests": {"nodes": [
                     {"requestedReviewer": {"__typename": "User", "login": "carol"}},
                     {"requestedReviewer": {"__typename": "Team", "slug": "core",
@@ -282,6 +295,12 @@ def test_details_parse_reviewers_and_activity(fake_gh: Path) -> None:
     one = found["PR_1"]
     assert one["decision"] == "CHANGES_REQUESTED"
     assert one["pending"] == [{"kind": "user", "name": "carol"}, {"kind": "team", "name": "acme/core"}]
+    assert one["reviewed"] == [
+        {"name": "dave", "state": "CHANGES_REQUESTED", "bot": False},
+        {"name": "erin", "state": "APPROVED", "bot": False},
+        {"name": "claude", "state": "COMMENTED", "bot": True},
+    ]
+    assert found["PR_2"]["reviewed"] == []
     # The bot comment is the latest thing that happened...
     assert one["last_activity"]["actor"] == "ci"
     # ...but it is dave's review, after my last commit, that waits on me.

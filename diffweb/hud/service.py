@@ -182,7 +182,8 @@ def details(state: State, config: DiffwebConfig, mode: Mode = "cached", today: d
     return _load(
         state,
         "hud:details",
-        _scope(ids, viewer),
+        # The last part is the payload's shape, as in `_overview_scope`.
+        _scope(ids, viewer, "reviewed"),
         mode,
         lambda: github.details(ids, viewer, config.tools.gh_path, config.hud.timeout_seconds),
     )
