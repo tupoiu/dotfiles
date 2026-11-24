@@ -641,7 +641,8 @@ tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--acce
 }
 .commit[aria-pressed="true"] { background: var(--accent-soft); }
 .commit[aria-pressed="true"] .dot { background: var(--accent); border-color: var(--accent); }
-.commit .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The whole subject, wrapped: a long one takes as many lines as it needs. */
+.commit .sub { display: block; overflow-wrap: anywhere; }
 .commit .sha {
   display: flex; justify-content: space-between; gap: 8px;
   font: 11px ui-monospace, monospace; color: var(--dim);
