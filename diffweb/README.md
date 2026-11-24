@@ -432,7 +432,9 @@ is drawn by the server and paints at once; the lists are filled in after from
 
 - *Pull request*: author, branch and base, checks, reviews, and a link to the
   local worktree that is on the PR's branch, if there is one.
-- *Commits*, oldest first. Click one to see it on its own, click it again for
+- *Commits*, oldest first, each with how long ago it was committed to two
+  units (`4m 30s`, `5h 20m`, `1d 6h`; committer time, so a rebased commit is as
+  new as the rebase). Click one to see it on its own, click it again for
   the whole PR, shift-click for every commit from the last one clicked to that
   one. Under them: *whole PR*, *new since I looked*, *last commit*. The range
   rides in the URL as `start` and `end`.

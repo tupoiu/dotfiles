@@ -7,7 +7,7 @@
 // lights up from whatever they hold.
 // Text from GitHub and git (titles, logins, subjects) is always escaped.
 
-import { age, ago } from "./age.ts";
+import { age, age2, ago } from "./age.ts";
 import { esc } from "./diff/render.ts";
 
 // --- what the server sends --------------------------------------------------
@@ -35,6 +35,7 @@ export interface Commit {
   subject: string;
   author: string;
   when: string;
+  at: number;       // unix seconds, committer time
   merge: boolean;
 }
 
@@ -241,16 +242,26 @@ export function initPr(host: PrHost): PrPage {
     return s && (s[0] || s[1]) ? ` · <span class="add">+${s[0]}</span> <span class="del">−${s[1]}</span>` : "";
   };
 
+  const commitAge = (at: number): string => age2(Date.now() / 1000 - at);
+
+  // The ages move on while the page is open; only their text is redrawn.
+  function tickCommitAges(): void {
+    for (const span of $commits.querySelectorAll<HTMLElement>(".cwhen")) {
+      span.textContent = commitAge(Number(span.dataset.at));
+    }
+  }
+
   function drawCommits(): void {
     const mark = firstNew();
     const seen = opened?.seen;
     const items = commits.map((c, i) => {
       const line = mark === i
         ? `<li class="seen-mark">you looked up to here · ${commits.length - i} new</li>` : "";
-      const title = `${c.author}, ${c.when}\nClick: this commit on its own. Shift-click: every commit from the last one clicked to this one.`;
+      const title = `${c.author}, ${c.when} (${new Date(c.at * 1000).toLocaleString()})\nClick: this commit on its own. Shift-click: every commit from the last one clicked to this one.`;
       return `${line}<li><button type="button" class="commit" data-i="${i}" aria-pressed="false" title="${esc(title)}">` +
         `<span class="dot"></span><span><span class="sub">${esc(c.subject)}</span>` +
-        `<span class="sha">${esc(c.short)}${c.merge ? " · merge" : ""}<span class="cstat" data-sha="${c.sha}">${statHtml(c.sha)}</span></span></span></button></li>`;
+        `<span class="sha"><span>${esc(c.short)}${c.merge ? " · merge" : ""}<span class="cstat" data-sha="${c.sha}">${statHtml(c.sha)}</span></span>` +
+        `<span class="cwhen" data-at="${c.at}">${commitAge(c.at)}</span></span></span></button></li>`;
     });
     if (seen && seen.new === null) {
       items.unshift(`<li class="seen-mark">rewritten since you looked</li>`);
@@ -470,6 +481,7 @@ export function initPr(host: PrHost): PrPage {
 
   $refresh.addEventListener("click", () => void refresh("force"));
   setInterval(drawHeadNote, 30_000);
+  setInterval(tickCommitAges, 10_000);
 
   function setRail(open: boolean): void {
     $layout.classList.toggle("rail-collapsed", !open);

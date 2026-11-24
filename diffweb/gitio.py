@@ -300,17 +300,19 @@ def merge_base(path: str, base: str, head: str = "HEAD") -> str:
 def commits(path: str, start: str, end: str = "HEAD", limit: int = 500) -> list[dict[str, object]]:
     start_sha = resolve_ref(path, start)
     end_sha = resolve_ref(path, "HEAD" if end in (WORKTREE, INDEX) else end)
-    fmt = "%H%x1f%h%x1f%an%x1f%ar%x1f%P%x1f%s"
+    fmt = "%H%x1f%h%x1f%an%x1f%ar%x1f%ct%x1f%P%x1f%s"
     out = _try_git(path, "log", f"--max-count={limit}", f"--format={fmt}", f"{start_sha}..{end_sha}") or ""
     rows: list[dict[str, object]] = []
     for line in out.splitlines():
-        sha, short, author, when, parents_, subject = line.split("\x1f")
+        sha, short, author, when, at, parents_, subject = line.split("\x1f")
         rows.append(
             {
                 "sha": sha,
                 "short": short,
                 "author": author,
                 "when": when,
+                # Committer time: a rebased commit is as new as the rebase.
+                "at": int(at),
                 "subject": subject,
                 # A merge commit gets two readings on the diff page (see app.api_diff).
                 "merge": len(parents_.split()) > 1,

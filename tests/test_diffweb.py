@@ -406,6 +406,9 @@ def test_commits_in_range(world: dict[str, Path]) -> None:
     mb = gitio.merge_base(repo, "origin/master")
     subjects = [c["subject"] for c in gitio.commits(repo, mb, "HEAD")]
     assert subjects == ["add c", "change a"]  # git log order: newest first
+    # Each commit carries its committer time, as unix seconds.
+    times = [c["at"] for c in gitio.commits(repo, mb, "HEAD")]
+    assert times == [int(t) for t in git(world["repo"], "log", "--format=%ct", f"{mb}..HEAD").split()]
 
 
 def test_diff_to_worktree_includes_uncommitted(world: dict[str, Path]) -> None:
