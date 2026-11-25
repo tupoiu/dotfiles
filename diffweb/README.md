@@ -555,6 +555,27 @@ any. Point it somewhere else with `--port`, `--out`, or explicit paths:
 $ poe diffweb-shot -- --port 8766 /profiles
 ```
 
+### From Claude: the flame map as a picture
+
+`diffweb code_flamegraph` (or `poe diffweb-code-flamegraph --`) draws a
+worktree's flame map at full depth as an SVG, for pasting into a PR comment:
+
+```console
+$ diffweb code_flamegraph ~/code/ionics.pj-k8s-kaslis-pt-impl        # its default range
+$ diffweb code_flamegraph . --start HEAD~5 --end HEAD -o last5.svg  # any range
+```
+
+The range is the diff page's: `--base`, `--start`, `--end` and `--no-tests`
+mean what the page's controls do. The picture carries the worktree and branch,
+the commit the range ends at with its message's first line (and "+
+uncommitted changes" when it ends at the working tree), and the range. It is
+drawn by the page's own `web/flame.ts` and `app.css` in headless chromium,
+with larger text, then redrawn as SVG from the browser's layout, so it cannot
+drift from the page. Each bar and box header carries its tooltip as a
+`<title>`. GitHub shows an SVG in a comment as an image, where nothing hovers.
+Click it to open the SVG by itself, and hovering works there. `-o name.png`
+writes a 2x screenshot instead. It needs bun and playwright, like `shot.ts`.
+
 ### From Claude: driving the page with `shot.ts`
 
 A check that needs to click, wait or measure no longer needs its own

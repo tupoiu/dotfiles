@@ -29,7 +29,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="diffweb",
         description="A local web UI for reviewing your own work across git worktrees.",
-        epilog=f"Config: ${ENV_VAR}, else ~/.config/diffweb.yaml. Absent means defaults.",
+        epilog=f"Config: ${ENV_VAR}, else ~/.config/diffweb.yaml. Absent means defaults. "
+        "`diffweb code_flamegraph --help` draws a range's flame map as an SVG.",
     )
     parser.add_argument("--config", metavar="PATH", help="the YAML config to use")
     parser.add_argument("--port", type=int, help="the port to serve on (default 8765)")
@@ -66,7 +67,12 @@ def config_yaml(cfg: DiffwebConfig) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["code_flamegraph"]:
+        from . import code_flamegraph
+
+        sys.exit(code_flamegraph.main(argv[1:]))
+    args = parse_args(argv)
     apply_args(args)
     cfg = load_config()
     if args.print_config:

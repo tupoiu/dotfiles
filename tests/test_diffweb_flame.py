@@ -172,3 +172,34 @@ def test_a_suspicious_scope_is_refused(client: TestClient, bad: str) -> None:
 def test_the_skeleton_follows_the_scope(client: TestClient) -> None:
     r = client.get(f"/api/w/{client.wt}/skeleton", params={"base": "master", "scope": "projects/web"})  # type: ignore[attr-defined]
     assert [f["path"] for f in r.json()["files"]] == ["projects/web/src/deep/page.ts"]
+
+
+# --- diffweb code_flamegraph -------------------------------------------------
+
+
+def test_code_flamegraph_data_is_the_pages_map_with_the_commit(repo: Path) -> None:
+    from diffweb import code_flamegraph
+
+    git(repo, "checkout", "-q", "-b", "feature")
+    write(repo, {"projects/api/src/app.py": "x = 2\n"})
+    git(repo, "commit", "-q", "-am", "Change the app")
+    write(repo, {"README.md": "top\nmore\n"})  # uncommitted
+    sha = git(repo, "rev-parse", "--short", "HEAD").strip()
+
+    data = code_flamegraph.map_rows(str(repo / "projects"), "master", None, None, tests=True)
+    assert data["commit"] == f"{sha} + uncommitted changes · Change the app"
+    assert data["range"].startswith("merge base with master (") and data["range"].endswith(".. WORKTREE")
+    by_path = {m["path"]: m for m in data["map"]}  # type: ignore[union-attr]
+    assert by_path["projects/api/src/app.py"]["project"] == "projects/api"
+    assert "README.md" in by_path
+
+    committed = code_flamegraph.map_rows(str(repo), None, "HEAD~1", "HEAD", tests=True)
+    assert [m["path"] for m in committed["map"]] == ["projects/api/src/app.py"]  # type: ignore[union-attr]
+    assert committed["commit"] == f"{sha} · Change the app"
+
+
+def test_code_flamegraph_refuses_a_missing_folder(capsys: pytest.CaptureFixture[str]) -> None:
+    from diffweb import code_flamegraph
+
+    assert code_flamegraph.main(["/no/such/folder"]) == 2
+    assert "no such folder" in capsys.readouterr().err

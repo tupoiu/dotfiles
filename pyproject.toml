@@ -48,6 +48,7 @@ diffweb-build = "bun run --cwd diffweb build"
 diffweb-typecheck = "bun run --cwd diffweb typecheck"
 diffweb-test = {sequence = ["diffweb-build", "diffweb-typecheck", "_diffweb-bun-test", "_diffweb-pytest"]}
 diffweb-shot = "bun diffweb/shot.ts"
+diffweb-code-flamegraph = {cmd = "python -m diffweb code_flamegraph", executor = "uv" }
 _diffweb-serve = {cmd = "python -m diffweb", executor = "uv" }
 _diffweb-dev = {parallel = ["_diffweb-watch", "_diffweb-serve-reload"]}
 _diffweb-watch = "bun run --cwd diffweb watch"
