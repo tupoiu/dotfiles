@@ -233,15 +233,17 @@ def base_candidates(path: str) -> list[BaseCandidate]:
     return list(result)
 
 
-def _base_candidates(path: str) -> list[BaseCandidate]:
-    """Every branch HEAD is built on top of, nearest first, then the main
+def _base_candidates(path: str, tip: str = "HEAD") -> list[BaseCandidate]:
+    """Every branch `tip` (HEAD unless asked) is built on top of, nearest first, then the main
     branch last. Nothing records what an unpushed stacked branch sits on, so
     this reads it from history: a branch tip that HEAD contains is a branch it
     was built on.
 
     Tips the main branch already contains are left out (or every old merged
     branch would be listed), as are tips at HEAD itself - its own branch and
-    remote copy, or a child not yet moved on, none of them a base. Where a local
+    remote copy, or a child not yet moved on, none of them a base - and the
+    branch's own remote copy or upstream when it is behind, with commits not
+    yet pushed: that is this branch, not one it was built on. Where a local
     and a remote branch share a tip, only the local one is kept, and a branch
     no nearer than the main branch is no help, so it is dropped too.
 
@@ -250,10 +252,12 @@ def _base_candidates(path: str) -> list[BaseCandidate]:
     first. Reflogs do not settle it either: restacking by cherry-pick leaves a
     branch older than the parent it now sits on."""
     default = default_base(path)
-    head = _try_git(path, "rev-parse", "--verify", "--quiet", "HEAD")
+    head = _try_git(path, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}")
     if not head:
         return []
     head = head.strip()
+    own = (_try_git(path, "rev-parse", "--abbrev-ref", tip) or "").strip()  # its branch name, or "HEAD" when detached
+    upstream = (_try_git(path, "rev-parse", "--abbrev-ref", f"{own}@{{upstream}}") or "").strip() if own != "HEAD" else ""
     found: list[tuple[int, bool, str, str]] = []
     if default != "HEAD":
         out = _try_git(
@@ -266,6 +270,8 @@ def _base_candidates(path: str) -> list[BaseCandidate]:
                 continue
             is_remote = ref.startswith("refs/remotes/")
             short = ref.removeprefix("refs/remotes/" if is_remote else "refs/heads/")
+            if is_remote and (short == upstream or short.partition("/")[2] == own):
+                continue
             ahead = _ahead_of(path, sha, head)
             if ahead is not None:
                 found.append((ahead, is_remote, short, sha))
@@ -282,10 +288,10 @@ def _base_candidates(path: str) -> list[BaseCandidate]:
     return result
 
 
-def auto_base(path: str) -> str:
+def auto_base(path: str, tip: str = "HEAD") -> str:
     """The base to use when the user has not picked one: the nearest branch
-    this one is built on, which is the main branch unless it is stacked."""
-    candidates = base_candidates(path)
+    this one (or `tip`) is built on, which is the main branch unless it is stacked."""
+    candidates = base_candidates(path) if tip == "HEAD" else _base_candidates(path, tip)
     return candidates[0].ref if candidates else default_base(path)
 
 

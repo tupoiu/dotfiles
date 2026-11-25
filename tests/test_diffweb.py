@@ -280,6 +280,16 @@ def test_base_candidates_skip_the_branch_itself(world: dict[str, Path]) -> None:
     assert [c.ref for c in gitio.base_candidates(str(stacked))] == ["feature", "origin/master"]
 
 
+def test_base_candidates_skip_the_branchs_own_remote_copy_when_behind(world: dict[str, Path]) -> None:
+    """Pushed, then one more commit: origin/stacked is under HEAD, but it is
+    this branch, not one it was built on. The same from a tip that is not HEAD."""
+    stacked = stack_on_feature(world)
+    git(stacked, "push", "-q", "-u", "origin", "stacked")
+    commit(stacked, "f.txt", "phi\n", "add f")
+    assert [c.ref for c in gitio.base_candidates(str(stacked))] == ["feature", "origin/master"]
+    assert gitio.auto_base(str(world["repo"]), "stacked") == "feature"
+
+
 def test_base_candidates_drop_a_branch_further_off_than_main(world: dict[str, Path]) -> None:
     """`old` is under feature, but master has since moved on three commits and
     been merged in: five commits from `old` against three from master."""
