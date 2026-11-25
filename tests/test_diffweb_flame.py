@@ -203,3 +203,20 @@ def test_code_flamegraph_refuses_a_missing_folder(capsys: pytest.CaptureFixture[
 
     assert code_flamegraph.main(["/no/such/folder"]) == 2
     assert "no such folder" in capsys.readouterr().err
+
+
+def test_code_flamegraph_reads_a_branch_from_git_without_checking_it_out(repo: Path) -> None:
+    from diffweb import code_flamegraph
+
+    git(repo, "checkout", "-q", "-b", "side")
+    write(repo, {"scripts/run.sh": "echo side\n"})
+    git(repo, "commit", "-q", "-am", "Side work")
+    git(repo, "checkout", "-q", "master")
+    write(repo, {"README.md": "dirty\n"})  # on disk, and not on the branch: left out
+
+    assert code_flamegraph.has_branch(str(repo), "side") and not code_flamegraph.has_branch(str(repo), "nope")
+    data = code_flamegraph.map_rows(str(repo), None, None, None, tests=True, branch="side")
+    assert [m["path"] for m in data["map"]] == ["scripts/run.sh"]  # type: ignore[union-attr]
+    assert data["name"] == "proj (side)"
+    assert data["commit"].endswith("\u00b7 Side work") and "uncommitted" not in str(data["commit"])
+    assert data["range"].startswith("merge base with master (")

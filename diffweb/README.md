@@ -557,16 +557,23 @@ $ poe diffweb-shot -- --port 8766 /profiles
 
 ### From Claude: the flame map as a picture
 
-`diffweb code_flamegraph` (or `poe diffweb-code-flamegraph --`) draws a
-worktree's flame map at full depth as an SVG, for pasting into a PR comment:
+`diffweb code_flamegraph` (or `poe diffweb-code-flamegraph`) draws a
+range's flame map at full depth as an SVG, for pasting into a PR comment.
+Without `-o` it serves the picture on 127.0.0.1:8780 (or a free port): a page
+that shows the SVG, so its tooltips hover, and links to the file. With `-o FILE`
+it writes the file instead.
 
 ```console
-$ diffweb code_flamegraph ~/code/ionics.pj-k8s-kaslis-pt-impl        # its default range
-$ diffweb code_flamegraph . --start HEAD~5 --end HEAD -o last5.svg  # any range
+$ diffweb code_flamegraph --branch pj/kasli-reset-k8s-impl          # a branch's committed work, served
+$ diffweb code_flamegraph ~/code/ionics.pj-k8s-kaslis-pt-impl        # a worktree, uncommitted changes too
+$ diffweb code_flamegraph . --start HEAD~5 --end HEAD -o last5.svg  # any range, to a file
 ```
 
-The range is the diff page's: `--base`, `--start`, `--end` and `--no-tests`
-mean what the page's controls do. The picture carries the worktree and branch,
+`--branch` reads the branch from git, from its merge base to its tip, so it
+needs no worktree and leaves out uncommitted changes, which is what a PR shows.
+It looks for the branch in diffweb's repos, or in the repo of a path you give
+when two repos have it. Otherwise the range is the diff page's: `--base`,
+`--start`, `--end` and `--no-tests` mean what the page's controls do. The picture carries the worktree and branch,
 the commit the range ends at with its message's first line (and "+
 uncommitted changes" when it ends at the working tree), and the range. It is
 drawn by the page's own `web/flame.ts` and `app.css` in headless chromium,
