@@ -172,6 +172,53 @@ def test_rust_pub_items_with_doc_comments() -> None:
     assert by["Kind"].doc == ""
 
 
+RS_STRUCTS = src('''
+    /// A backend.
+    #[derive(Debug)]
+    pub struct Jobs<C: Client = Default> {
+        /// The cluster to talk to.
+        ///
+        /// More detail.
+        pub client: C,
+        // A plain comment is no doc.
+        #[serde(default)]
+        timeout: Duration, // and a trailing one is dropped
+        callbacks: HashMap<String, Box<dyn Fn(u8) -> u8>>,
+        pub(crate) r#type: Vec<(u8, u16)>
+    }
+
+    pub struct Span { from: u32, to: u32 }
+    pub struct Unit;
+    pub struct Pair(pub u8, String);
+    pub struct Bound<F> where F: Fn(u8) {
+        f: F,
+    }
+''')
+
+
+def test_rust_structs_carry_their_fields_with_docs() -> None:
+    by = {n.qual: n for n in skeleton.rust_names(RS_STRUCTS)}
+    jobs = by["Jobs"].members
+    assert [(m.name, m.signature, m.doc) for m in jobs] == [
+        ("client", "pub client: C", "The cluster to talk to."),
+        ("timeout", "timeout: Duration", ""),
+        ("callbacks", "callbacks: HashMap<String, Box<dyn Fn(u8) -> u8>>", ""),
+        ("type", "pub(crate) r#type: Vec<(u8, u16)>", ""),
+    ]
+    # Each field is at its own line, past its attributes.
+    assert [m.line for m in jobs] == [7, 10, 11, 12]
+    assert [m.signature for m in by["Span"].members] == ["from: u32", "to: u32"]
+    assert by["Unit"].members == ()
+    assert [(m.name, m.signature) for m in by["Pair"].members] == [("0", "pub u8"), ("1", "String")]
+    # A `(` in a where clause is a bound, not a tuple struct's fields.
+    assert [m.name for m in by["Bound"].members] == ["f"]
+
+
+def test_only_structs_have_members() -> None:
+    names = skeleton.rust_names(RS)
+    assert [len(n.members) for n in names] == [0, 1, 0]
+
+
 RS_IMPLS = src('''
     pub struct Backend;
 

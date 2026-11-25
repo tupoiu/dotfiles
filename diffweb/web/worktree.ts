@@ -934,6 +934,7 @@ $summary.addEventListener("click", (e) => {
 // The skeleton swaps places with the diff: the public names the range adds,
 // each a link to its definition. It rides in the URL like "hide tests" does.
 let skeletonFor = "";  // the range the drawn skeleton is for; "" when stale
+const openStructs = new Set<string>();  // `path::qual` of the structs showing their fields
 let skeletonGen = 0;
 $skeletonBox.checked = params.get("skeleton") === "1";
 
@@ -970,6 +971,10 @@ async function renderSkeleton(): Promise<void> {
     return;
   }
   $skeleton.innerHTML = skeletonHtml(data, $skeleton.classList.contains("show-docs"));
+  // A struct opened to show its fields stays open through a redraw.
+  for (const d of $skeleton.querySelectorAll<HTMLDetailsElement>("details.skel-members")) {
+    d.open = openStructs.has(d.dataset.key!);
+  }
   skeletonFor = want;
 }
 
@@ -981,6 +986,12 @@ $skeleton.addEventListener("change", (e) => {
   try { localStorage.setItem(DOCS_KEY, box.checked ? "1" : "0"); } catch { /* private mode */ }
   syncUrl();
 });
+// `toggle` does not bubble, so it is caught on the way down.
+$skeleton.addEventListener("toggle", (e) => {
+  const d = e.target as HTMLElement;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("skel-members")) return;
+  if (d.open) openStructs.add(d.dataset.key!); else openStructs.delete(d.dataset.key!);
+}, true);
 $skeleton.addEventListener("click", (e) => {
   const link = (e.target as Element).closest<HTMLElement>("a.sg");
   if (!link) return;

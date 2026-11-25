@@ -471,6 +471,24 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 /* Without "show docstrings", signatures only: a compact table of contents.
    The amber rule still marks a name with no docstring. */
 #skeleton-view:not(.show-docs) .skel-item .doc:not(.err) { display: none; }
+/* A struct's fields, folded under it; open, each field's doc shows whatever
+   "show docstrings" says. A field with no doc gets the same amber rule. */
+.skel-members > summary {
+  font-size: 11px; color: var(--dim); cursor: pointer; width: fit-content; user-select: none;
+}
+.skel-members > summary:hover { color: var(--fg); }
+.skel-members[open] > summary { margin-bottom: 3px; }
+.skel-member {
+  display: grid; gap: 1px; margin-left: 4px; padding: 2px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 25%, var(--bg));
+}
+.is-test .skel-member { border-left-color: var(--line); }
+.skel-member.nodoc { border-left-color: color-mix(in srgb, var(--warn) 60%, var(--bg)); }
+.skel-member .nm { font-weight: 600; }
+.skel-member .mdoc { font-size: 12px; color: var(--ink-soft); max-width: 90ch; }
+.skel-member .mdoc code { font-size: 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+.skel-member.nodoc .mdoc { color: var(--warn); font-style: italic; }
+.is-test .skel-member .sg::before { display: none; }
 #skeleton-view:not(.show-docs) .skel-group { gap: 2px; }
 #skeleton-view:not(.show-docs) .skel-item { padding: 1px 12px; }
 /* A definition jumped to from the skeleton, for a moment. */

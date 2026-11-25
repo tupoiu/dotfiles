@@ -6,6 +6,14 @@
 
 import { esc } from "./diff/render.ts";
 
+// A field of a Rust struct: `pub from: u32`, or `0` for a tuple struct's first.
+export interface SkeletonMember {
+  name: string;
+  signature: string;
+  doc: string;
+  line: number;       // end side, 1-based
+}
+
 export interface SkeletonName {
   kind: string;
   name: string;
@@ -13,6 +21,7 @@ export interface SkeletonName {
   signature: string;
   doc: string;
   line: number;       // end side, 1-based
+  members?: SkeletonMember[];  // a Rust struct's fields
 }
 
 export interface SkeletonFile {
@@ -47,6 +56,35 @@ export function signatureHtml(n: SkeletonName): string {
     esc(n.signature.slice(at + n.name.length));
 }
 
+// A field as highlighted code: its visibility (`pub`, `pub(crate)`) as the
+// keyword, then the name, then its type. A tuple struct's field has no name in
+// its text, so its number goes in front: `0: pub u8`.
+export function memberHtml(m: SkeletonMember): string {
+  const named = /^(pub(?:\([^)]*\))?\s+)?((?:r#)?)([A-Za-z_]\w*)(?=\s*:)/.exec(m.signature);
+  if (!named || named[3] !== m.name) {
+    return `<span class="owner">${esc(m.name)}:</span> ${esc(m.signature)}`;
+  }
+  const vis = (named[1] ?? "").trimEnd();
+  return (vis ? `<span class="k">${esc(vis)}</span> ` : "") +
+    `${esc(named[2] ?? "")}<span class="nm">${esc(m.name)}</span>${esc(m.signature.slice(named[0].length))}`;
+}
+
+// A struct's fields, folded under it. Open, each shows its doc whatever the
+// "show docstrings" box says: opening it is asking to read them. `key` names
+// the struct across redraws, so the page can keep it open.
+function membersHtml(path: string, n: SkeletonName): string {
+  const ms = n.members ?? [];
+  if (!ms.length) return "";
+  const rows = ms.map((m) =>
+    `<div class="skel-member${m.doc ? "" : " nodoc"}">` +
+    `<a class="sg" href="#" data-path="${esc(path)}" data-line="${m.line}"` +
+    ` title="Go to ${esc(n.qual)}.${esc(m.name)} in the diff (line ${m.line})">${memberHtml(m)}</a>` +
+    `<div class="mdoc">${m.doc ? docHtml(m.doc) : "No docstring."}</div></div>`);
+  const word = ms.length === 1 ? "field" : "fields";
+  return `<details class="skel-members" data-key="${esc(`${path}::${n.qual}`)}">` +
+    `<summary>${ms.length} ${word}</summary>${rows.join("")}</details>`;
+}
+
 // Docstrings use `backticks` for code; draw those as code, everything else as
 // text. A rustdoc link, [`Name`], loses its brackets: there is nothing to link to.
 export function docHtml(doc: string): string {
@@ -71,7 +109,8 @@ export function skeletonHtml(data: SkeletonResponse, docs = false): string {
       `<div class="skel-item${n.doc ? "" : " nodoc"}">` +
       `<a class="sg" href="#" data-path="${esc(f.path)}" data-line="${n.line}"` +
       ` title="Go to ${esc(n.qual)} in the diff (line ${n.line})">${signatureHtml(n)}</a>` +
-      `<div class="doc">${n.doc ? docHtml(n.doc) : "No docstring."}</div></div>`,
+      `<div class="doc">${n.doc ? docHtml(n.doc) : "No docstring."}</div>` +
+      membersHtml(f.path, n) + `</div>`,
     );
     if (f.error) items.push(`<div class="skel-item nodoc"><div class="doc err">${esc(f.error)}</div></div>`);
     return `<section class="skel-group${f.test ? " is-test" : ""}">` +

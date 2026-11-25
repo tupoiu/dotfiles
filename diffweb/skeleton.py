@@ -10,7 +10,8 @@ Public means what another module could use:
   `/** */` comment block right above.
 - Rust: `pub fn`, `pub struct`, `pub enum` and `pub trait` (bare `pub` only:
   `pub(crate)` is not public). The doc is the `///` block above, past any
-  `#[...]` attributes.
+  `#[...]` attributes. A struct also carries its fields as `members`, each
+  with its own `///` doc, private fields included: they are what the struct is.
 
 Only names the range adds count: a name is new when the start of the range
 does not define it in the same file (the old path, for a rename). Changed
@@ -30,6 +31,16 @@ from pathlib import PurePosixPath
 
 
 @dataclass(frozen=True)
+class Member:
+    """A field of a struct: `pub from: u32`, or `0` for a tuple struct's first."""
+
+    name: str
+    signature: str  # the field as written, attributes and comments left out
+    doc: str        # first paragraph of its doc, "" when there is none
+    line: int       # 1-based, on the end side
+
+
+@dataclass(frozen=True)
 class Name:
     kind: str       # function, method, class, struct, enum, trait
     name: str       # as written, e.g. `mute`
@@ -37,6 +48,7 @@ class Name:
     signature: str  # `def mute(self, pr_id: str) -> None`, without a body
     doc: str        # first paragraph of the docstring, "" when there is none
     line: int       # 1-based, the `def`/`function`/`fn` line on the end side
+    members: tuple[Member, ...] = ()  # a Rust struct's fields, in order
 
 
 @dataclass
@@ -233,6 +245,110 @@ def _impl_type(line: str) -> str | None:
     return name.group(0).lstrip("&").split("::")[-1] if name else None
 
 
+_RS_FIELD = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:r#)?([A-Za-z_]\w*)\s*:")
+
+
+def _without_line_comment(line: str) -> str:
+    """The line up to a `//` comment. Strings are not tracked: a field type
+    has none."""
+    at = line.find("//")
+    return line if at < 0 else line[:at]
+
+
+def _past_attributes(text: str) -> int:
+    """Where a field starts after its attributes: in `#[serde(default)] x: u8`,
+    the index of `x`. len(text) when there is nothing after them."""
+    at = len(text) - len(text.lstrip())
+    while text.startswith("#[", at):
+        depth = 0
+        for j in range(at + 1, len(text)):  # from the `[`
+            depth += {"[": 1, "]": -1}.get(text[j], 0)
+            if depth == 0:
+                rest = text[j + 1 :]
+                at = j + 1 + len(rest) - len(rest.lstrip())
+                break
+        else:
+            return len(text)
+    return at
+
+
+def _closes_angle(line: str, j: int) -> bool:
+    """A `>` that closes generics, not the tip of `->` or `=>`."""
+    return line[j] == ">" and line[j - 1 : j] not in ("-", "=")
+
+
+def rust_struct_fields(lines: list[str], i: int, *, limit: int = 500) -> tuple[Member, ...]:
+    """The fields of the struct declared on line i: named ones for `{ .. }`,
+    numbered ones for a tuple struct's `( .. )`, none for a unit struct."""
+    # Find the body: the first `{` or `(` outside the generics. After a
+    # `where`, a `(` is in a bound (`F: Fn(u8)`), so only `{` or `;` count.
+    angle = 0
+    opener = None
+    for li in range(i, min(len(lines), i + 30)):
+        line = _without_line_comment(lines[li])
+        for j, ch in enumerate(line):
+            if ch == "<":
+                angle += 1
+            elif angle and _closes_angle(line, j):
+                angle -= 1
+            elif angle == 0 and (ch in "{;" or (ch == "(" and not re.search(r"\bwhere\b", line[:j]))):
+                opener = (li, j, ch)
+                break
+        if opener:
+            break
+    if opener is None or opener[2] == ";":
+        return ()
+    open_line, open_col, open_ch = opener
+    close_ch = "}" if open_ch == "{" else ")"
+
+    members: list[Member] = []
+    docs: list[str] = []
+    buf: list[str] = []
+    buf_lines: list[int] = []  # the line each character of buf is on
+
+    def finish() -> None:
+        nonlocal buf, buf_lines, docs
+        raw = "".join(buf)
+        at = _past_attributes(raw)
+        text = " ".join(raw[at:].split()).strip()
+        if text:
+            if open_ch == "{":
+                m = _RS_FIELD.match(text)
+                name = m.group(1) if m else text
+            else:
+                name = str(len(members))
+            members.append(Member(name, text, first_paragraph("\n".join(docs)), buf_lines[at] + 1))
+        buf, buf_lines, docs = [], [], []
+
+    depth = 0
+    for li in range(open_line, min(len(lines), open_line + limit)):
+        raw = lines[li][open_col + 1 :] if li == open_line else lines[li]
+        stripped = raw.strip()
+        if depth == 0 and not "".join(buf).strip():
+            if stripped.startswith("///"):
+                docs.append(stripped[3:].removeprefix(" "))
+                continue
+            if stripped.startswith("//"):
+                continue
+        line = _without_line_comment(raw)
+        for j, ch in enumerate(line):
+            if depth == 0 and ch == close_ch:
+                finish()
+                return tuple(members)
+            if depth == 0 and ch == ",":
+                finish()
+                continue
+            if ch in "([{<":
+                depth += 1
+            elif ch in ")]}" or (ch == ">" and _closes_angle(line, j)):
+                depth = max(0, depth - 1)
+            buf.append(ch)
+            buf_lines.append(li)
+        buf.append(" ")
+        buf_lines.append(li)
+    return ()  # never closed within the limit: better none than wrong ones
+
+
 def rust_names(text: str) -> list[Name]:
     lines = text.splitlines()
     out: list[Name] = []
@@ -265,7 +381,8 @@ def rust_names(text: str) -> list[Name]:
         doc = _comment_above(lines, i, line_prefix="///", skip=_RS_ATTR)
         inside = [t for at, t in impls if at < indent]
         qual = f"{inside[-1]}::{name}" if fn and inside else name
-        out.append(Name("method" if qual != name else kind, name, qual, sig, doc, i + 1))
+        members = rust_struct_fields(lines, i) if kind == "struct" else ()
+        out.append(Name("method" if qual != name else kind, name, qual, sig, doc, i + 1, members))
     return out
 
 

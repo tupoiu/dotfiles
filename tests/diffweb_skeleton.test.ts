@@ -1,7 +1,7 @@
 // The skeleton view's HTML (web/skeleton.ts). Plain strings, so no browser.
 
 import { expect, test } from "bun:test";
-import { docHtml, signatureHtml, skeletonHtml, type SkeletonResponse } from "../diffweb/web/skeleton.ts";
+import { docHtml, memberHtml, signatureHtml, skeletonHtml, type SkeletonResponse } from "../diffweb/web/skeleton.ts";
 
 const data: SkeletonResponse = {
   names: 2,
@@ -85,4 +85,30 @@ test("the keyword before the name is coloured as code, whatever its length", () 
     .toBe('<span class="k">async function</span> <span class="nm">load</span>(p: string): Promise&lt;void&gt;');
   expect(signatureHtml(n("struct Span<T>", "Span"))).toBe('<span class="k">struct</span> <span class="nm">Span</span>&lt;T&gt;');
   expect(signatureHtml(n("odd", "odd"))).toBe('<span class="nm">odd</span>');
+});
+
+test("a struct folds its fields under it, each linked, with its doc", () => {
+  const struct = {
+    kind: "struct", name: "Jobs", qual: "Jobs", signature: "struct Jobs", doc: "Jobs.", line: 3,
+    members: [
+      { name: "client", signature: "pub client: C", doc: "The `cluster`.", line: 5 },
+      { name: "timeout", signature: "timeout: Duration", doc: "", line: 7 },
+    ],
+  };
+  const html = skeletonHtml({ names: 1, documented: 1, files: [{ path: "a.rs", documented: 1, error: "", names: [struct] }] });
+  expect(html).toContain('<details class="skel-members" data-key="a.rs::Jobs"><summary>2 fields</summary>');
+  expect(html).toContain('data-path="a.rs" data-line="5" title="Go to Jobs.client in the diff (line 5)">');
+  expect(html).toContain('<div class="mdoc">The <code>cluster</code>.</div>');
+  expect(html).toContain('<div class="skel-member nodoc">');
+  // A struct with no fields, and every other name, has nothing to fold.
+  expect(skeletonHtml(data)).not.toContain("skel-members");
+});
+
+test("a field shows its visibility as the keyword; a tuple field its number", () => {
+  expect(memberHtml({ name: "client", signature: "pub(crate) client: C", doc: "", line: 1 }))
+    .toBe('<span class="k">pub(crate)</span> <span class="nm">client</span>: C');
+  expect(memberHtml({ name: "type", signature: "r#type: Vec<u8>", doc: "", line: 1 }))
+    .toBe('r#<span class="nm">type</span>: Vec&lt;u8&gt;');
+  expect(memberHtml({ name: "0", signature: "pub u8", doc: "", line: 1 }))
+    .toBe('<span class="owner">0:</span> pub u8');
 });
