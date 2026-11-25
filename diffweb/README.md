@@ -261,8 +261,10 @@ words that changed; a pair with little in common gets no marks.
 **Expand context.** Between hunks, the header row has buttons like GitHub's:
 `↓` shows 30 more lines under the hunk above, `↑` 30 more over the hunk below,
 and `↕` the whole gap (one button when 30 lines or fewer are hidden). Before the
-first hunk there is only `↑`, after the last only `↓`. A gap opened all the way
-joins its two hunks. Expansions survive a redraw (side-by-side, live reload) and
+first hunk there is only `↑`, after the last only `↓`. A file with no hunks -
+renamed or copied without changes, or only its mode changed - is one gap, the
+whole file, opened from the top with `↓` and `↕`, so it can still be read. A
+gap opened all the way joins its two hunks. Expansions survive a redraw (side-by-side, live reload) and
 are dropped for a file whose blob changed. Only the line diff has them, not the
 structural or the remerge diff. See `INTENT-expand-context.md`.
 

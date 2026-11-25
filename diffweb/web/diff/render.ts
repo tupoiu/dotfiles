@@ -48,7 +48,9 @@ export interface Gap {
 }
 
 // The gap before each hunk, plus the one after the last hunk when the length
-// of the file is known.
+// of the file is known. A file with no hunks (renamed or copied without
+// changes, or only its mode changed) is one gap, the whole file, so it can
+// still be opened up and read.
 export function gaps(file: DiffFile, endLineCount: number | null): Gap[] {
   const out: Gap[] = [];
   let newLast = 0;
@@ -60,7 +62,7 @@ export function gaps(file: DiffFile, endLineCount: number | null): Gap[] {
     newLast = nl;
     oldLast = ol;
   });
-  if (endLineCount !== null && file.hunks.length) {
+  if (endLineCount !== null && !file.binary) {
     out.push({ from: newLast + 1, to: endLineCount, offset: oldLast - newLast, before: null });
   }
   return out;
@@ -92,13 +94,14 @@ export interface Expander {
 }
 
 // The buttons for one hidden run. ↓ grows the code above the run downwards,
-// ↑ grows the code below it upwards.
+// ↑ grows the code below it upwards. A run that is the whole file (one with
+// no hunks) opens from the top, as if there were code above it.
 export function expanders(hidden: Interval, atEnd: boolean): Expander[] {
   const n = hidden.to - hidden.from + 1;
   const lines = (k: number) => `${k} line${k === 1 ? "" : "s"}`;
   if (n <= STEP) return [{ label: "↕", title: `Show ${lines(n)}`, reveal: hidden }];
   const out: Expander[] = [];
-  if (hidden.from > 1) {
+  if (hidden.from > 1 || atEnd) {
     out.push({ label: "↓", title: `Show ${lines(STEP)} below`, reveal: { from: hidden.from, to: hidden.from + STEP - 1 } });
   }
   if (!atEnd) {
@@ -337,7 +340,8 @@ function infoText(f: DiffFile): string[] {
 
 export function renderBody(v: FileView): string {
   const info = infoText(v.file).map((t) => `<div class="dw-info">${esc(t)}</div>`).join("");
-  if (!v.file.hunks.length) return info;
+  // With no hunks there is a table only when there is text to open up.
+  if (!v.file.hunks.length && !(v.endLines?.length && !v.file.binary)) return info;
   const cols = v.sideBySide
     ? '<col class="dw-col-num"><col><col class="dw-col-num"><col>'
     : '<col class="dw-col-num"><col class="dw-col-num"><col>';

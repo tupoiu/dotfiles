@@ -235,6 +235,12 @@ describe("expanders", () => {
     expect(expanders({ from: 154, to: 201 }, true).map((e) => e.label)).toEqual(["↓"]);
   });
 
+  test("a whole file opens from the top", () => {
+    expect(expanders({ from: 1, to: 46 }, true).map((e) => e.label)).toEqual(["↓"]);
+    expect(expanders({ from: 1, to: 201 }, true).map((e) => e.label)).toEqual(["↓", "↕"]);
+    expect(expanders({ from: 1, to: 12 }, true).map((e) => e.label)).toEqual(["↕"]);
+  });
+
   test("revealed runs cut a gap into shown and hidden pieces", () => {
     const gap = { from: 54, to: 146, offset: -1, before: 1 };
     expect(pieces(gap, [{ from: 54, to: 83 }, { from: 117, to: 146 }])).toEqual([
@@ -308,6 +314,29 @@ describe("files with no hunks", () => {
     expect(bin).toContain("Binary file");
     expect(ren).toContain("Renamed without changes (100% similar)");
     expect(mode).toContain("Mode changed from 100644 to 100755");
+  });
+
+  test("a rename without changes can be opened up and read", () => {
+    const file = one(["diff --git a/old.txt b/new.txt", "similarity index 100%",
+      "rename from old.txt", "rename to new.txt", ""].join("\n"));
+    expect(gaps(file, 46)).toEqual([{ from: 1, to: 46, offset: 0, before: null }]);
+    // Before its text has loaded, it only says what happened.
+    expect(renderBody({ file, sideBySide: false })).not.toContain("<table");
+    const endLines = END.slice(0, 46);
+    const closed = renderBody({ file, sideBySide: false, endLines });
+    expect(closed).toContain("Renamed without changes (100% similar)");
+    expect(closed).toContain('class="dw-expand" data-from="1" data-to="30"');
+    const open = renderBody({ file, sideBySide: false, endLines, revealed: [{ from: 1, to: 46 }] });
+    expect(open).toContain('<td class="dw-num">1</td><td class="dw-num">1</td>');
+    expect(open).toContain("line 46");
+    expect(open).not.toContain("dw-expand");
+  });
+
+  test("an empty file or a binary one gets no table", () => {
+    const empty = one(["diff --git a/e b/e", "new file mode 100644", "index 0000000..e69de29", ""].join("\n"));
+    expect(renderBody({ file: empty, sideBySide: false, endLines: [] })).not.toContain("<table");
+    const bin = one(["diff --git a/i.png b/i.png", "index 1..2 100644", "Binary files a/i.png and b/i.png differ", ""].join("\n"));
+    expect(renderBody({ file: bin, sideBySide: false, endLines: ["x"] })).not.toContain("<table");
   });
 
   test("the header carries the path and a status tag", () => {

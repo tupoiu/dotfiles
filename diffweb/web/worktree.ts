@@ -572,9 +572,12 @@ function wantedSides(d: Drawn): { lang: string | null; expand: boolean; old?: Si
   const lang = languageFor(filePath(f));
   const expand = canExpand && f.status !== "deleted";
   const out: ReturnType<typeof wantedSides> = { lang, expand };
-  if (f.binary || !f.hunks.length) return out;
+  if (f.binary) return out;
+  // No hunks: nothing to highlight, but the file can still be opened up and
+  // read when it is there at the end of the range (a rename without changes).
+  if (!f.hunks.length && !expand) return out;
   // The remerge diff's old side is git's own merge, which is in no commit.
-  if (lang && f.status !== "added" && !currentRange.remerge) {
+  if (lang && f.hunks.length && f.status !== "added" && !currentRange.remerge) {
     out.old = { key: `${lang}:${currentRange.start}:${f.oldPath}`, rev: currentRange.start, path: f.oldPath };
   }
   if ((lang || expand) && f.status !== "deleted") {
