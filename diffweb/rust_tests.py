@@ -64,6 +64,11 @@ def _cut_hunk(header: str, body: list[str], old_start: int | None, new_start: in
     if not m:
         return [header, *body], 0, 0
     o, n, label = int(m.group(1)), int(m.group(3)), m.group(5)
+    # git gives a side with no lines (a new or deleted file, or a pure insertion)
+    # the line before the change as its start; count from the line after, as
+    # for any other hunk, so the headers written below come out the same.
+    o += m.group(2) == "0"
+    n += m.group(4) == "0"
     # Each kept line with the old and new line numbers it sits at.
     runs: list[list[tuple[str, int, int]]] = [[]]
     dropped_add = dropped_del = 0

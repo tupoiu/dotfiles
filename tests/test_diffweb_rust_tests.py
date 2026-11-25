@@ -102,6 +102,46 @@ def test_removed_lines_are_judged_by_the_old_file(tmp_path: Path) -> None:
     assert hidden["src/lib.rs"].removed == 4 and hidden["src/lib.rs"].new_start is None
 
 
+def test_a_new_or_deleted_file_keeps_git_s_start_for_its_empty_side(tmp_path: Path) -> None:
+    # git writes an empty side's start as the line before: -0,0 for a new file.
+    # It was written as --1,0, which no parser reads, so the whole file showed
+    # as plain text.
+    repo = tmp_path / "d"
+    git(tmp_path, "init", "-q", str(repo))
+    (repo / "README").write_text("x\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "base")
+    (repo / "src").mkdir()
+    (repo / "src/lib.rs").write_text(NEW)
+    git(repo, "add", ".")
+    added = git(repo, "diff", "--cached", "--no-color")
+    text, hidden = rust_tests.hide(added, side(None, NEW))
+    assert "@@ -0,0 +1,3 @@" in text and "mod tests" not in text
+    assert hidden["src/lib.rs"].added == 5
+
+    git(repo, "commit", "-qm", "add")
+    (repo / "src/lib.rs").unlink()
+    git(repo, "add", ".")
+    deleted = git(repo, "diff", "--cached", "--no-color")
+    text, _ = rust_tests.hide(deleted, side(NEW, None))
+    assert "@@ -1,3 +0,0 @@" in text and "mod tests" not in text
+
+
+def test_a_pure_insertion_keeps_its_start(tmp_path: Path) -> None:
+    # Lines added after line 1 with no context: git says -1,0, and so must we.
+    new = "fn a() {}\nfn b() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"
+    old = "fn a() {}\n\n#[cfg(test)]\nmod tests {\n}\n"
+    repo = tmp_path / "d"
+    git(tmp_path, "init", "-q", str(repo))
+    (repo / "lib.rs").write_text(old)
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "old")
+    (repo / "lib.rs").write_text(new)
+    patch = git(repo, "diff", "--no-color", "-U0")
+    text, _ = rust_tests.hide(patch, side(old, new))
+    assert "@@ -1,0 +2,1 @@" in text and "fn t" not in text
+
+
 def test_other_files_and_rust_without_tests_are_untouched(tmp_path: Path) -> None:
     plain = diff_of("x\n", "y\n", tmp_path, name="notes.txt")
     assert rust_tests.hide(plain, side("x\n", "y\n")) == (plain, {})
