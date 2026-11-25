@@ -407,9 +407,9 @@ hoverable. Hovering or focusing any bar or box header shows its path and
 diffstat at once (a folder or project adds its file count and split), in a
 tooltip drawn by the page rather than a slow native `title`. Inside is
 an icicle: the first row is the project's top-level entries, and each row below
-splits the bar above it, widths by lines added plus removed. *levels* (1-4,
-default 3, remembered) caps the depth; deeper lines are summed into the last
-row. Siblings under 4% of their parent share one striped *+N small* bar whose
+splits the bar above it, widths by lines added plus removed. *levels* (1 up
+to the deepest folder in the range, default 3, remembered) caps the depth;
+deeper lines are summed into the last row. Siblings under 4% of their parent share one striped *+N small* bar whose
 hover lists them, and past eight projects the smallest share a *+N smaller
 projects* box with a bar each.
 
@@ -547,7 +547,7 @@ $ poe diffweb-shot                      # screenshot what is running, then read 
 ```
 
 `poe diffweb-shot` drives a real browser over the catalog and the first diff
-page in both colour schemes, writes PNGs to `/tmp/diffweb-shots`, prints every
+page in the light colour scheme, writes PNGs to `/tmp/diffweb-shots`, prints every
 console error, failed request and 4xx it saw, and exits non-zero if there were
 any. Point it somewhere else with `--port`, `--out`, or explicit paths:
 
@@ -560,7 +560,7 @@ $ poe diffweb-shot -- --port 8766 /profiles
 A check that needs to click, wait or measure no longer needs its own
 Playwright script. `--click CSS` (repeatable) and `--wait CSS` drive the page,
 `--selector CSS` shoots one element instead of the whole page (a full-page
-shot is cut at four screens), `--width 1400,700` and `--theme light|dark` pick
+shot is cut at four screens), `--width 1400,700` picks
 the runs, and `--timeout MS` names a page that is too slow and moves on. Each
 shot prints its load time. `--script FILE` runs a module against the page after
 the clicks and prints what it returns as JSON. The module is handed the page,

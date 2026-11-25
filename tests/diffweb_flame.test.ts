@@ -1,7 +1,7 @@
 // The flame map's folding and HTML (web/flame.ts). Plain strings, no browser.
 
 import { expect, test } from "bun:test";
-import { MAX_PROJECTS, buildProjects, countsHtml, diffstat, fold, mapHtml, minWidth, pickForm, tipFor, type Bar, type MapFile } from "../diffweb/web/flame.ts";
+import { MAX_PROJECTS, buildProjects, countsHtml, depthOf, diffstat, fold, mapHtml, minWidth, pickForm, tipFor, type Bar, type MapFile } from "../diffweb/web/flame.ts";
 
 const f = (path: string, lines: number, project = "", kind: MapFile["kind"] = "code"): MapFile =>
   ({ path, added: lines, removed: 0, kind, project });
@@ -113,4 +113,17 @@ test("the header's forms carry en-GB numbers, short letters, and the total", () 
   expect(html).toContain('t: <b>0</b>');
   expect(html).toContain('d: <b>387</b>');
   expect(html).toContain('data-form="3"><b>3,952</b>');
+});
+
+test("the levels control goes as deep as the deepest box, and a deeper ask is capped", () => {
+  const deep = [f("svc/a/b/c/d/e/f.rs", 10, "svc"), f("svc/top.rs", 5, "svc"), f("README.md", 1)];
+  expect(depthOf(buildProjects(deep)[0]!.root)).toBe(6);  // a/ b/ c/ d/ e/ f.rs
+  const html = mapHtml(deep, 3, "", "r");
+  expect(html).toContain('data-levels="6"');
+  expect(html).not.toContain('data-levels="7"');
+  expect(html).toContain('data-levels="3" aria-pressed="true"');
+  // A flat change offers one level, and a remembered 3 draws as 1.
+  const flat = mapHtml([f("a.py", 3), f("b.py", 4)], 3, "", "r");
+  expect(flat).toContain('data-levels="1" aria-pressed="true"');
+  expect(flat).not.toContain('data-levels="2"');
 });

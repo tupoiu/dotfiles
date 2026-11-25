@@ -168,21 +168,32 @@ function barHtml(bar: Bar, scope: string): string {
     kids + `</div>`;
 }
 
+// How many rows a node has below it: 0 for a file, 1 for a folder of files.
+export function depthOf(node: MapNode): number {
+  let d = 0;
+  for (const k of node.kids.values()) d = Math.max(d, 1 + depthOf(k));
+  return d;
+}
+
+// `levels` is what was asked for; the control offers 1 up to the deepest box,
+// and a deeper ask is drawn as that deepest.
 export function mapHtml(files: MapFile[], levels: number, scope: string, rootName: string): string {
+  const all = buildProjects(files);
+  const shown = all.length > MAX_PROJECTS ? all.slice(0, MAX_PROJECTS - 1) : all;
+  const rest = shown.length < all.length ? othersNode(all.slice(shown.length), rootName) : null;
+  const most = Math.max(1, ...shown.map((p) => depthOf(p.root)), rest ? depthOf(rest) : 1);
+  levels = Math.min(levels, most);
   const legend =
     `<span class="mapkey"><span class="k-code">code</span><span class="k-test">tests</span>` +
     `<span class="k-docs">docs and lockfiles</span></span>`;
-  const seg = [1, 2, 3, 4].map((k) =>
+  const seg = Array.from({ length: most }, (_, i) => i + 1).map((k) =>
     `<button type="button" data-levels="${k}" aria-pressed="${k === levels}">${k}</button>`).join("");
   const head = `<div class="flame-ctl"><span class="dim">levels</span>` +
     `<div class="levels-seg" role="group" aria-label="Levels">${seg}</div>${legend}</div>`;
   if (!files.length) return head + `<p class="dim">Nothing changed in this range.</p>`;
-  const all = buildProjects(files);
-  const shown = all.length > MAX_PROJECTS ? all.slice(0, MAX_PROJECTS - 1) : all;
   const boxes = shown.map((p) =>
     boxHtml(p.root, p.path || rootName, tipFor(p.root, p.path || `${rootName} (the repo root)`), levels, scope, ""));
-  if (shown.length < all.length) {
-    const rest = othersNode(all.slice(shown.length), rootName);
+  if (rest) {
     const n = all.length - shown.length;
     const tip = `${n} smaller projects, a bar each\n${plural(rest.files.length, "file")} \u00b7 ${diffstat(rest.files)}`;
     boxes.push(boxHtml(rest, `+${n} smaller projects`, tip, levels, scope, " others"));
