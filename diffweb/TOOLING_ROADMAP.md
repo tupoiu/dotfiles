@@ -25,8 +25,9 @@ Format - one entry per session, newest first:
 ## 2026-11-25 - shot.ts can drive the page (Claude)
 
 - `shot.ts` - gained the flags asked for on 2026-10-14, 11-17 and 11-18:
-  `--click`, `--wait`, `--selector`, `--script FILE`, `--width`, `--theme`,
-  `--timeout` and `--no-shot`. It also prints each page's load time and cuts
+  `--click`, `--wait`, `--selector`, `--script FILE`, `--width`,
+  `--timeout` and `--no-shot`. It now shoots the light scheme only; there
+  is no `--theme`. It also prints each page's load time and cuts
   a full-page shot at four screens. One session (flame map, skeleton, base
   picker) wrote about 27 throwaway Playwright scripts, and one
   of those dropped four of five worktrees through a shell-quoting slip; paths
