@@ -266,6 +266,18 @@ export function attachFit(root: HTMLElement): void {
   new ResizeObserver(() => fitCounts(root)).observe(root);
 }
 
+// How big code_flamegraph draws its text, as a share of its full size: all of
+// it for a small change, down to 2/3 for a big one, which has more bars to
+// label. Lines changed on a log scale between the two ends.
+export const SCALE_FULL_AT = 1_000;
+export const SCALE_SMALLEST_AT = 50_000;
+export function textScale(lines: number): number {
+  if (lines <= SCALE_FULL_AT) return 1;
+  if (lines >= SCALE_SMALLEST_AT) return 2 / 3;
+  const t = Math.log(lines / SCALE_FULL_AT) / Math.log(SCALE_SMALLEST_AT / SCALE_FULL_AT);
+  return 1 - t / 3;
+}
+
 // The tooltip: drawn by hand, so it appears at once (a native `title` waits
 // about a second) and on keyboard focus too. One element, moved to whichever
 // bar is under the pointer or focused.

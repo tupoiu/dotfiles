@@ -1,7 +1,7 @@
 // The flame map's folding and HTML (web/flame.ts). Plain strings, no browser.
 
 import { expect, test } from "bun:test";
-import { MAX_PROJECTS, buildProjects, countsHtml, depthOf, diffstat, fold, mapHtml, minWidth, pickForm, tipFor, type Bar, type MapFile } from "../diffweb/web/flame.ts";
+import { MAX_PROJECTS, buildProjects, countsHtml, depthOf, diffstat, fold, mapHtml, minWidth, pickForm, textScale, tipFor, type Bar, type MapFile } from "../diffweb/web/flame.ts";
 
 const f = (path: string, lines: number, project = "", kind: MapFile["kind"] = "code"): MapFile =>
   ({ path, added: lines, removed: 0, kind, project });
@@ -126,4 +126,13 @@ test("the levels control goes as deep as the deepest box, and a deeper ask is ca
   const flat = mapHtml([f("a.py", 3), f("b.py", 4)], 3, "", "r");
   expect(flat).toContain('data-levels="1" aria-pressed="true"');
   expect(flat).not.toContain('data-levels="2"');
+});
+
+test("code_flamegraph's text is full size for a small change, 2/3 for a big one, log-scaled between", () => {
+  expect(textScale(0)).toBe(1);
+  expect(textScale(1_000)).toBe(1);
+  expect(textScale(50_000)).toBeCloseTo(2 / 3);
+  expect(textScale(500_000)).toBeCloseTo(2 / 3);
+  expect(textScale(Math.sqrt(1_000 * 50_000))).toBeCloseTo(5 / 6);  // the log midpoint, half way down
+  expect(textScale(2_800)).toBeGreaterThan(textScale(10_000));
 });

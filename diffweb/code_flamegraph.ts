@@ -11,7 +11,7 @@
 // tooltips work.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { fitCounts, mapHtml, pickForm, type MapFile } from "./web/flame.ts";
+import { fitCounts, mapHtml, pickForm, textScale, type MapFile } from "./web/flame.ts";
 
 const [dataFile, out, widthArg, scaleArg] = process.argv.slice(2);
 if (!dataFile || !out) {
@@ -32,17 +32,21 @@ try {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-// Bigger than the page: this is read as a picture, often scaled down.
+// Bigger than the page: this is read as a picture, often scaled down. A big
+// change draws smaller (textScale), so more of its bars keep a label.
+const lines = data.map.reduce((n, f) => n + f.added + f.removed, 0);
+const k = textScale(lines);
+const z = (n: number) => `${Math.round(n * k * 10) / 10}px`;
 const BIG = `
   body { margin: 0; padding: 20px; background: var(--bg); width: ${width}px; box-sizing: border-box; }
-  .fg-title { font: 700 17px/24px ui-monospace, monospace; color: var(--fg); margin-bottom: 4px; }
-  .fg-commit { font: 13px/20px ui-monospace, monospace; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fg-range { font: 12px/18px ui-monospace, monospace; color: var(--dim); margin-bottom: 10px; }
-  .flame-ctl { font-size: 12px; margin-bottom: 10px; }
+  .fg-title { font: 700 ${z(17)}/${z(24)} ui-monospace, monospace; color: var(--fg); margin-bottom: 4px; }
+  .fg-commit { font: ${z(13)}/${z(20)} ui-monospace, monospace; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fg-range { font: ${z(12)}/${z(18)} ui-monospace, monospace; color: var(--dim); margin-bottom: 10px; }
+  .flame-ctl { font-size: ${z(12)}; margin-bottom: 10px; }
   .flame .flame-ctl > .dim, .flame .levels-seg { display: none; }  /* nothing to click in a picture */
-  .phd .pn { height: 20px; font: 700 14px/20px ui-monospace, monospace; }
-  .pcounts { height: 18px; font: 12px/18px ui-monospace, monospace; }
-  .fbar { height: 26px; font: 12px/26px ui-monospace, monospace; }
+  .phd .pn { height: ${z(20)}; font: 700 ${z(14)}/${z(20)} ui-monospace, monospace; }
+  .pcounts { height: ${z(18)}; font: ${z(12)}/${z(18)} ui-monospace, monospace; }
+  .fbar { height: ${z(26)}; font: ${z(12)}/${z(26)} ui-monospace, monospace; }
 `;
 const css = readFileSync(new URL("./static/app.css", import.meta.url), "utf8");
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}${BIG}</style></head><body>` +
