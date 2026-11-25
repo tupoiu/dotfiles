@@ -35,14 +35,14 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 // Bigger than the page: this is read as a picture, often scaled down.
 const BIG = `
   body { margin: 0; padding: 20px; background: var(--bg); width: ${width}px; box-sizing: border-box; }
-  .fg-title { font: 700 20px/28px ui-monospace, monospace; color: var(--fg); margin-bottom: 4px; }
-  .fg-commit { font: 15px/22px ui-monospace, monospace; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fg-range { font: 14px/20px ui-monospace, monospace; color: var(--dim); margin-bottom: 10px; }
-  .flame-ctl { font-size: 14px; margin-bottom: 10px; }
+  .fg-title { font: 700 17px/24px ui-monospace, monospace; color: var(--fg); margin-bottom: 4px; }
+  .fg-commit { font: 13px/20px ui-monospace, monospace; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fg-range { font: 12px/18px ui-monospace, monospace; color: var(--dim); margin-bottom: 10px; }
+  .flame-ctl { font-size: 12px; margin-bottom: 10px; }
   .flame .flame-ctl > .dim, .flame .levels-seg { display: none; }  /* nothing to click in a picture */
-  .phd .pn { height: 24px; font: 700 17px/24px ui-monospace, monospace; }
-  .pcounts { height: 20px; font: 14px/20px ui-monospace, monospace; }
-  .fbar { height: 30px; font: 14px/30px ui-monospace, monospace; }
+  .phd .pn { height: 20px; font: 700 14px/20px ui-monospace, monospace; }
+  .pcounts { height: 18px; font: 12px/18px ui-monospace, monospace; }
+  .fbar { height: 26px; font: 12px/26px ui-monospace, monospace; }
 `;
 const css = readFileSync(new URL("./static/app.css", import.meta.url), "utf8");
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}${BIG}</style></head><body>` +
