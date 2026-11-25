@@ -22,6 +22,24 @@ Format - one entry per session, newest first:
 
 ---
 
+## 2026-11-25 - shot.ts can drive the page (Claude)
+
+- `shot.ts` - gained the flags asked for on 2026-10-14, 11-17 and 11-18:
+  `--click`, `--wait`, `--selector`, `--script FILE`, `--width`, `--theme`,
+  `--timeout` and `--no-shot`. It also prints each page's load time and cuts
+  a full-page shot at four screens. One session (flame map, skeleton, base
+  picker) wrote about 27 throwaway Playwright scripts, and one
+  of those dropped four of five worktrees through a shell-quoting slip; paths
+  as arguments and a `--script` that returns JSON replace both.
+- The "ran past two minutes" in the 11-18 entry was shot.ts itself: its 4s
+  wait for a diff page's chevrons passed `{ timeout }` as the function's
+  argument rather than its options, so every catalog shot waited the full 30s
+  default for chevrons that never come. Fixed, and the wait only runs on `/w/`.
+- Trying it on pj-render-all-config: the page stopped answering for over 30s
+  while it drew a 75k-line generated YAML file, so `--timeout` named it and
+  moved on. That is the app being slow, not the tool. **Improve:** the diff
+  page could hold back drawing a file that large until it is opened.
+
 ## 2026-11-18 - catalog load time, catalog profiles (Claude)
 
 - `/profiles` - did not help at first: it only timed the diff path, and the

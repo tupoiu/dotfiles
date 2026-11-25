@@ -555,6 +555,31 @@ any. Point it somewhere else with `--port`, `--out`, or explicit paths:
 $ poe diffweb-shot -- --port 8766 /profiles
 ```
 
+### From Claude: driving the page with `shot.ts`
+
+A check that needs to click, wait or measure no longer needs its own
+Playwright script. `--click CSS` (repeatable) and `--wait CSS` drive the page,
+`--selector CSS` shoots one element instead of the whole page (a full-page
+shot is cut at four screens), `--width 1400,700` and `--theme light|dark` pick
+the runs, and `--timeout MS` names a page that is too slow and moves on. Each
+shot prints its load time. `--script FILE` runs a module against the page after
+the clicks and prints what it returns as JSON. The module is handed the page,
+so it imports nothing and can sit anywhere, even outside the repo:
+
+```ts
+// rows.ts: the top of every flame map bar, in pixels
+export default async (page) =>
+  page.$$eval(".pbox .fbar", (bars) => bars.map((b) => Math.round(b.getBoundingClientRect().top)));
+```
+
+```console
+$ poe diffweb-shot -- --port 8766 /w/abc123 /w/def456 --width 1400,700 \
+    --click '[data-levels="4"]' --selector '#flame' --script rows.ts
+```
+
+Every page gets a fresh browser context, so one page's remembered tickboxes
+do not leak into the next. The full flag list is at the top of `shot.ts`.
+
 It needs Playwright, which is dev-only tooling and not part of `uv sync`. The
 package comes with `poe fetch-diffweb-assets` (`bun install`); the browser is
 a separate download:
