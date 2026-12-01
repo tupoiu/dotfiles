@@ -12,6 +12,7 @@
   --warn: #9a6700;
   --ink-soft: #3d444d;
   --k-code: #2f6feb; --k-test: #8250df; --k-docs: #0b7f86;
+  --reviewed: #80ccff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -28,6 +29,7 @@
     --warn: #d29922;
     --ink-soft: #b1bac4;
     --k-code: #6ea8ff; --k-test: #b392f0; --k-docs: #39c5cf;
+    --reviewed: #4b8fd6;
   }
 }
 * { box-sizing: border-box; }
@@ -405,6 +407,7 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .hud-rv-approved .hud-rv-mark { color: var(--add); }
 .hud-rv-changes { border-color: var(--del); }
 .hud-rv-changes .hud-rv-mark { color: var(--del); }
+.hud-rv-commented { border-color: var(--reviewed); }
 .hud-rv-commented .hud-rv-mark { font-weight: 400; }
 .hud-rv-dismissed { color: var(--dim); text-decoration: line-through; }
 .hud-table th:last-child:empty { width: 150px; }
