@@ -1,0 +1,514 @@
+:root {
+  --accent-soft: #eaf1ff;
+  --bg: #ffffff; --fg: #1b1f24; --dim: #6a737d; --line: #e3e6ea;
+  --accent: #2f6feb; --add: #1a7f37; --del: #cf222e; --panel: #f6f8fa;
+  --add-bg: #e6ffec; --add-num: #ccffd8; --add-word: #abf2bc;
+  --del-bg: #ffebe9; --del-num: #ffd7d5; --del-word: #ffb8b4;
+  --hunk-bg: #ddf4ff; --hunk-fg: #57606a; --expand-hover: #54aeff;
+  --em-orange: #c2610c; --em-orange-soft: #fff1e5;
+  --em-purple: #8250df; --em-purple-soft: #f4eefe;
+  --em-teal: #0b7f86;   --em-teal-soft: #e3f6f7;
+  --em-pink: #bf3989;   --em-pink-soft: #ffeef8;
+  --warn: #9a6700;
+  --ink-soft: #3d444d;
+  --k-code: #2f6feb; --k-test: #8250df; --k-docs: #0b7f86;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-soft: #16233a;
+    --bg: #0e1116; --fg: #d7dde5; --dim: #8b949e; --line: #262c36;
+    --accent: #6ea8ff; --add: #3fb950; --del: #f85149; --panel: #161b22;
+    --add-bg: #12261e; --add-num: #173a26; --add-word: #1f5c3a;
+    --del-bg: #2a1618; --del-num: #3d1d21; --del-word: #6e2b31;
+    --hunk-bg: #121d2f; --hunk-fg: #8b949e; --expand-hover: #1f6feb;
+    --em-orange: #f0883e; --em-orange-soft: #2b1d10;
+    --em-purple: #b392f0; --em-purple-soft: #221a33;
+    --em-teal: #39c5cf;   --em-teal-soft: #0f2629;
+    --em-pink: #ff7eb6;   --em-pink-soft: #2e1624;
+    --warn: #d29922;
+    --ink-soft: #b1bac4;
+    --k-code: #6ea8ff; --k-test: #b392f0; --k-docs: #39c5cf;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 13px/1.5 ui-sans-serif, -apple-system, "Segoe UI", sans-serif;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center;
+  gap: 16px; flex-wrap: wrap; padding: 8px 16px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-weight: 650; letter-spacing: .02em; color: var(--fg);
+}
+.brand .mark { display: block; border-radius: 3px; }
+main { padding: 16px; }
+
+.controls { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.control-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.controls label { color: var(--dim); display: flex; align-items: center; gap: 5px; }
+.controls .chk { cursor: pointer; }
+/* `display: flex` above beats the hidden attribute, so restore it. */
+.controls label[hidden] { display: none; }
+.wt-name { font-weight: 600; }
+
+/* Range shortcuts: the three ranges worth one click, on their own line. */
+.scopes { gap: 8px; }
+.scopes-label { color: var(--dim); }
+.scope-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; font-size: 12px; line-height: 1.6;
+  padding: 1px 9px; border-radius: 999px; cursor: pointer;
+  color: var(--dim); background: none; border: 1px solid var(--line);
+}
+.scope-btn:hover { color: var(--fg); border-color: var(--dim); }
+.scope-btn[aria-pressed="true"] {
+  color: var(--accent); border-color: currentColor; font-weight: 550;
+}
+.scope-btn svg { display: block; }
+
+/* The base ref: a chip like the scope buttons, with its picker inside. */
+.controls label.base-chip {
+  gap: 6px; font-size: 12px; line-height: 1.6;
+  padding: 1px 5px 1px 9px; border-radius: 999px;
+  color: var(--accent); cursor: pointer; border: 1px solid currentColor;
+}
+.base-chip svg { display: block; }
+.base-chip select {
+  font: inherit; font-family: ui-monospace, monospace; font-size: 11px;
+  color: var(--fg); background: none; border: none; border-radius: 999px;
+  padding: 0 2px; cursor: pointer; max-width: 48ch;
+  appearance: none; -webkit-appearance: none;
+}
+.base-chip .chev { margin: 0 4px 0 -4px; pointer-events: none; }
+.base-chip select:focus-visible { outline: 1px solid var(--accent); }
+.base-chip option { background: var(--bg); color: var(--fg); }
+.branch {
+  font-family: ui-monospace, monospace; font-size: 11px; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin-left: 6px;
+}
+input, select {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 6px; font: inherit; max-width: 420px;
+}
+.status { color: var(--dim); font-size: 12px; }
+.status.busy::before { content: "\25CF "; color: var(--accent); }
+
+.catalog { width: 100%; border-collapse: collapse; }
+.catalog th {
+  text-align: left; font-weight: 550; color: var(--dim); font-size: 11px;
+  text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px;
+  border-bottom: 1px solid var(--line); cursor: pointer; user-select: none;
+}
+.catalog td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.catalog tbody tr { cursor: pointer; }
+.catalog tbody tr:hover { background: var(--panel); }
+.catalog .num { text-align: right; font-variant-numeric: tabular-nums; }
+.catalog .name a { font-weight: 550; }
+.catalog .path { display: block; color: var(--dim); font-size: 11px; }
+.catalog .dim { color: var(--dim); }
+.catalog .err { color: var(--del); }
+.catalog .empty { color: var(--dim); text-align: center; padding: 32px; }
+.add { color: var(--add); }
+.del { color: var(--del); }
+
+.summary { color: var(--dim); margin-bottom: 12px; }
+.summary .warn { color: var(--del); }
+.summary .merge-note { color: var(--accent); }
+.summary .merge-note code { font-size: 12px; }
+/* One diffstat for the range's tests; its title has the breakdown by kind. */
+.summary .tests-stat { cursor: help; border-bottom: 1px dotted var(--dim); }
+/* The diff itself (web/diff/render.ts). One table per file in both layouts. */
+.dw-file-list { margin-bottom: 12px; color: var(--dim); }
+.dw-file-list summary { cursor: pointer; }
+.dw-file-list ol { margin: 6px 0 0; padding-left: 28px; font-family: ui-monospace, monospace; font-size: 12px; }
+/* No overflow: hidden here, or the sticky header would stop sticking. */
+.dw-file { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 16px; }
+.dw-file-header {
+  position: sticky; top: var(--topbar-h, 41px); z-index: 5;
+  display: flex; align-items: center; gap: 4px; padding: 6px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  border-radius: 6px 6px 0 0; cursor: pointer;
+}
+.dw-file.collapsed .dw-file-header { border-bottom: 0; border-radius: 6px; }
+.dw-file-name { font-family: ui-monospace, monospace; font-size: 12px; font-weight: 600; word-break: break-all; }
+.dw-tag {
+  margin-left: 8px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em;
+  border: 1px solid currentColor; border-radius: 3px; padding: 0 4px;
+}
+.dw-tag-added { color: var(--add); }
+.dw-tag-deleted { color: var(--del); }
+.dw-tag-renamed, .dw-tag-copied { color: var(--accent); }
+.dw-file-body { overflow-x: auto; }
+.dw-info { padding: 8px 12px; color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
+.dw-info:last-child { border-bottom: 0; }
+
+.dw-diff {
+  width: 100%; border-collapse: collapse; table-layout: fixed;
+  font: 12px/20px ui-monospace, "SF Mono", Menlo, monospace;
+}
+.dw-col-num { width: 52px; }
+.dw-num {
+  padding: 0 8px; text-align: right; vertical-align: top; color: var(--dim);
+  user-select: none; font-variant-numeric: tabular-nums;
+}
+.dw-code { padding: 0 10px 0 22px; white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
+/* The marker is drawn, not text, so copying lines does not copy it. */
+.dw-code::before { content: attr(data-sign); position: absolute; left: 8px; color: var(--dim); user-select: none; }
+.dw-add { background: var(--add-bg); }
+.dw-del { background: var(--del-bg); }
+.dw-add ins, .dw-del del { text-decoration: none; border-radius: 2px; }
+.dw-add ins { background: var(--add-word); }
+.dw-del del { background: var(--del-word); }
+.dw-unified tr:has(.dw-add) .dw-num { background: var(--add-num); }
+.dw-unified tr:has(.dw-del) .dw-num { background: var(--del-num); }
+.dw-split .dw-num:has(+ .dw-add) { background: var(--add-num); }
+.dw-split .dw-num:has(+ .dw-del) { background: var(--del-num); }
+.dw-split .dw-code + .dw-num { border-left: 1px solid var(--line); }
+.dw-empty { background: var(--panel); }
+.dw-nonl { margin-left: 4px; color: var(--del); user-select: none; }
+
+.dw-hunk td { background: var(--hunk-bg); color: var(--hunk-fg); }
+.dw-hunk-text { padding: 2px 10px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.dw-gutter { padding: 0; text-align: center; white-space: nowrap; vertical-align: middle; }
+.dw-expand {
+  font: inherit; font-size: 14px; line-height: 20px; min-width: 28px; padding: 0 4px; margin: 0;
+  border: 0; background: none; color: var(--hunk-fg); cursor: pointer;
+}
+.dw-expand:hover { background: var(--expand-hover); color: #fff; }
+/* Side-by-side has one narrow number column per side, so the buttons stack. */
+.dw-split .dw-expand { display: block; width: 100%; }
+
+/* Collapsing and review state, on our own file wrappers. */
+.dw-file.collapsed .dw-file-body,
+.dw-file.collapsed .image-diff { display: none; }
+.dw-file:has(.review-tick input:checked) .dw-file-header { opacity: .6; }
+
+.chevron {
+  flex: none; width: 16px; height: 16px; margin-right: 2px; padding: 0;
+  border: 0; background: none; cursor: pointer; color: var(--dim);
+}
+.chevron::before {
+  content: ""; display: block; width: 5px; height: 5px; margin: 4px 0 0 3px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg); transition: transform .12s ease;
+}
+.dw-file.collapsed .chevron::before { transform: rotate(-45deg); margin-top: 6px; }
+
+/* Image diffs: both sides of a picture, side by side, on a checkerboard so
+   transparency reads as transparency rather than as the page background. */
+.image-diff {
+  display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.image-side { margin: 0; flex: 1 1 280px; min-width: 0; max-width: 100%; }
+.image-side figcaption {
+  font-size: 11px; color: var(--dim); margin-bottom: 6px;
+  padding-left: 8px; border-left: 3px solid var(--line);
+}
+.image-side.del figcaption { border-left-color: var(--del); }
+.image-side.add figcaption { border-left-color: var(--add); }
+.image-side a { display: block; }
+.image-side img {
+  display: block; max-width: 100%; max-height: 480px; object-fit: contain;
+  border: 1px solid var(--line); border-radius: 6px;
+  background-color: var(--panel);
+  background-image:
+    linear-gradient(45deg, var(--line) 25%, transparent 25%, transparent 75%, var(--line) 75%),
+    linear-gradient(45deg, var(--line) 25%, transparent 25%, transparent 75%, var(--line) 75%);
+  background-size: 16px 16px; background-position: 0 0, 8px 8px;
+}
+.image-side.failed img { min-height: 48px; min-width: 96px; }
+
+.review-tick { margin-left: auto; display: flex; align-items: center; gap: 5px;
+               color: var(--dim); font-size: 11px; cursor: pointer; }
+.badge-changed { color: var(--del); font-size: 11px; margin-left: 8px; }
+
+.linkish {
+  background: none; border: 0; padding: 0; font: inherit;
+  color: var(--accent); cursor: pointer;
+}
+.linkish:hover { text-decoration: underline; }
+
+/* Branch context: PR chips, behind-base and dirty markers. */
+.pr-chip {
+  display: inline-block; font-size: 11px; font-weight: 550; line-height: 1.6;
+  padding: 0 7px; margin-left: 6px; border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.pr-open { color: var(--add); }
+.pr-draft { color: var(--dim); }
+.pr-merged { color: #8957e5; }
+.pr-closed { color: var(--del); }
+.catalog .pr .pr-chip { margin-left: 0; }
+.behind { color: var(--del); font-size: 11px; margin-left: 6px; }
+.dirty { color: #d29922; margin-left: 6px; font-size: 10px; }
+
+/* Review ergonomics: sticky file headers, keyboard focus, help overlay. */
+
+.dw-file.focused { outline: 2px solid var(--accent); outline-offset: -1px; }
+.dw-file.focused .dw-file-header { background: var(--accent-soft, var(--panel)); }
+
+/* Emphasis (the `emphasis` rules in diffweb.yaml): a rail down the left edge in
+   the rule's colour, and a header either washed with it or filled with it.
+   These come after .focused, so focus keeps its outline but not the header. */
+.em-orange { --em: var(--em-orange); --em-soft: var(--em-orange-soft); }
+.em-purple { --em: var(--em-purple); --em-soft: var(--em-purple-soft); }
+.em-teal   { --em: var(--em-teal);   --em-soft: var(--em-teal-soft); }
+.em-pink   { --em: var(--em-pink);   --em-soft: var(--em-pink-soft); }
+.dw-file.em { border-left: 5px solid var(--em); }
+.dw-file.em .dw-file-header { border-radius: 0 6px 0 0; }
+.dw-file.em.collapsed .dw-file-header { border-radius: 0 6px 6px 0; }
+.dw-file.em-tinted .dw-file-header { background: var(--em-soft); }
+.dw-file.em-filled { border-color: var(--em); }
+.dw-file.em-filled .dw-file-header { background: var(--em); border-bottom-color: var(--em); }
+.dw-file.em-filled .dw-file-header,
+.dw-file.em-filled .dw-file-header :is(.chevron, .file-stats .add, .file-stats .del, .review-tick,
+  .dw-tag, .noise-tag, .untracked-tag, .badge-changed) { color: var(--bg); }
+.dw-file.em-filled .dw-file-header :is(.noise-tag, .untracked-tag) { border-color: currentColor; }
+.em-chip {
+  margin-left: 8px; font-size: 10.5px; font-weight: 600; white-space: nowrap; color: var(--em);
+  border: 1px solid var(--em); border-radius: 999px; padding: 0 7px;
+}
+.dw-file.em-filled .em-chip { background: var(--bg); border-color: var(--bg); }
+.em-dot {
+  display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 0;
+  border-radius: 50%; background: var(--em);
+}
+
+#key-help {
+  position: fixed; inset: 0; margin: auto; width: min(420px, 90vw); height: max-content;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 20px 24px; z-index: 100;
+  box-shadow: 0 12px 48px rgb(0 0 0 / .35);
+}
+#key-help h2 { margin: 0 0 12px; font-size: 14px; }
+#key-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+#key-help dt { margin: 0; }
+#key-help dd { margin: 0; color: var(--dim); }
+#key-help kbd {
+  font: 11px/1.6 ui-monospace, monospace; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--panel);
+}
+#key-help p { margin: 14px 0 0; font-size: 11px; }
+/* Noise control: per-file churn, generated-file badge, hide-reviewed filter. */
+.file-stats {
+  margin-left: 10px; font-size: 11px;
+  font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums;
+}
+.noise-tag, .untracked-tag {
+  margin-left: 8px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--dim); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px;
+}
+body.hide-reviewed .dw-file.is-reviewed { display: none; }
+
+/* PR chip extras: how long ago it was opened, or how long ago we last looked. */
+.pr-age { margin-left: 6px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pr-none { color: var(--dim); border-style: dashed; }
+/* An inline SVG rather than the 🔄 emoji: this box resolves that codepoint to a
+   CJK face with no emoji coverage and draws a tofu square, and a control the
+   user is meant to click should not depend on the font having the glyph. */
+.pr-refresh {
+  display: inline-flex; align-items: center; vertical-align: -2px;
+  background: none; border: 0; padding: 0; margin: 0 1px;
+  cursor: pointer; color: var(--dim);
+}
+.pr-refresh:hover { color: var(--accent); }
+.pr-refresh.spinning { animation: pr-spin .8s linear infinite; }
+@keyframes pr-spin { to { transform: rotate(360deg); } }
+
+/* Profiling: stage-split bars on /profiles. The seven stage colours only need
+   to be distinguishable from each other, and readable on both backgrounds. */
+.topbar-link { margin-left: auto; color: var(--dim); }
+.stage-col { width: 34%; }
+.stagebar {
+  display: flex; height: 9px; min-width: 120px; overflow: hidden;
+  border-radius: 3px; background: var(--panel);
+}
+.seg { display: inline-block; height: 9px; }
+.seg-refs { background: #8957e5; }
+.seg-numstat { background: var(--accent); }
+.seg-shas { background: #1f9c9c; }
+.seg-diff { background: var(--add); }
+.seg-map { background: var(--em-orange); }
+.seg-serialise { background: #d29922; }
+.seg-network { background: var(--dim); }
+.seg-render { background: var(--del); }
+.seg-discover { background: #8957e5; }
+.seg-summarise { background: var(--accent); }
+.seg-prs { background: #1f9c9c; }
+.seg-reviewed { background: #d29922; }
+.seg-template { background: var(--del); }
+.profiles-heading { font-size: 1em; margin: 1.5em 0 0.5em; }
+.profiles-heading .status { font-weight: normal; margin-left: 0.5em; }
+.legend { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.legend .key { display: inline-flex; align-items: center; gap: 5px; }
+.legend .seg { width: 12px; border-radius: 2px; }
+
+/* Shared header: the link to the HUD, on every page. */
+.topnav { color: var(--dim); font-weight: 550; }
+.topnav.current { color: var(--fg); }
+
+/* HUD: my PRs across repos. The chips are the catalog's .pr-chip. */
+.hud-status { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.hud-section { margin-bottom: 28px; }
+.hud-section h2 { font-size: 15px; margin: 0 0 8px; }
+.hud-count {
+  font-size: 11px; font-weight: 550; color: var(--dim); vertical-align: 2px;
+  border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; margin-left: 4px;
+}
+.hud-count:empty { display: none; }
+.hud-repo-name {
+  font: 600 12px/1.5 ui-monospace, monospace; color: var(--dim); margin: 14px 0 2px;
+}
+.hud-sub { font-size: 12px; color: var(--dim); margin: 14px 0 2px; font-weight: 550; }
+/* Fixed layout, so each repo's table in a section lines its columns up. */
+.hud-table { margin-bottom: 4px; table-layout: fixed; }
+.hud-table th:first-child { width: 55%; }
+.hud-table td { overflow-wrap: anywhere; }
+.hud-table tbody tr { cursor: default; }
+.hud-pr .pr-chip { margin: 0 8px 0 0; }
+.hud-ci { margin-right: 8px; font-weight: 700; text-decoration: none; }
+.hud-ci-pass { color: var(--add); }
+.hud-ci-fail { color: var(--del); }
+.hud-ci-wait { color: #d29922; }
+.hud-repo {
+  font: 11px ui-monospace, monospace; color: var(--dim); margin-right: 8px;
+}
+.hud-wt {
+  font: 11px ui-monospace, monospace; margin-left: 8px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 999px; white-space: nowrap;
+}
+.hud-reply { display: inline-block; margin-left: 8px; color: #d29922; font-weight: 550; }
+.hud-merge { display: inline-block; margin-right: 8px; color: var(--add); font-weight: 550; }
+.hud-decision { margin-right: 8px; font-weight: 550; }
+.hud-approved { color: var(--add); }
+.hud-changes { color: var(--del); }
+.hud-waiting { color: var(--dim); margin-right: 4px; }
+.hud-reviewer {
+  display: inline-block; font-size: 11px; margin: 0 4px 2px 0; padding: 0 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+}
+.hud-team { border-style: dashed; }
+.hud-table th:last-child:empty { width: 150px; }
+.hud-actions { text-align: right; white-space: nowrap; }
+.hud-mute {
+  font: inherit; font-size: 11px; color: var(--dim); cursor: pointer; margin-left: 4px;
+  background: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px;
+}
+.hud-mute:hover { color: var(--accent); border-color: currentColor; }
+.hud-muted summary { cursor: pointer; }
+.hud-muted[hidden] { display: none; }
+.hud-error {
+  color: var(--del); border: 1px solid currentColor; border-radius: 6px; padding: 6px 10px;
+}
+.hud-error[hidden] { display: none; }
+
+/* The skeleton view: the public names a range adds, as a table of contents.
+   A name with no docstring gets an amber rule, so gaps stand out. */
+.skel-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--dim); margin-bottom: 10px; }
+.skel-head .chk { color: var(--fg); display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.skel-empty { color: var(--dim); }
+.skel { display: grid; gap: 14px; }
+.skel-group { display: grid; gap: 6px; min-width: 0; }
+.skel-file {
+  font: 700 12px ui-monospace, monospace; color: var(--dim);
+  display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere;
+}
+.skel-item { padding: 4px 12px; border-left: 2px solid var(--line); display: grid; gap: 2px; min-width: 0; }
+.skel-item .sg { font: 12px ui-monospace, monospace; color: var(--fg); overflow-wrap: anywhere; }
+.skel-item .sg:hover { text-decoration: none; }
+.skel-item .sg:hover .nm { text-decoration: underline; }
+.skel-item .k { color: var(--em-purple); }
+.skel-item .nm { font-weight: 700; color: var(--accent); }
+.skel-item .owner { color: var(--dim); }
+.skel-item .doc { font-size: 12px; color: var(--ink-soft); max-width: 90ch; }
+.skel-item .doc code { font-size: 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+.skel-item.nodoc { border-left-color: var(--warn); }
+.skel-item.nodoc .doc { color: var(--warn); font-style: italic; }
+.only-undoc .skel-item:not(.nodoc), .only-undoc .skel-group.all-doc { display: none; }
+/* A definition jumped to from the skeleton, for a moment. */
+tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--accent) 18%, transparent); }
+
+/* The flame map: one box per project, an icicle of its folders inside. */
+.flame { display: grid; gap: 8px; margin-bottom: 12px; }
+.flame {
+  --k-code-soft: color-mix(in srgb, var(--k-code) 30%, var(--bg));
+  --k-test-soft: color-mix(in srgb, var(--k-test) 30%, var(--bg));
+  --k-docs-soft: color-mix(in srgb, var(--k-docs) 30%, var(--bg));
+}
+.flame-ctl { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.flame .dim { color: var(--dim); }
+.flame .levels-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.flame .levels-seg button {
+  font: inherit; font-size: 12px; border: 0; background: none; color: var(--dim);
+  padding: 1px 9px; cursor: pointer;
+}
+.flame .levels-seg button + button { border-left: 1px solid var(--line); }
+.flame .levels-seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.mapkey { display: inline-flex; gap: 12px; color: var(--dim); }
+.mapkey span::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px;
+}
+.mapkey .k-code::before { background: var(--k-code); }
+.mapkey .k-test::before { background: var(--k-test); }
+.mapkey .k-docs::before { background: var(--k-docs); }
+/* One row, each box exactly its share of the lines: no padding or border to
+   add width (the outline is an inset shadow), and a few px at least so a tiny
+   project can still be hovered. */
+.projects { display: flex; gap: 4px; align-items: stretch; }
+.pbox {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; overflow: hidden;
+  border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); padding: 0;
+}
+.pbox > .fkids { margin: 0 1px 1px; }
+/* Two lines, the same height in every box whatever they show, so each level's
+   row sits at the same height across boxes: the name, cut with an ellipsis,
+   then the lines in whichever form fits (flame.ts fitCounts picks it). */
+.phd { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; margin-top: 5px; padding: 0 7px; cursor: default; }
+.phd .pn {
+  height: 16px; font: 700 12px/16px ui-monospace, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pbox.others .pn { color: var(--dim); }
+.pcounts { position: relative; height: 15px; overflow: hidden; font: 11px/15px ui-monospace, monospace; color: var(--dim); }
+/* Every form is laid out at its natural width to be measured; only one shows. */
+.pcounts .f { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; display: flex; gap: 8px; visibility: hidden; }
+.pcounts .f[data-form="2"] { gap: 6px; }
+.pcounts .f.on { visibility: visible; }
+.pcounts b { font-weight: 700; }
+.pcounts .c b { color: var(--k-code); }
+.pcounts .t b { color: var(--k-test); }
+.pcounts .o b { color: var(--k-docs); }
+.pcounts [data-form="3"] b { color: var(--fg); }
+.phd:focus-visible, .fbar.more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fnode { display: flex; flex-direction: column; gap: 1px; }
+.fkids { display: flex; gap: 1px; min-width: 0; }
+.fbar {
+  /* The padding shrinks with the bar: a fixed 5px each side would keep a bar
+     10px wide whatever its share, and the narrow ones would overlap. */
+  display: block; width: 100%; height: 22px; border: 0; border-radius: 2px; padding: 0 min(5px, 20%); min-width: 0;
+  font: 10px/22px ui-monospace, monospace; color: var(--fg); text-align: left; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fbar:hover, .fbar:focus-visible { filter: brightness(.92); }
+@media (prefers-color-scheme: dark) { .fbar:hover, .fbar:focus-visible { filter: brightness(1.25); } }
+.fbar.more {
+  cursor: default; color: var(--dim);
+  background: repeating-linear-gradient(135deg, var(--panel) 0 4px, var(--bg) 4px 8px);
+}
+.fbar[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.summary .scope-note code { font-size: 12px; }
+.flame-tip {
+  position: fixed; z-index: 50; pointer-events: none; max-width: min(60ch, calc(100vw - 8px));
+  padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); box-shadow: 0 4px 16px rgb(0 0 0 / .18);
+  font: 11px/1.5 ui-monospace, monospace; white-space: pre-line; overflow-wrap: anywhere;
+}
