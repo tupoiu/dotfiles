@@ -267,4 +267,12 @@ def test_the_tabs_swap_the_reading_and_keep_the_diff_controls_with_the_diff(
     assert page.evaluate(selected) == "skeleton"
     page.keyboard.press("n")
     assert page.evaluate(selected) == "diff"
+
+    # The world's files are text, so the Tests tab has nothing to list, and says so.
+    page.keyboard.press("3")
+    assert page.evaluate(selected) == "tests"
+    page.wait_for_selector("#tests-view .tl-head")
+    assert "No tests added" in page.text_content("#tests-view")
+    assert page.text_content("#count-tests") == "0"
+    assert page.is_hidden("#diff") and page.is_hidden("#diff-opts") and "view=tests" in page.url
     page.close()

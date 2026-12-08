@@ -24,7 +24,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import forge, gitio, profiling, projects, prs, rust_tests, skeleton
+from . import forge, gitio, profiling, projects, prs, rust_tests, skeleton, testlist
 from .config import DiffwebConfig, load_config
 from .gitio import INDEX, UPSTREAM, WORKTREE, Worktree
 from .hud import routes as hud_routes
@@ -707,6 +707,52 @@ def api_skeleton(
         "names": len(names),
         "tests": sum(len(f.names) for f in found if f.path in test_files),
         "documented": sum(1 for n in names if n.doc),
+    }
+
+
+@app.get("/api/w/{wt_id}/tests")
+def api_tests(
+    wt_id: str,
+    base: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    scope: str | None = None,
+    config: DiffwebConfig = Depends(get_config),
+) -> Any:
+    """Each test the range adds, changes or removes, per file, with its doc
+    (see testlist.py). Takes the same range and scope as /diff. Every file
+    is read, test file or not: Rust keeps its tests beside its code."""
+    wt = find_worktree(wt_id, config)
+    scope = _scope(scope)
+    base = _base(wt, base)
+    s, e = _range(wt, base, start, end)
+    changes = {
+        path: c
+        for path, c in gitio.raw_changes(wt.path, s, e).items()
+        if testlist.supported(path) and (in_scope(path, scope) or in_scope(c["old_path"] or path, scope))
+    }
+    olds = {p: (c["old_path"] or p) for p, c in changes.items()}
+    after = gitio.blobs_text(wt.path, e, [p for p, c in changes.items() if c["status"] != "D"])
+    before = gitio.blobs_text(wt.path, s, sorted({o for p, o in olds.items() if changes[p]["status"] != "A"}))
+    files: list[testlist.FileTests] = []
+    for path, c in changes.items():
+        status = c["status"]
+        ft = testlist.FileTests(path, olds[path], status)
+        try:
+            ft.tests = testlist.compare(
+                path,
+                before.get(olds[path]) if status != "A" else None,
+                after.get(path) if status != "D" else None,
+            )
+        except SyntaxError as err:
+            ft.error = f"not readable as Python: {err.msg} (line {err.lineno})"
+        if ft.tests or ft.error:
+            files.append(ft)
+    entries = [t for f in files for t in f.tests]
+    return {
+        "start": s, "end": e, "base": base,
+        "files": [f.as_json() for f in files],
+        **{state: sum(1 for t in entries if t.state == state) for state in ("new", "changed", "removed")},
     }
 
 

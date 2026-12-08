@@ -153,8 +153,9 @@ the default every time. Merge commits are marked `[merge]` in the from/to
 pickers. A range that merely *ends* at a merge is a range, and unaffected.
 
 **Tabs.** Under the map and the summary line, tabs pick how the range is read:
-*Diff* or *Skeleton* (below), each with a count once it has loaded. The tab
-rides in the URL as `view=skeleton` (the older `skeleton=1` still opens it).
+*Diff*, *Skeleton* or *Tests* (both below), each with a count once it has
+loaded. The tab rides in the URL as `view=skeleton` or `view=tests` (the older
+`skeleton=1` still opens the skeleton).
 The controls that only the diff has - *side-by-side*, *hide reviewed*, *hide
 tests*, *true diff*, *structural*, *collapse all* - sit beside the tabs and show
 only under *Diff*.
@@ -284,8 +285,8 @@ as one. The page draws plain text first and fetches a file's two sides from
 **Keyboard.** `j`/`k` move between files (skipping any hidden by *hide reviewed*), `g`/`G` jump to first/last, `o` (or
 Enter) collapses the focused file, `v` marks it reviewed, `c` collapses or
 expands everything, `s` toggles side-by-side, `t` hides or shows test files,
-`1`/`2` pick the Diff or Skeleton tab (`n` flips between them), and `?` shows
-the list. Shortcuts
+`1`/`2`/`3` pick the Diff, Skeleton or Tests tab (`n` flips between the diff
+and the skeleton), and `?` shows the list. Shortcuts
 stay out of the way while you are typing in a commit select.
 
 File headers stick below the toolbar as you scroll, so you always know which
@@ -370,6 +371,26 @@ paints from what is stored, asks again at once if that is over two minutes old,
 then polls every two minutes while the tab is visible. The refresh glyph asks
 GitHub straight away. A failed refresh keeps the old rows and says how old they
 are. The code is in `hud/`, apart from the diff viewer.
+
+### From Claude: tests tab
+
+The *Tests* tab (key `3`) lists each test the range adds, changes or removes,
+grouped by file: its name, with the first paragraph of its docstring small and
+grey under it. A mark says what happened to it - `+` new, `~` changed, `−`
+removed (struck through) - so a test that went away is as plain as one that
+came. Clicking a name shows the test in the diff, turning *hide tests* off
+first if it would hide it; a removed test goes to its file.
+
+A test is what its language calls one (`testlist.py`): a Python `def test*`
+or a `test*` method of a `Test*` class; a Rust `fn` under `#[test]`,
+`#[tokio::test]`, `#[rstest]` or `#[test_case]`; a TypeScript or JavaScript
+`test("...")`/`it("...")`, named with the `describe("...")` blocks it is in
+(`outer › inner › name`). Every changed file of those languages is read,
+test file or not, since Rust keeps its tests beside its code. Tests are matched
+by name in the same file (the old path, for a rename): changed means the
+test's text differs, decorators and attributes included, trailing whitespace
+not. A renamed test is one removed and one new. Like the skeleton, the tab
+reads the whole range: *hide tests* is the diff's.
 
 ### From Claude: skeleton view
 
@@ -524,6 +545,7 @@ Not built: GitHub's review comments are not shown.
 | `gitio.py` | argv-only git wrappers, worktree discovery, ref validation |
 | `structural.py` | difftastic JSON + the two blobs -> unified diff hunks, spliced into git's patch |
 | `skeleton.py` | the public names a range adds, with signatures and docstrings, for the skeleton view |
+| `testlist.py` | the tests a range adds, changes or removes, with their docstrings, for the Tests tab |
 | `projects.py` | each changed file's project and kind (code, tests, docs), for the flame map |
 | `state.py` | SQLite reviewed-state and per-worktree base-ref overrides |
 | `app.py` | FastAPI routes |
@@ -539,6 +561,7 @@ Not built: GitHub's review comments are not shown.
 | `web/diff/highlight.ts` | highlight.js over whole files, cut into lines |
 | `web/keys.ts` | keyboard navigation, imported by `worktree.ts` |
 | `web/skeleton.ts` | draws the skeleton view from `/api/w/{id}/skeleton` |
+| `web/tests.ts` | draws the Tests tab from `/api/w/{id}/tests` |
 | `web/flame.ts` | the flame map: projects, the icicle's folding, and its HTML |
 | `static/`, `templates/` | the UI; `static/vendor/` and `static/dist/` are gitignored, populated by `poe fetch-diffweb-assets` and `poe diffweb-build` |
 | `package.json`, `tsconfig.json` | the bun build, plus dev-only tooling: `tsc`, playwright |

@@ -12,7 +12,7 @@ const KEYS: [key: string, does: string][] = [
   ["c", "collapse or expand all"],
   ["s", "toggle side-by-side"],
   ["t", "hide or show test files"],
-  ["1 / 2", "the Diff or Skeleton tab"],
+  ["1 / 2 / 3", "the Diff, Skeleton or Tests tab"],
   ["n", "flip between the diff and the skeleton"],
   ["m", "show or hide the map of where the change is"],
   ["g / G", "first / last file"],
@@ -134,6 +134,7 @@ document.addEventListener("keydown", (e) => {
     case "n": view("toggle-skeleton"); break;
     case "1": view("diff"); break;
     case "2": view("skeleton"); break;
+    case "3": view("tests"); break;
     case "m": toggleCheckbox("show-map"); break;
     case "b": {
       const rail = document.getElementById("rail-toggle");

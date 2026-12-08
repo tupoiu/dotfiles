@@ -3,6 +3,7 @@ import { filePath, parseDiff, type DiffFile } from "./diff/parse.ts";
 import { addInterval, esc, renderBody, renderFile, type FileView, type Interval } from "./diff/render.ts";
 import { fileLines, highlightFile, highlightLine, languageFor, type HlLine } from "./diff/highlight.ts";
 import { skeletonHtml, type SkeletonResponse } from "./skeleton.ts";
+import { testsHtml, total as testsTotal, type TestsResponse } from "./tests.ts";
 import { attachFit, attachTips, fitCounts, mapHtml, type MapFile } from "./flame.ts";
 import { initPr } from "./pr.ts";
 
@@ -309,9 +310,13 @@ async function loadCommits(): Promise<boolean> {
 async function render(): Promise<void> {
   // The diff is drawn even under the skeleton, so a jump from a name to its
   // definition is instant. A skeleton out of sight is only marked stale.
-  skeletonFor = "";
+  skeletonFor = testsFor = "";
   try {
-    await Promise.all([renderDiff(), view === "skeleton" ? renderSkeleton() : null]);
+    await Promise.all([
+      renderDiff(),
+      view === "skeleton" ? renderSkeleton() : null,
+      view === "tests" ? renderTests() : null,
+    ]);
   } catch (err) {
     console.error(err);
     status("loading diff failed");
@@ -935,8 +940,9 @@ $summary.addEventListener("click", (e) => {
 // each a tab. Only the diff has its own controls (side-by-side, hide tests...),
 // and they show only under its tab. The tab rides in the URL as view=;
 // skeleton=1 is the older spelling of view=skeleton.
-type View = "diff" | "skeleton";
-const VIEWS: View[] = ["diff", "skeleton"];
+type View = "diff" | "skeleton" | "tests";
+const VIEWS: View[] = ["diff", "skeleton", "tests"];
+const $tests = byId<HTMLElement>("tests-view");
 const $diffOpts = byId<HTMLElement>("diff-opts");
 const $tabs = [...document.querySelectorAll<HTMLButtonElement>(".view-tab")];
 function viewFromUrl(): View {
@@ -969,6 +975,7 @@ function showView(v: View): void {
   $diff.hidden = v !== "diff";
   $diffOpts.hidden = v !== "diff";
   $skeleton.hidden = v !== "skeleton";
+  $tests.hidden = v !== "tests";
   for (const t of $tabs) t.setAttribute("aria-selected", String(t.dataset.view === v));
 }
 
@@ -977,6 +984,7 @@ function setView(v: View): void {
   showView(v);
   syncUrl();
   if (v === "skeleton" && skeletonFor !== JSON.stringify(skeletonQuery())) void renderSkeleton();
+  if (v === "tests" && testsFor !== JSON.stringify(skeletonQuery())) void renderTests();
 }
 
 for (const t of $tabs) t.addEventListener("click", () => setView(t.dataset.view as View));
@@ -1034,6 +1042,45 @@ $skeleton.addEventListener("click", (e) => {
   if (!link) return;
   e.preventDefault();
   setView("diff");
+  void jumpTo(link.dataset.path!, Number(link.dataset.line));
+});
+
+// --- tests ------------------------------------------------------------------
+
+// Each test the range adds, changes or removes. Like the skeleton it reads the
+// whole range: "hide tests" is the diff's. A name opens the test in the diff,
+// turning "hide tests" off first if it would hide it.
+let testsFor = "";  // the range the drawn tests are for; "" when stale
+let testsGen = 0;
+
+async function renderTests(): Promise<void> {
+  const gen = ++testsGen;
+  const q = skeletonQuery();
+  const want = JSON.stringify(q);
+  if (!$tests.childElementCount) $tests.textContent = "reading the range’s tests…";
+  const r = await fetch(api("tests", q));
+  const data = (await r.json()) as TestsResponse;
+  if (gen !== testsGen) return;
+  if (!r.ok || data.error) {
+    $tests.innerHTML = `<span class="warn">${esc(data.error ?? `loading tests failed (${r.status})`)}</span>`;
+    return;
+  }
+  $tests.innerHTML = testsHtml(data);
+  setCount("tests", String(testsTotal(data)));
+  testsFor = want;
+}
+
+$tests.addEventListener("click", async (e) => {
+  const link = (e.target as Element).closest<HTMLElement>("a.tl-name");
+  if (!link) return;
+  e.preventDefault();
+  setView("diff");
+  // The diff drawn without its tests has the file, but not the test's line:
+  // wait for the one with them before looking.
+  if ($hideTests?.checked) {
+    $hideTests.checked = false;
+    await render();
+  }
   void jumpTo(link.dataset.path!, Number(link.dataset.line));
 });
 
