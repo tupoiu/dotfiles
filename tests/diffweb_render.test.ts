@@ -347,3 +347,30 @@ describe("files with no hunks", () => {
     expect(html).toContain('<span class="dw-tag dw-tag-deleted">deleted</span>');
   });
 });
+
+describe("the hidden tests of a Rust file", () => {
+  const view = (extra: object): string =>
+    renderBody({ file: parseDiff(SIMPLE)[0]!, sideBySide: false, ...extra });
+
+  test("a row at the bottom says which lines are tests, hidden by hide tests", () => {
+    const html = view({ testsFrom: 47, testsTo: 96 });
+    expect(html).toContain('<tr class="dw-hunk dw-tests-cut">');
+    expect(html).toContain("Lines 47–96: tests, hidden by <em>hide tests</em>");
+    expect(html.indexOf("dw-tests-cut")).toBeGreaterThan(html.lastIndexOf("dw-add"));
+  });
+
+  test("before the file's text has loaded, it says where they start", () => {
+    expect(view({ testsFrom: 47 })).toContain("From line 47: tests");
+    expect(view({ testsFrom: 47, testsTo: 47 })).toContain("Line 47: tests");
+  });
+
+  test("a file with nothing hidden has no such row", () => {
+    expect(view({})).not.toContain("dw-tests-cut");
+    expect(view({ testsFrom: null })).not.toContain("dw-tests-cut");
+  });
+
+  test("side by side, the note spans the code columns", () => {
+    expect(renderBody({ file: parseDiff(SIMPLE)[0]!, sideBySide: true, testsFrom: 5, testsTo: 9 }))
+      .toContain('<td class="dw-gutter"></td><td class="dw-code dw-hunk-text" colspan="3">Lines 5–9');
+  });
+});

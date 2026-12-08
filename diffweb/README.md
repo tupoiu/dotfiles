@@ -181,7 +181,8 @@ line to the end of the file, the same rule as the `loc` command. Added lines
 are judged by the new file and removed ones by the old one. A file whose only
 changes were tests goes, like a test file. The counts leave the cut lines out,
 the tests stat includes them (as "Rust, inside files" in its breakdown), and
-expanding the last gap of a file stops where its tests start. The cut is
+expanding the last gap of a file stops where its tests start. A row at the
+bottom of the file says so: *Lines 47–96: tests, hidden by hide tests*. The cut is
 skipped on a merge's remerge diff and on the structural diff.
 
 **Emphasis.** Files that deserve a closer look stand out: each `emphasis`

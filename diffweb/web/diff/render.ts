@@ -26,6 +26,11 @@ export interface FileView {
   // The end side's lines. Expanders need them; without them none are drawn.
   endLines?: string[] | null;
   revealed?: Interval[];
+  // With "hide tests", where a Rust file's tests start, and its last line when
+  // known: a row at the bottom says they are hidden, so the file does not
+  // seem to just end.
+  testsFrom?: number | null;
+  testsTo?: number | null;
 }
 
 export const esc = (s: string): string =>
@@ -320,7 +325,19 @@ function tableRows(v: FileView): string {
     }
     if (gap.before !== null) out += hunkRows(v, f.hunks[gap.before]!);
   }
-  return out;
+  return out + testsCutRow(v);
+}
+
+// The row that says the rest of the file is tests, hidden by "hide tests".
+export function testsCutRow(v: FileView): string {
+  const from = v.testsFrom;
+  if (!from) return "";
+  const to = v.testsTo;
+  const lines = to && to > from ? `Lines ${from}–${to}` : to === from ? `Line ${from}` : `From line ${from}`;
+  const gutter = `<td class="dw-gutter"${v.sideBySide ? "" : ' colspan="2"'}></td>`;
+  const span = v.sideBySide ? ' colspan="3"' : "";
+  return `<tr class="dw-hunk dw-tests-cut">${gutter}<td class="dw-code dw-hunk-text"${span}>` +
+    `${lines}: tests, hidden by <em>hide tests</em></td></tr>`;
 }
 
 // --- a whole file ---------------------------------------------------------

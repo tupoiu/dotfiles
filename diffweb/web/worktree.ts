@@ -502,7 +502,10 @@ function draw(diffText: string, target?: HTMLElement): void {
     const path = infoByPath[key]?.path ?? key;
     const d: Drawn = {
       key,
-      view: { file, sideBySide: $sbs.checked, revealed: revealedByFile.get(revealKey(key)) ?? [] },
+      view: {
+        file, sideBySide: $sbs.checked, revealed: revealedByFile.get(revealKey(key)) ?? [],
+        testsFrom: testsFrom.get(key) ?? null,
+      },
     };
     const ready = prepare(d);
     html.push(renderFile(d.view, { id: anchorFor(path), path, name: displayName(path) }));
@@ -615,6 +618,7 @@ function applySides(d: Drawn, lang: string | null, expand: boolean, old: Side | 
     };
   }
   const cut = testsFrom.get(d.key);
+  if (cut && now) d.view.testsTo = now.lines.length;
   if (expand && now) d.view.endLines = cut ? now.lines.slice(0, cut - 1) : now.lines;
 }
 
