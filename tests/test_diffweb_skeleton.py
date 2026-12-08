@@ -214,9 +214,47 @@ def test_rust_structs_carry_their_fields_with_docs() -> None:
     assert [m.name for m in by["Bound"].members] == ["f"]
 
 
-def test_only_structs_have_members() -> None:
+def test_structs_and_enums_have_members_and_functions_none() -> None:
     names = skeleton.rust_names(RS)
-    assert [len(n.members) for n in names] == [0, 1, 0]
+    assert [len(n.members) for n in names] == [0, 1, 2]
+
+
+RS_ENUMS = src('''
+    /// How a reset Job stands.
+    #[derive(Debug, PartialEq)]
+    pub enum Outcome<E: Error> {
+        /// Still going.
+        Running,
+        // A plain comment is no doc.
+        #[serde(rename = "ok")]
+        Succeeded(Vec<String>, u8),
+        /// It failed: `reason` says why.
+        Failed { reason: String, code: Option<(u8, u16)> },
+        r#Type = 4,
+        Multi {
+            a: u8,
+            b: (u8, u16,),
+        },
+    }
+
+    pub enum Empty {}
+''')
+
+
+def test_rust_enums_carry_their_variants_with_docs() -> None:
+    by = {n.qual: n for n in skeleton.rust_names(RS_ENUMS)}
+    outcome = by["Outcome"].members
+    assert [(m.name, m.signature, m.doc) for m in outcome] == [
+        ("Running", "Running", "Still going."),
+        ("Succeeded", "Succeeded(Vec<String>, u8)", ""),
+        ("Failed", "Failed { reason: String, code: Option<(u8, u16)> }", "It failed: `reason` says why."),
+        ("Type", "r#Type = 4", ""),
+        # Written over several lines, with trailing commas, it is still one line.
+        ("Multi", "Multi { a: u8, b: (u8, u16) }", ""),
+    ]
+    # Each variant is at its own line, past its attributes.
+    assert [m.line for m in outcome] == [5, 8, 10, 11, 12]
+    assert by["Empty"].members == ()
 
 
 RS_IMPLS = src('''

@@ -420,7 +420,9 @@ struct with fields has *N fields* under it, folded; opened, it lists each field
 (private ones too: they are what the struct is) with its `///` doc, whatever
 *show docstrings* says, and an amber rule on a field with none. A field links to
 its line like a name does, and an opened struct stays open through a live
-redraw. A name
+redraw. A Rust enum folds its variants the same way, as *N variants*: each
+named in bold before what it carries (`Failed { reason: String }`, `Code(u8)`,
+`A = 4`), with its `///` doc. A name
 is added when the start of the range does not define it in that file, so a
 docstring changed on an existing name is not shown. The rules are in
 `skeleton.py` and the endpoint is `/api/w/{id}/skeleton`, which takes the same

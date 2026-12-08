@@ -7,6 +7,7 @@
 import { esc } from "./diff/render.ts";
 
 // A field of a Rust struct: `pub from: u32`, or `0` for a tuple struct's first.
+// Or a variant of a Rust enum: `Failed { reason: String }`, named `Failed`.
 export interface SkeletonMember {
   name: string;
   signature: string;
@@ -21,7 +22,7 @@ export interface SkeletonName {
   signature: string;
   doc: string;
   line: number;       // end side, 1-based
-  members?: SkeletonMember[];  // a Rust struct's fields
+  members?: SkeletonMember[];  // a Rust struct's fields or an enum's variants
 }
 
 export interface SkeletonFile {
@@ -59,7 +60,13 @@ export function signatureHtml(n: SkeletonName): string {
 // A field as highlighted code: its visibility (`pub`, `pub(crate)`) as the
 // keyword, then the name, then its type. A tuple struct's field has no name in
 // its text, so its number goes in front: `0: pub u8`.
-export function memberHtml(m: SkeletonMember): string {
+export function memberHtml(m: SkeletonMember, variant = false): string {
+  if (variant) {
+    // `Failed { reason: String }`: the name, then what it carries.
+    const v = /^((?:r#)?)([A-Za-z_]\w*)/.exec(m.signature);
+    if (!v || v[2] !== m.name) return esc(m.signature);
+    return `${esc(v[1] ?? "")}<span class="nm">${esc(m.name)}</span>${esc(m.signature.slice(v[0].length))}`;
+  }
   const named = /^(pub(?:\([^)]*\))?\s+)?((?:r#)?)([A-Za-z_]\w*)(?=\s*:)/.exec(m.signature);
   if (!named || named[3] !== m.name) {
     return `<span class="owner">${esc(m.name)}:</span> ${esc(m.signature)}`;
@@ -69,18 +76,20 @@ export function memberHtml(m: SkeletonMember): string {
     `${esc(named[2] ?? "")}<span class="nm">${esc(m.name)}</span>${esc(m.signature.slice(named[0].length))}`;
 }
 
-// A struct's fields, folded under it. Open, each shows its doc whatever the
+// A struct's fields or an enum's variants, folded under it. Open, each shows its doc whatever the
 // "show docstrings" box says: opening it is asking to read them. `key` names
 // the struct across redraws, so the page can keep it open.
 function membersHtml(path: string, n: SkeletonName): string {
   const ms = n.members ?? [];
   if (!ms.length) return "";
+  const variants = n.kind === "enum";
+  const sep = variants ? "::" : ".";
   const rows = ms.map((m) =>
     `<div class="skel-member${m.doc ? "" : " nodoc"}">` +
     `<a class="sg" href="#" data-path="${esc(path)}" data-line="${m.line}"` +
-    ` title="Go to ${esc(n.qual)}.${esc(m.name)} in the diff (line ${m.line})">${memberHtml(m)}</a>` +
+    ` title="Go to ${esc(n.qual)}${sep}${esc(m.name)} in the diff (line ${m.line})">${memberHtml(m, variants)}</a>` +
     `<div class="mdoc">${m.doc ? docHtml(m.doc) : "No docstring."}</div></div>`);
-  const word = ms.length === 1 ? "field" : "fields";
+  const word = (variants ? "variant" : "field") + (ms.length === 1 ? "" : "s");
   return `<details class="skel-members" data-key="${esc(`${path}::${n.qual}`)}">` +
     `<summary>${ms.length} ${word}</summary>${rows.join("")}</details>`;
 }

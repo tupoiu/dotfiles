@@ -112,3 +112,19 @@ test("a field shows its visibility as the keyword; a tuple field its number", ()
   expect(memberHtml({ name: "0", signature: "pub u8", doc: "", line: 1 }))
     .toBe('<span class="owner">0:</span> pub u8');
 });
+
+test("an enum folds its variants under it, each named in bold before what it carries", () => {
+  const en = {
+    kind: "enum", name: "Outcome", qual: "Outcome", signature: "enum Outcome", doc: "How it stands.", line: 3,
+    members: [
+      { name: "Running", signature: "Running", doc: "Still going.", line: 5 },
+      { name: "Failed", signature: "Failed { reason: String }", doc: "", line: 7 },
+    ],
+  };
+  const html = skeletonHtml({ names: 1, documented: 1, files: [{ path: "a.rs", documented: 1, error: "", names: [en] }] });
+  expect(html).toContain('<summary>2 variants</summary>');
+  expect(html).toContain('title="Go to Outcome::Failed in the diff (line 7)"');
+  expect(memberHtml(en.members[1]!, true)).toBe('<span class="nm">Failed</span> { reason: String }');
+  expect(memberHtml({ name: "Type", signature: "r#Type = 4", doc: "", line: 1 }, true))
+    .toBe('r#<span class="nm">Type</span> = 4');
+});

@@ -12,6 +12,7 @@ Public means what another module could use:
   `pub(crate)` is not public). The doc is the `///` block above, past any
   `#[...]` attributes. A struct also carries its fields as `members`, each
   with its own `///` doc, private fields included: they are what the struct is.
+  An enum carries its variants the same way.
 
 Only names the range adds count: a name is new when the start of the range
 does not define it in the same file (the old path, for a rename). Changed
@@ -32,7 +33,8 @@ from pathlib import PurePosixPath
 
 @dataclass(frozen=True)
 class Member:
-    """A field of a struct: `pub from: u32`, or `0` for a tuple struct's first."""
+    """A field of a struct: `pub from: u32`, or `0` for a tuple struct's first.
+    Or a variant of an enum: `Failed { reason: String }`, named `Failed`."""
 
     name: str
     signature: str  # the field as written, attributes and comments left out
@@ -48,7 +50,7 @@ class Name:
     signature: str  # `def mute(self, pr_id: str) -> None`, without a body
     doc: str        # first paragraph of the docstring, "" when there is none
     line: int       # 1-based, the `def`/`function`/`fn` line on the end side
-    members: tuple[Member, ...] = ()  # a Rust struct's fields, in order
+    members: tuple[Member, ...] = ()  # a Rust struct's fields or an enum's variants, in order
 
 
 @dataclass
@@ -246,6 +248,7 @@ def _impl_type(line: str) -> str | None:
 
 
 _RS_FIELD = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:r#)?([A-Za-z_]\w*)\s*:")
+_RS_VARIANT = re.compile(r"^(?:r#)?([A-Za-z_]\w*)")
 
 
 def _without_line_comment(line: str) -> str:
@@ -277,9 +280,12 @@ def _closes_angle(line: str, j: int) -> bool:
     return line[j] == ">" and line[j - 1 : j] not in ("-", "=")
 
 
-def rust_struct_fields(lines: list[str], i: int, *, limit: int = 500) -> tuple[Member, ...]:
+def rust_members(lines: list[str], i: int, *, enum: bool = False, limit: int = 500) -> tuple[Member, ...]:
     """The fields of the struct declared on line i: named ones for `{ .. }`,
-    numbered ones for a tuple struct's `( .. )`, none for a unit struct."""
+    numbered ones for a tuple struct's `( .. )`, none for a unit struct.
+    With `enum`, the variants of the enum declared there: `Idle`,
+    `Failed { reason: String }`, `Code(u8)` or `A = 1`, each named by its
+    leading identifier."""
     # Find the body: the first `{` or `(` outside the generics. After a
     # `where`, a `(` is in a bound (`F: Fn(u8)`), so only `{` or `;` count.
     angle = 0
@@ -291,7 +297,7 @@ def rust_struct_fields(lines: list[str], i: int, *, limit: int = 500) -> tuple[M
                 angle += 1
             elif angle and _closes_angle(line, j):
                 angle -= 1
-            elif angle == 0 and (ch in "{;" or (ch == "(" and not re.search(r"\bwhere\b", line[:j]))):
+            elif angle == 0 and (ch in "{;" or (ch == "(" and not enum and not re.search(r"\bwhere\b", line[:j]))):
                 opener = (li, j, ch)
                 break
         if opener:
@@ -311,8 +317,13 @@ def rust_struct_fields(lines: list[str], i: int, *, limit: int = 500) -> tuple[M
         raw = "".join(buf)
         at = _past_attributes(raw)
         text = " ".join(raw[at:].split()).strip()
+        # A body written over several lines ends in a trailing comma: drop it.
+        text = re.sub(r",\s*([)\]>])", r"\1", re.sub(r",\s*\}", " }", text))
         if text:
-            if open_ch == "{":
+            if enum:
+                m = _RS_VARIANT.match(text)
+                name = m.group(1) if m else text
+            elif open_ch == "{":
                 m = _RS_FIELD.match(text)
                 name = m.group(1) if m else text
             else:
@@ -381,7 +392,7 @@ def rust_names(text: str) -> list[Name]:
         doc = _comment_above(lines, i, line_prefix="///", skip=_RS_ATTR)
         inside = [t for at, t in impls if at < indent]
         qual = f"{inside[-1]}::{name}" if fn and inside else name
-        members = rust_struct_fields(lines, i) if kind == "struct" else ()
+        members = rust_members(lines, i, enum=kind == "enum") if kind in ("struct", "enum") else ()
         out.append(Name("method" if qual != name else kind, name, qual, sig, doc, i + 1, members))
     return out
 
