@@ -180,7 +180,10 @@ def test_a_test_is_new_changed_or_removed_by_name() -> None:
         def test_edited():
             assert 2
     ''')
-    # Trailing whitespace is no change; the new ones come in the end's order, then the removed.
+    # Trailing whitespace is no change (added here in code: an editor or hook would trim it);
+    # the new ones come in the end's order, then the removed.
+    new = new.replace("def test_kept():\n    assert 1\n", "def test_kept():\n    assert 1   \n")
+    assert "assert 1   \n" in new
     assert states("t.py", old, new) == [("new", "test_added"), ("changed", "test_edited"), ("removed", "test_gone")]
     assert states("t.py", None, new) == [("new", "test_added"), ("new", "test_kept"), ("new", "test_edited")]
     assert states("t.py", old, None) == [("removed", "test_kept"), ("removed", "test_edited"), ("removed", "test_gone")]
