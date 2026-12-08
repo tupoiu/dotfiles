@@ -386,6 +386,9 @@ body.hide-reviewed .dw-file.is-reviewed { display: none; }
 .hud-repo {
   font: 11px ui-monospace, monospace; color: var(--dim); margin-right: 8px;
 }
+.hud-page { display: inline-block; vertical-align: -2px; margin: 0 8px 0 -2px; line-height: 0; }
+.hud-page .mark { display: block; border-radius: 3px; }
+.hud-page:hover .mark, .hud-page:focus-visible .mark { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hud-wt {
   font: 11px ui-monospace, monospace; margin-left: 8px; padding: 0 7px;
   border: 1px solid var(--line); border-radius: 999px; white-space: nowrap;

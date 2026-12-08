@@ -95,7 +95,6 @@ Scratchpad. Add anything, however half-formed - nothing here is committed to.
   Peter has not said yes or no to it.
 - PR page: draw the description as markdown. It is plain text now.
 - PR page: `#123` on its own in the URL box, for a repo in `hud.repos`.
-- HUD: a link on each row to that PR on the PR page.
 - HUD: a per-repo or global toggle to include team review requests
   (`review-requested:@me`), for people on small teams where those are personal.
 - Low prio: Merge commits: the remerge/true-diff split only applies to a single merge

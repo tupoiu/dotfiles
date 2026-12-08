@@ -308,7 +308,9 @@ the server, so that is nearly the whole wait. Profiles land in `profile_log` as 
 capped at `profile_keep`.
 
 **HUD** (`/hud`, on when `hud.repos` is set). One page with my pull requests
-across the configured repos, linked from the header of every page:
+across the configured repos, linked from the header of every page. On each row
+the `#123` chip opens the PR on GitHub and the diffweb icon beside it opens it
+on diffweb's PR page:
 
 - *My open PRs*, drafts included, grouped by repo and sorted by GitHub's
   `updatedAt`, newest first.

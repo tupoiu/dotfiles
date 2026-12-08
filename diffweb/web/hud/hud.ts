@@ -101,8 +101,15 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-// The catalog's PR chip, then the title, then a link to the local worktree's
-// diff when one is checked out on the PR's branch.
+// diffweb's own icon, as the header draws it, for the link to the PR page.
+const MARK = document.querySelector<HTMLImageElement>(".brand .mark")?.getAttribute("src") ?? "";
+
+// diffweb's page for a PR: /pr/<owner>/<repo>/<number>.
+export const prPage = (pr: Pick<Pr, "repo" | "number">) => `/pr/${pr.repo}/${pr.number}`;
+
+// The catalog's PR chip (to GitHub), diffweb's icon (to its PR page), then the
+// title, then a link to the local worktree's diff when one is checked out on
+// the PR's branch.
 function prCell(pr: Pr, withRepo = false): HTMLTableCellElement {
   const cell = el("td", "hud-pr");
   if (withRepo) cell.append(el("span", "hud-repo", pr.repo.split("/")[1] ?? pr.repo));
@@ -111,7 +118,16 @@ function prCell(pr: Pr, withRepo = false): HTMLTableCellElement {
   chip.target = "_blank";
   chip.rel = "noopener";
   chip.title = `${pr.status} on GitHub`;
-  cell.append(chip, el("span", "hud-title", pr.title));
+  const page = el("a", "hud-page");
+  page.href = prPage(pr);
+  page.title = "Open this PR in diffweb";
+  page.setAttribute("aria-label", `#${pr.number} in diffweb`);
+  const icon = el("img", "mark");
+  icon.src = MARK;
+  icon.alt = "";
+  icon.width = icon.height = 14;
+  page.append(icon);
+  cell.append(chip, page, el("span", "hud-title", pr.title));
   if (pr.worktree) {
     const wt = el("a", "hud-wt", pr.worktree.name);
     wt.href = `/w/${pr.worktree.id}`;
