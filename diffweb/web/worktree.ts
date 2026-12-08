@@ -82,7 +82,6 @@ const $end = byId<HTMLSelectElement>("end");
 const $sbs = byId<HTMLInputElement>("sbs");
 const $hideReviewed = byId<HTMLInputElement>("hide-reviewed");
 const $hideTests = byId<HTMLInputElement | null>("hide-tests");
-const $skeletonBox = byId<HTMLInputElement>("skeleton");
 const $skeleton = byId<HTMLElement>("skeleton-view");
 const $mapBox = byId<HTMLInputElement>("show-map");
 const $flame = byId<HTMLElement>("flame");
@@ -265,7 +264,7 @@ function syncUrl(): void {
   if ($end.value) q.set("end", $end.value);
   if ($trueDiff.checked) q.set("remerge", "0");
   if ($hideTests?.checked) q.set("tests", "0");
-  if ($skeletonBox.checked) q.set("skeleton", "1");
+  if (view !== "diff") q.set("view", view);
   if ($skeleton.classList.contains("show-docs")) q.set("docs", "1");
   if (scope) q.set("scope", scope);
   history.replaceState(null, "", `${location.pathname}?${q}`);
@@ -312,7 +311,7 @@ async function render(): Promise<void> {
   // definition is instant. A skeleton out of sight is only marked stale.
   skeletonFor = "";
   try {
-    await Promise.all([renderDiff(), $skeletonBox.checked ? renderSkeleton() : null]);
+    await Promise.all([renderDiff(), view === "skeleton" ? renderSkeleton() : null]);
   } catch (err) {
     console.error(err);
     status("loading diff failed");
@@ -370,6 +369,7 @@ async function renderDiff(): Promise<void> {
   const states = Object.values(currentReview);
   const reviewed = states.filter((v) => v === "reviewed").length;
   const changed = states.filter((v) => v === "changed").length;
+  setCount("diff", `${files.length} file${files.length === 1 ? "" : "s"}`);
   $summary.innerHTML =
     `${files.length} files · <span class="add">+${added}</span> <span class="del">−${removed}</span>` +
     testsStat(data) +
@@ -931,12 +931,30 @@ $summary.addEventListener("click", (e) => {
 
 // --- skeleton ---------------------------------------------------------------
 
-// The skeleton swaps places with the diff: the public names the range adds,
-// each a link to its definition. It rides in the URL like "hide tests" does.
+// The page reads the range three ways - the diff, its skeleton, its tests -
+// each a tab. Only the diff has its own controls (side-by-side, hide tests...),
+// and they show only under its tab. The tab rides in the URL as view=;
+// skeleton=1 is the older spelling of view=skeleton.
+type View = "diff" | "skeleton";
+const VIEWS: View[] = ["diff", "skeleton"];
+const $diffOpts = byId<HTMLElement>("diff-opts");
+const $tabs = [...document.querySelectorAll<HTMLButtonElement>(".view-tab")];
+function viewFromUrl(): View {
+  const v = params.get("view");
+  if (VIEWS.includes(v as View)) return v as View;
+  return params.get("skeleton") === "1" ? "skeleton" : "diff";
+}
+let view: View = viewFromUrl();
+
+// The figure next to a tab's name, once that reading has been loaded.
+function setCount(v: View, text: string): void {
+  const n = document.getElementById(`count-${v}`);
+  if (n) n.textContent = text;
+}
+
 let skeletonFor = "";  // the range the drawn skeleton is for; "" when stale
 const openStructs = new Set<string>();  // `path::qual` of the structs showing their fields
 let skeletonGen = 0;
-$skeletonBox.checked = params.get("skeleton") === "1";
 
 // Docstrings under each name, or signatures only (the default): a compact
 // table of contents. The URL's docs= wins over what this browser last chose.
@@ -946,21 +964,40 @@ try { docsOn = localStorage.getItem(DOCS_KEY) === "1"; } catch { /* private mode
 if (params.has("docs")) docsOn = params.get("docs") === "1";
 $skeleton.classList.toggle("show-docs", docsOn);
 
-function showSkeleton(on: boolean): void {
-  $skeletonBox.checked = on;
-  $diff.hidden = on;
-  $skeleton.hidden = !on;
+function showView(v: View): void {
+  view = v;
+  $diff.hidden = v !== "diff";
+  $diffOpts.hidden = v !== "diff";
+  $skeleton.hidden = v !== "skeleton";
+  for (const t of $tabs) t.setAttribute("aria-selected", String(t.dataset.view === v));
 }
 
-function toggleSkeleton(on: boolean): void {
-  showSkeleton(on);
+function setView(v: View): void {
+  if (v === view) return;
+  showView(v);
   syncUrl();
-  if (on && skeletonFor !== JSON.stringify(rangeQuery())) void renderSkeleton();
+  if (v === "skeleton" && skeletonFor !== JSON.stringify(skeletonQuery())) void renderSkeleton();
+}
+
+for (const t of $tabs) t.addEventListener("click", () => setView(t.dataset.view as View));
+// For the keys: n flips between the diff and the skeleton, 1-3 pick a tab.
+document.addEventListener("diffweb:view", (e) => {
+  const want = (e as CustomEvent<string>).detail;
+  if (want === "toggle-skeleton") setView(view === "skeleton" ? "diff" : "skeleton");
+  else if (VIEWS.includes(want as View)) setView(want as View);
+});
+
+// "hide tests" is the diff's: the skeleton always reads the whole range, and
+// marks which of its files are tests.
+function skeletonQuery(): Query {
+  const q = rangeQuery();
+  delete q.tests;
+  return q;
 }
 
 async function renderSkeleton(): Promise<void> {
   const gen = ++skeletonGen;
-  const q = rangeQuery();
+  const q = skeletonQuery();
   const want = JSON.stringify(q);
   if (!$skeleton.childElementCount) $skeleton.textContent = "reading the range’s public names…";
   const r = await fetch(api("skeleton", q));
@@ -971,6 +1008,7 @@ async function renderSkeleton(): Promise<void> {
     return;
   }
   $skeleton.innerHTML = skeletonHtml(data, $skeleton.classList.contains("show-docs"));
+  setCount("skeleton", `${data.names} name${data.names === 1 ? "" : "s"}`);
   // A struct opened to show its fields stays open through a redraw.
   for (const d of $skeleton.querySelectorAll<HTMLDetailsElement>("details.skel-members")) {
     d.open = openStructs.has(d.dataset.key!);
@@ -978,7 +1016,6 @@ async function renderSkeleton(): Promise<void> {
   skeletonFor = want;
 }
 
-$skeletonBox.addEventListener("change", () => toggleSkeleton($skeletonBox.checked));
 $skeleton.addEventListener("change", (e) => {
   const box = e.target as HTMLInputElement;
   if (box.id !== "skel-docs") return;
@@ -996,7 +1033,7 @@ $skeleton.addEventListener("click", (e) => {
   const link = (e.target as Element).closest<HTMLElement>("a.sg");
   if (!link) return;
   e.preventDefault();
-  toggleSkeleton(false);
+  setView("diff");
   void jumpTo(link.dataset.path!, Number(link.dataset.line));
 });
 
@@ -1028,7 +1065,7 @@ async function jumpTo(path: string, line: number): Promise<void> {
 function showFile(path: string): void {
   const wrapper = document.getElementById(anchorFor(path));
   if (!wrapper) { status(`${renameTarget(path)} is not drawn yet`); return; }
-  if ($skeletonBox.checked) toggleSkeleton(false);
+  setView("diff");
   if (wrapper.offsetParent === null) { status(`${renameTarget(path)} is hidden by “hide reviewed”`); return; }
   status("");
   const bar = document.querySelector(".topbar")?.getBoundingClientRect().height ?? 0;
@@ -1036,7 +1073,7 @@ function showFile(path: string): void {
 }
 
 // Only which view is shown: the first render() draws it, once the range is known.
-showSkeleton($skeletonBox.checked);
+showView(view);
 
 if (el.dataset.live === "1") {
   const es = new EventSource(`/events/${WT}`);

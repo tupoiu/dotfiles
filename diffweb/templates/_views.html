@@ -1,0 +1,27 @@
+{# The three readings of the range, as tabs, and the controls only the diff has.
+   Shared by the worktree and PR pages: one script (worktree.ts) drives both. #}
+<div class="view-bar">
+  <div class="view-tabs" role="tablist" aria-label="Reading">
+    <button type="button" role="tab" class="view-tab" data-view="diff" aria-selected="true"
+            title="The diff (1)">Diff<span class="cnt" id="count-diff"></span></button>
+    <button type="button" role="tab" class="view-tab" data-view="skeleton" aria-selected="false"
+            title="Every public name the range adds, with its signature and docstring (2, or n)">Skeleton<span class="cnt" id="count-skeleton"></span></button>
+  </div>
+  <div class="diff-opts" id="diff-opts">
+    <label class="chk"><input type="checkbox" id="sbs"> side&#8209;by&#8209;side</label>
+    <label class="chk"><input type="checkbox" id="hide-reviewed"> hide reviewed</label>
+    {% if has_test_paths %}
+    <label class="chk" title="Leave out test files (tests.paths in the config) to read only the code">
+      <input type="checkbox" id="hide-tests"> hide tests</label>
+    {% endif %}
+    <label class="chk" id="true-diff-wrap" hidden
+           title="A merge commit shows only its conflict resolution (git show --remerge-diff) by default. Tick to see the whole diff against the first parent instead.">
+      <input type="checkbox" id="true-diff"> true diff</label>
+    {% if features.structural %}
+    <label class="chk"><input type="checkbox" id="structural" {% if not difft_available %}disabled{% endif %}>
+      structural</label>
+    {% endif %}
+    <button type="button" id="toggle-all" class="linkish">collapse all</button>
+  </div>
+  <button type="button" id="key-help-btn" class="linkish key-help-btn" title="Keyboard shortcuts">?</button>
+</div>

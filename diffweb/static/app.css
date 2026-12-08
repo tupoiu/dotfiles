@@ -691,6 +691,31 @@ tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--acce
 .tree .done a { color: var(--dim); }
 .tree .tick { flex: none; width: 12px; color: var(--add); font-weight: 700; }
 .tree .here { background: var(--accent-soft); }
+/* The Diff | Skeleton tabs, with the controls only the diff has beside them. */
+.view-bar {
+  display: flex; align-items: flex-end; gap: 6px 18px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--line); margin: 10px 0 12px;
+}
+.view-tabs { display: flex; gap: 2px; }
+.view-tab {
+  font: inherit; font-size: 13px; color: var(--dim); background: none; cursor: pointer;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0;
+  padding: 6px 14px; margin-bottom: -1px;
+}
+.view-tab:hover { color: var(--fg); }
+.view-tab[aria-selected="true"] {
+  color: var(--fg); font-weight: 600; background: var(--bg);
+  border-color: var(--line); box-shadow: inset 0 2px 0 var(--accent);
+}
+.view-tab .cnt {
+  font-size: 12px; font-weight: 400; color: var(--dim); background: var(--panel);
+  border-radius: 10px; padding: 0 7px; margin-left: 6px;
+}
+.view-tab .cnt:empty { display: none; }
+.diff-opts { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; color: var(--dim); padding-bottom: 6px; }
+.diff-opts .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.diff-opts[hidden], .diff-opts label[hidden] { display: none; }
+.view-bar .key-help-btn { margin-left: auto; padding-bottom: 6px; }
 .viewbar { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; color: var(--dim); margin-bottom: 12px; }
 .viewbar .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 /* `display: inline-flex` above beats the hidden attribute, so restore it. */

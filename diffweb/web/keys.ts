@@ -12,7 +12,8 @@ const KEYS: [key: string, does: string][] = [
   ["c", "collapse or expand all"],
   ["s", "toggle side-by-side"],
   ["t", "hide or show test files"],
-  ["n", "skeleton: the public names the range adds"],
+  ["1 / 2", "the Diff or Skeleton tab"],
+  ["n", "flip between the diff and the skeleton"],
   ["m", "show or hide the map of where the change is"],
   ["g / G", "first / last file"],
   ...(document.getElementById("rail-toggle") ? [["b", "hide or show the rail"] as [string, string]] : []),
@@ -103,6 +104,11 @@ function toggleCheckbox(id: string): boolean {
   return true;
 }
 
+// The tabs belong to worktree.ts, which listens for this.
+function view(want: string): void {
+  document.dispatchEvent(new CustomEvent("diffweb:view", { detail: want }));
+}
+
 document.addEventListener("keydown", (e) => {
   // Never steal keys from the base-ref box or the commit selects.
   const t = e.target as Element;
@@ -125,7 +131,9 @@ document.addEventListener("keydown", (e) => {
     case "c": document.getElementById("toggle-all")?.click(); break;
     case "s": toggleCheckbox("sbs"); break;
     case "t": if (!toggleCheckbox("hide-tests")) return; break;
-    case "n": toggleCheckbox("skeleton"); break;
+    case "n": view("toggle-skeleton"); break;
+    case "1": view("diff"); break;
+    case "2": view("skeleton"); break;
     case "m": toggleCheckbox("show-map"); break;
     case "b": {
       const rail = document.getElementById("rail-toggle");

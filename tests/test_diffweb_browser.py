@@ -240,3 +240,31 @@ def test_the_landing_page_lists_what_was_opened(browser: sync_api.Browser, pr_se
     assert page.get_attribute("#section-recent td.hud-pr a.pr-chip", "href") == "/pr/acme/widgets/7"
     assert page.text_content("#section-recent td.hud-pr a.pr-chip") == "#7"
     page.close()
+
+
+def test_the_tabs_swap_the_reading_and_keep_the_diff_controls_with_the_diff(
+    browser: sync_api.Browser, server: str, lazy_config: DiffwebConfig  # noqa: F811
+) -> None:
+    """An old skeleton=1 link opens the Skeleton tab, and the URL then says
+    view=skeleton. Side-by-side and the other diff controls show only under
+    the Diff tab. The keys pick the tabs too."""
+    wt = next(w for w in gitio.discover(lazy_config) if w.name == "proj")
+    page = browser.new_page()
+    page.goto(f"{server}/w/{wt.id}?skeleton=1")
+    page.wait_for_function(DRAWN % 3)
+    selected = "() => document.querySelector('.view-tab[aria-selected=true]').dataset.view"
+    assert page.evaluate(selected) == "skeleton"
+    assert page.is_hidden("#diff") and page.is_hidden("#diff-opts") and page.is_visible("#skeleton-view")
+    assert "view=skeleton" in page.url and "skeleton=1" not in page.url
+
+    page.click(".view-tab[data-view=diff]")
+    assert page.evaluate(selected) == "diff"
+    assert page.is_visible("#diff") and page.is_visible("#sbs") and page.is_hidden("#skeleton-view")
+    assert "view=" not in page.url
+    assert page.text_content("#count-diff") == "3 files"
+
+    page.keyboard.press("2")
+    assert page.evaluate(selected) == "skeleton"
+    page.keyboard.press("n")
+    assert page.evaluate(selected) == "diff"
+    page.close()
