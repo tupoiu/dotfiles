@@ -81,12 +81,12 @@ Peter's response to the memo of ideas from Claude and Codex is recorded, in his 
 - **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in the [README](README.md).
 - **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation.
 - **Papers as an append-only log.** Each paper shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. Built: see "Revisions" in the [README](README.md).
-- **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state.
+- **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state. Built: see "Papers stay still" in the [README](README.md).
 - **An action log for undo and redo**, before or with drag and drop.
 - **A new status update looks for a matching dossier** when it's first posted.
 - **A different place for Peter's own PRs**, above all the ones that need nothing from him.
 - **A more lenient staleness threshold**, in place of a heartbeat.
-- **A different outline for a status update that changed since Peter last looked.**
+- **A different outline for a status update that changed since Peter last looked.** Built: see "Since you last looked" in the [README](README.md).
 - **Slack**: attach messages to papers desk already has, or have an agent pick the important ones (this narrows stage 4).
 - **Trial**: Peter uses desk for a week. The measure is whether he ends up with fewer herdr tabs.
 

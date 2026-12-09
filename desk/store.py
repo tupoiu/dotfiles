@@ -79,6 +79,15 @@ CREATE TABLE note_revisions (
     PRIMARY KEY (note_id, revision)
 );
 """,
+    # 3: when Peter last looked at the desk, and when desk first fetched each pull request,
+    # so a paper that's new or changed since his look can be marked.
+    """
+CREATE TABLE last_look (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    looked_at REAL NOT NULL
+);
+ALTER TABLE pr_snapshot ADD COLUMN first_fetched_at TEXT NOT NULL DEFAULT '{}';  -- JSON: paper id -> time
+""",
 )
 
 _SELECT_STATUSES = """
@@ -234,18 +243,40 @@ class Store:
 
     def pr_snapshot(self) -> PrSnapshot:
         with self._db() as db:
-            row = db.execute("SELECT prs, fetched_at, error FROM pr_snapshot WHERE id = 1").fetchone()
+            row = db.execute("SELECT prs, fetched_at, error, first_fetched_at FROM pr_snapshot WHERE id = 1").fetchone()
         if row is None:
             return PrSnapshot(prs=(), fetched_at=None)
-        prs, fetched_at, error = row
-        return PrSnapshot(prs=tuple(PullRequest(**pr) for pr in json.loads(prs)), fetched_at=fetched_at, error=error)
+        prs, fetched_at, error, first_fetched_at = row
+        return PrSnapshot(
+            prs=tuple(PullRequest(**pr) for pr in json.loads(prs)),
+            fetched_at=fetched_at,
+            error=error,
+            first_fetched_at_by_paper_id=json.loads(first_fetched_at),
+        )
 
     def save_pr_snapshot(self, snapshot: PrSnapshot) -> None:
         with self._db() as db:
             db.execute(
-                "INSERT OR REPLACE INTO pr_snapshot VALUES (1, ?, ?, ?)",
-                (json.dumps([asdict(pr) for pr in snapshot.prs]), snapshot.fetched_at, snapshot.error),
+                "INSERT OR REPLACE INTO pr_snapshot (id, prs, fetched_at, error, first_fetched_at) VALUES (1, ?, ?, ?, ?)",
+                (
+                    json.dumps([asdict(pr) for pr in snapshot.prs]),
+                    snapshot.fetched_at,
+                    snapshot.error,
+                    json.dumps(snapshot.first_fetched_at_by_paper_id),
+                ),
             )
+
+    # --- Peter's last look ----------------------------------------------------
+
+    def last_looked_at(self) -> float | None:
+        """When Peter last looked at the desk. None: he never has."""
+        with self._db() as db:
+            row = db.execute("SELECT looked_at FROM last_look WHERE id = 1").fetchone()
+        return row[0] if row else None
+
+    def save_last_looked_at(self, looked_at: float) -> None:
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO last_look VALUES (1, ?)", (looked_at,))
 
 
 def _migrate(path: Path) -> None:

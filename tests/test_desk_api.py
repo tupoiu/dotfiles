@@ -806,3 +806,101 @@ def test_a_paper_that_is_off_the_desk_does_not_show_its_revisions(fx: Fixture) -
     assert (revisions_of(fx, STATUS_PAPER_ID).status_code, revisions_of(fx, STATUS_PAPER_ID).json()) == expected
     reply = at_revision(fx, STATUS_PAPER_ID, 1)
     assert (reply.status_code, reply.json()) == expected
+
+
+# --- what changed since Peter's last look -------------------------------------
+
+
+def look(fx: Fixture) -> dict[str, bool]:
+    """Look at the desk, as the page does when it loads or is asked for the latest state. The answer is which papers are marked."""
+    reply = fx.client.post("/api/look")
+    assert reply.status_code == 200
+    return marked_in(reply.json())
+
+
+def marked_in(view: dict[str, Any]) -> dict[str, bool]:
+    return {p["id"]: p["changed_since_look"] for s in view["sections"] for p in s["papers"]}
+
+
+def test_a_look_marks_what_changed_since_the_look_before_it(fx: Fixture) -> None:
+    first, second = "status:able-crane/first", "status:able-crane/second"
+    fx.put(doc().replace("fix-auth", "first"), task="first")
+    fx.clock.now += 60
+    assert look(fx) == {first: False}  # Peter had never looked, so nothing is new to him
+    fx.clock.now += 60
+    fx.put(doc().replace("fix-auth", "second"), task="second")
+    fx.clock.now += 60
+    # Only what was posted after the first look is marked, and it stays marked until the next look.
+    assert look(fx) == {first: False, second: True}
+    fx.clock.now += 60
+    assert look(fx) == {first: False, second: False}
+
+
+def test_reading_the_desk_is_not_a_look(fx: Fixture) -> None:
+    look(fx)
+    fx.clock.now += 60
+    fx.put(doc())
+    fx.clock.now += 60
+    # The page reads the desk every 5 seconds. That marks what a look would, and it isn't one.
+    assert marked_in(fx.client.get("/api/desk").json()) == {STATUS_PAPER_ID: True}
+    read = fx.client.get("/api/desk").json()
+    assert marked_in(read) == {STATUS_PAPER_ID: True}
+    assert fx.client.post("/api/look").json() == read  # a look answers with the same desk
+    assert marked_in(fx.client.get("/api/desk").json()) == {STATUS_PAPER_ID: False}
+
+
+def test_posting_the_same_content_again_is_not_a_change(fx: Fixture) -> None:
+    fx.put(doc())
+    fx.clock.now += 60
+    look(fx)
+    fx.clock.now += 60
+    fx.put(doc())
+    assert look(fx) == {STATUS_PAPER_ID: False}
+    fx.clock.now += 60
+    fx.put(doc(body="# Something else\n"))
+    assert look(fx) == {STATUS_PAPER_ID: True}
+
+
+def test_a_pull_request_is_marked_when_desk_first_fetched_it_after_the_last_look(fx: Fixture) -> None:
+    old, new = "pr:acme/widgets#412", "pr:acme/widgets#418"
+    # The review was asked for a day ago, but desk only has the pull request once it has fetched it.
+    fx.source.prs = [fx.pr(412, ready_ago=DAY)]
+    fx.desk.refresh_prs()
+    fx.clock.now += 60
+    look(fx)
+    fx.clock.now += 60
+    fx.source.prs = [fx.pr(412, ready_ago=DAY), fx.pr(418, ready_ago=DAY)]
+    fx.desk.refresh_prs()
+    fx.clock.now += 60
+    fx.desk.refresh_prs()  # fetching it again doesn't make it new again
+    assert look(fx) == {old: False, new: True}
+    assert look(fx) == {old: False, new: False}
+
+
+def test_a_pull_request_from_before_desk_kept_when_it_first_fetched_each_is_not_new(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(412, ready_ago=DAY)]
+    fx.desk.refresh_prs()
+    with closing(sqlite3.connect(fx.db_path)) as db, db:
+        db.execute("UPDATE pr_snapshot SET first_fetched_at = '{}'")  # as migration 3 leaves a snapshot
+    look(fx)
+    fx.clock.now += 60
+    fx.desk.refresh_prs()
+    assert look(fx) == {"pr:acme/widgets#412": False}
+
+
+def test_a_note_is_never_marked(fx: Fixture) -> None:
+    look(fx)
+    fx.clock.now += 60
+    note_paper_id = fx.write_note(NOTE)
+    fx.rewrite_note(note_paper_id, "# Tomorrow")
+    assert look(fx) == {note_paper_id: False}
+
+
+def test_an_earlier_revision_is_marked_as_its_paper_is(fx: Fixture) -> None:
+    look(fx)
+    fx.clock.now += 60
+    post_three_revisions(fx)
+    assert at_revision(fx, STATUS_PAPER_ID, 1).json()["changed_since_look"] is True
+    look(fx)
+    look(fx)
+    assert at_revision(fx, STATUS_PAPER_ID, 1).json()["changed_since_look"] is False

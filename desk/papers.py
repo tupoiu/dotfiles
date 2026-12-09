@@ -162,8 +162,11 @@ class PaperView:
     can_put_away: bool
     editable_note: EditableNote | None  # None: not a note, so Peter can't edit it
     revision: ShownRevision | None  # None: a pull request, which has no revisions
+    # It's new on the desk, or says something new, since Peter's last look: the page gives it
+    # a different outline. Never true of a note, which he wrote himself.
+    changed_since_look: bool
     volatile: Volatile
-    # Changes exactly when something other than `revision` and `volatile` changes.
+    # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
 
@@ -200,14 +203,25 @@ def build_view(
     prefs: Mapping[str, PaperPrefs],
     rules: Rules,
     now: float,
+    looked_at: float | None,
 ) -> DeskView:
+    """`looked_at` is when Peter last looked at the desk, for marking what changed since. None: he never has."""
     ranked: list[tuple[tuple[float, ...], PaperView]] = []
     muted: list[OffDeskPaperView] = []
     put_away: list[OffDeskPaperView] = []
     for paper, changed_at, rank in [
-        *(_status_paper(s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now) for s in statuses),
+        *(_status_paper(s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now, looked_at) for s in statuses),
         *(_note_paper(note, content, prefs.get(note.paper_id, PaperPrefs()), now) for note, content in notes),
-        *(_pr_paper(pr, prefs.get(pr.paper_id, PaperPrefs()), rules, now) for pr in snapshot.prs),
+        *(
+            _pr_paper(
+                pr,
+                prefs.get(pr.paper_id, PaperPrefs()),
+                rules,
+                now,
+                changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
+            )
+            for pr in snapshot.prs
+        ),
     ]:
         paper_prefs = prefs.get(paper.id, PaperPrefs())
         if paper_prefs.put_away_at is not None and paper_prefs.put_away_at >= changed_at:
@@ -257,7 +271,7 @@ def find_place(view: DeskView, paper_id: str) -> PaperPlace | None:
 
 
 def _status_paper(
-    update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float
+    update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float, looked_at: float | None
 ) -> tuple[PaperView, float, tuple[float, ...]]:
     state = update.content.state
     posted_ago = now - update.posted_at
@@ -296,6 +310,8 @@ def _status_paper(
         can_put_away=True,
         volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
         revision=_shown_revision(update.revision, latest_number=update.revision),
+        # A repost of the same content doesn't move `changed_at`, so it isn't a change.
+        changed_since_look=_is_since_look(update.changed_at, looked_at),
     )
     return paper, update.changed_at, rank
 
@@ -305,8 +321,9 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
 
     It says what that revision said and when it was posted. It says nothing of how the
     update stands now, so it's never stale or flagged, and it offers none of the
-    actions that act on the paper as it is now. Where the paper sits and whether it's
-    contracted are the paper's own, so they're `latest`'s.
+    actions that act on the paper as it is now. Where the paper sits, whether it's
+    contracted and whether it changed since Peter's last look are the paper's own, so
+    they're `latest`'s.
     """
     posted_ago = now - update.posted_at
     return _with_fingerprint(
@@ -325,6 +342,7 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
                 freshness_tone="idle",
             ),
             revision=_shown_revision(update.revision, latest_number),
+            changed_since_look=latest.changed_since_look,
         )
     )
 
@@ -345,6 +363,7 @@ def _status_view(
     can_put_away: bool,
     volatile: Volatile,
     revision: ShownRevision,
+    changed_since_look: bool,
 ) -> PaperView:
     """What one revision of a status update says, on a paper that stands as the other arguments say."""
     content = update.content
@@ -391,6 +410,7 @@ def _status_view(
         can_put_away=can_put_away,
         editable_note=None,
         revision=revision,
+        changed_since_look=changed_since_look,
         volatile=volatile,
     )
 
@@ -398,7 +418,9 @@ def _status_view(
 # --- pull requests ------------------------------------------------------------
 
 
-def _pr_paper(pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float) -> tuple[PaperView, float, tuple[float, ...]]:
+def _pr_paper(
+    pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float, changed_since_look: bool
+) -> tuple[PaperView, float, tuple[float, ...]]:
     links = [Link("GitHub PR", pr.url)]
     if rules.diffweb_url:
         links.insert(0, Link("Open in diffweb", f"{rules.diffweb_url.rstrip('/')}/pr/{pr.repo}/{pr.number}"))
@@ -442,6 +464,7 @@ def _pr_paper(pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float) -> t
         can_put_away=pr.mine,
         editable_note=None,
         revision=None,
+        changed_since_look=changed_since_look,
         volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
     )
     return paper, pr.updated_at, rank
@@ -479,6 +502,7 @@ def _note_paper(
         can_put_away=True,
         editable_note=EditableNote(note_id=note.id, text=note.text),
         revision=_shown_revision(note.revision, latest_number=note.revision),
+        changed_since_look=False,
         volatile=Volatile(
             age=_duration_short(written_ago),
             wait_note="",
@@ -557,6 +581,15 @@ def _minimised(prefs: PaperPrefs, default: bool, urgent: bool) -> bool:
     return default if prefs.minimised is None else prefs.minimised
 
 
+def _is_since_look(happened_at: float | None, looked_at: float | None) -> bool:
+    """Whether something happened since Peter last looked at the desk.
+
+    It didn't if desk doesn't know when it happened, or if he has never looked:
+    a desk he's opening for the first time has nothing that's new to him.
+    """
+    return happened_at is not None and looked_at is not None and happened_at > looked_at
+
+
 def _revision_label(number: int) -> str:
     return f"r{number}"
 
@@ -589,7 +622,7 @@ def _revision_options(revisions: Sequence[tuple[int, str, float]], now: float) -
 
 def _with_fingerprint(paper: PaperView) -> PaperView:
     stable = asdict(paper)
-    del stable["revision"], stable["volatile"], stable["fingerprint"]
+    del stable["revision"], stable["changed_since_look"], stable["volatile"], stable["fingerprint"]
     digest = hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
     return replace(paper, fingerprint=digest)
 

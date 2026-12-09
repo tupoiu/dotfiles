@@ -100,7 +100,8 @@ def note(
 
 
 def view(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> DeskView:
-    return build_view(list(statuses), list(notes), PrSnapshot(prs=tuple(prs), fetched_at=NOW), prefs or {}, rules, now)
+    snapshot = PrSnapshot(prs=tuple(prs), fetched_at=NOW)
+    return build_view(list(statuses), list(notes), snapshot, prefs or {}, rules, now, looked_at=None)
 
 
 def only(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> PaperView:
@@ -242,7 +243,7 @@ def test_urgent_papers_come_first_and_needs_me_is_counted_in_the_tab() -> None:
 
 def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW - 14 * 60, error="gh timed out after 20s")
-    desk = build_view([], [], snapshot, {}, RULES, NOW)
+    desk = build_view([], [], snapshot, {}, RULES, NOW, looked_at=None)
     assert desk.notices == ("GitHub: gh timed out after 20s. PRs were last fetched 14 min ago.",)
     assert len(papers_in(desk, "reviews")) == 1
 
@@ -372,3 +373,60 @@ def test_the_revisions_of_a_paper_are_listed_newest_first_with_their_titles_and_
         RevisionOption(number=2, label="r2", title="Today", age_label="5 min ago", is_latest=True),
     )
     assert status_revision_options([], NOW) == ()
+
+
+# --- what changed since Peter's last look -------------------------------------
+
+
+def changed_since_look(desk: DeskView) -> dict[str, bool]:
+    return {paper.id: paper.changed_since_look for section in desk.sections for paper in section.papers}
+
+
+def test_a_paper_is_marked_when_it_changed_or_arrived_after_the_last_look() -> None:
+    looked_at = NOW - 10 * 60
+    changed_before = status(Working(), posted_ago=15 * 60, task="before")
+    changed_after = status(Working(), posted_ago=5 * 60, task="after")
+    # Its agent posted the same content again 40 seconds ago: that says nothing new.
+    reposted = replace(status(Working(), posted_ago=40, task="reposted"), changed_at=NOW - 15 * 60)
+    snapshot = PrSnapshot(
+        prs=(pr(412), pr(418), pr(420)),
+        fetched_at=NOW,
+        # 420 was on the desk before desk kept these times.
+        first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 15 * 60, "pr:acme/widgets#418": NOW - 5 * 60},
+    )
+    written_after = note(written_ago=60, created_ago=60)
+
+    desk = build_view([changed_before, changed_after, reposted], [written_after], snapshot, {}, RULES, NOW, looked_at)
+
+    assert changed_since_look(desk) == {
+        "status:able-crane/before": False,
+        "status:able-crane/after": True,
+        "status:able-crane/reposted": False,
+        "pr:acme/widgets#412": False,
+        "pr:acme/widgets#418": True,
+        "pr:acme/widgets#420": False,
+        "note:n1": False,  # Peter wrote it himself
+    }
+
+
+def test_nothing_is_marked_on_a_desk_peter_has_never_looked_at() -> None:
+    snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW, first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 60})
+    desk = build_view([status(Working())], [], snapshot, {}, RULES, NOW, looked_at=None)
+    assert set(changed_since_look(desk).values()) == {False}
+
+
+def test_the_mark_is_not_part_of_the_fingerprint() -> None:
+    update = status(Working(), posted_ago=5 * 60)
+    snapshot = PrSnapshot(prs=(), fetched_at=NOW)
+    marked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60).sections[3].papers[0]
+    unmarked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 60).sections[3].papers[0]
+    assert (marked.changed_since_look, unmarked.changed_since_look) == (True, False)
+    assert marked.fingerprint == unmarked.fingerprint
+
+
+def test_an_earlier_revision_is_marked_when_its_paper_is() -> None:
+    update = status(Working(), posted_ago=5 * 60)
+    snapshot = PrSnapshot(prs=(), fetched_at=NOW)
+    latest = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60).sections[3].papers[0]
+    earlier = status_at_revision(latest, 2, replace(update, posted_at=NOW - HOUR), NOW)
+    assert earlier.changed_since_look is True

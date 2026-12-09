@@ -67,16 +67,35 @@ class Desk:
         self._rules = rules
         self._clock = clock
         # Two posts for one key, or two saves of one note, must not pick the same revision number.
-        self._posting = threading.Lock()
+        # And a post or a fetch of pull requests must fall wholly before or after a look, so that
+        # what the look didn't show is marked at the next one.
+        self._writing = threading.Lock()
 
     def view(self) -> DeskView:
+        """The desk as it is now. It marks what changed since Peter's last look."""
+        return self._view(self._clock(), self._store.last_looked_at())
+
+    def look(self) -> DeskView:
+        """Peter looks at the desk: the page loaded, or he asked it for the latest state.
+
+        The answer is the desk to show him. It marks what changed since his look before
+        this one, and the next view marks what changes from now.
+        """
+        with self._writing:
+            now = self._clock()
+            view = self._view(now, self._store.last_looked_at())
+            self._store.save_last_looked_at(now)
+        return view
+
+    def _view(self, now: float, looked_at: float | None) -> DeskView:
         return papers.build_view(
             self._store.latest_statuses(),
             [(note, notedoc.parse(note.text)) for note in self._store.latest_notes()],
             self._store.pr_snapshot(),
             self._store.all_prefs(),
             self._rules,
-            self._clock(),
+            now,
+            looked_at,
         )
 
     # --- agents ---------------------------------------------------------------
@@ -104,7 +123,7 @@ class Desk:
             )
         for picture in pictures.values():
             self._store.save_attachment(picture)
-        with self._posting:
+        with self._writing:
             now = self._clock()
             previous = self._store.latest_status(content.key)
             continues = previous is not None and _same_wait(previous.content.state, content.state)
@@ -135,7 +154,7 @@ class Desk:
 
     def rewrite_note(self, note_id: str, text: str) -> None:
         """Save a note that's on the desk again, as its next revision. The earlier ones are kept."""
-        with self._posting:
+        with self._writing:
             previous = self._store.latest_note(note_id)
             if previous is None:
                 raise UnknownPaper(note_paper_id(note_id))
@@ -206,7 +225,19 @@ class Desk:
         except PrSourceError as exc:
             self.note_pr_failure(str(exc))
             return
-        self._store.save_pr_snapshot(PrSnapshot(prs=tuple(prs), fetched_at=self._clock()))
+        with self._writing:
+            now = self._clock()
+            previous = self._store.pr_snapshot()
+            previous_paper_ids = {pr.paper_id for pr in previous.prs}
+            first_fetched_at_by_paper_id = {
+                pr.paper_id: previous.first_fetched_at_by_paper_id.get(pr.paper_id, now)
+                for pr in prs
+                # One that desk had before it kept these times stays without one: it isn't new now.
+                if pr.paper_id in previous.first_fetched_at_by_paper_id or pr.paper_id not in previous_paper_ids
+            }
+            self._store.save_pr_snapshot(
+                PrSnapshot(prs=tuple(prs), fetched_at=now, first_fetched_at_by_paper_id=first_fetched_at_by_paper_id)
+            )
 
     def note_pr_failure(self, error: str) -> None:
         self._store.save_pr_snapshot(replace(self._store.pr_snapshot(), error=error))

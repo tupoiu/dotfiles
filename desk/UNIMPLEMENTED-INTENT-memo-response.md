@@ -55,6 +55,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - Today the page redraws a paper as soon as its agent posts, so this replaces that behaviour.
 - The zoom control already sits in the bottom right, so the two need arranging together.
 - Open (Peter): does the button update every paper at once, or only the ones that changed? Should it say how many have changed?
+- Built on 9 December 2026. The button updates the whole desk at once, and says how many papers that would change and how many of them need him. What he does to a paper himself is drawn at once, on that paper only. See "Papers stay still" in the [README](README.md).
 
 ### 4. A new status update looks for a matching dossier
 
@@ -85,6 +86,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 
 - A status update that changed since Peter last looked gets a different outline, perhaps a different colour.
 - Open (Claude to propose): what "looked" means (the tab was visible, or he opened that paper) and when the mark clears.
+- Built on 9 December 2026, with Claude's proposal as the definition. A look is the page showing him a state: it loads, or he presses the update button. A paper that changed since the look before his last one is outlined until his next look. See "Since you last looked" in the [README](README.md).
 
 ### 8. One paper Peter writes himself
 
@@ -184,8 +186,8 @@ Peter's answers to the first four open questions, 9 December 2026, in his words.
 | Question | Who answers |
 | --- | --- |
 | Which route carries a desk choice back to the agent: herdr, ACP or Claude Code? | Claude to propose, after checking what Claude Code supports |
-| Does the update button refresh everything, and does it show a count? | Peter |
+| Does the update button refresh everything, and does it show a count? | Peter (built as: everything, with a count) |
 | What makes a status update match a dossier, and does it join by itself? | Peter |
 | Where do his own PRs go? | Peter (thinking about it) |
-| What counts as "looked", and when does the outline clear? | Claude to propose |
+| What counts as "looked", and when does the outline clear? | Claude proposed and built: loading the page or pressing the update button; at the next look |
 | Slack: attach to existing papers, agent-selected new papers, or both? | Peter |

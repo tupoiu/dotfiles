@@ -81,6 +81,29 @@ sources of remote images are removed. Pictures must be attached, not linked.
 
 ## How the desk behaves
 
+- **Papers stay still**: the page shows the desk as it was when you last
+  looked: when the page loaded, or when you last pressed the update button.
+  It still asks the server every 5 seconds, but what comes back is held, so
+  no paper changes, arrives, leaves or moves while you read. The button in
+  the bottom right corner says how much is held ("Show 3 updates") and how
+  many of those papers need you ("1 needs you": a paper that's now in "Needs
+  me", or newly flagged). Pressing it draws the desk as it is now. With
+  nothing held it reads "Up to date" and can't be pressed. Papers that only
+  changed their order within a section aren't counted, and move at the next
+  update. Four things keep up without the button: the text that tells the time
+  ("updated 40s ago", "back in 52 min") on a paper with no held change, the
+  browser tab's title, the count in the heading, and the notices. What you do
+  to a paper yourself (mute, put away, take out, contract, expand, save a
+  note, choose a revision) is drawn at once, on that paper only: it's drawn as
+  it is now, and whatever else is held stays held.
+- **Since you last looked**: a status update that's new, or says something new,
+  since the look before your last one has a brass outline in place of the dark
+  one, and so does a pull request that desk fetched for the first time since
+  then. So after you press the update button, what came with that press is
+  outlined, and it stays outlined until your next look. Posting the same
+  content again isn't a change, and your own notes are never outlined. The
+  time of your last look is kept by the server, so every window and browser
+  marks the same papers. A desk you've never looked at has nothing outlined.
 - **Sections**: "My notes", across the top, holds your notes. "Needs me" holds
   status updates that need input or failed, and urgent reviews. "Reviews"
   holds the other review requests and your own PRs. "Agents at work" holds the
@@ -90,7 +113,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   rest is the body. "Save", or Ctrl+Enter (Cmd+Enter), puts it on the desk;
   "Cancel", or Escape, discards it, after asking if you've typed anything.
   "Edit" on an open note brings back the text to change, with the same keys.
-  A note that's being edited stays as it is while the page refreshes. Every
+  A note that's being edited stays as it is while the page refreshes and when
+  you press the update button. Every
   save is kept as a revision, and nothing is overwritten (see "Revisions"
   below). A note is up to 20 kB, can't be empty, can be contracted and put
   away, can't be muted and is never flagged. There's no delete. The newest
@@ -107,7 +131,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   written, and it's never stale or flagged. It has no "Mute", "Put away" or
   "Edit": those act on the paper as it is now. Its links and pictures are as
   they were. The paper stays on the revision you chose while the page
-  refreshes, and the count ("of 5") keeps up with new posts. Which revision a
+  refreshes and when you press the update button, and the count ("of 5")
+  keeps up with new posts. Which revision a
   paper shows belongs to the browser tab: the server isn't told, and a reload
   shows the latest. A pull request has no revisions.
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
@@ -136,7 +161,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   of the herdr tab the update was posted from follows the agent's name
   ("vivid-ibis · desk 1"), when `desk post` could find it. The tab name is
   as it was at the last post.
-- **Zoom**: the control in the bottom right corner makes everything on the
+- **Zoom**: the control in the bottom right corner, beside the update button
+  (below it in a narrow window), makes everything on the
   desk smaller or larger, in steps of 5% from 70% to 130%. Its middle button
   shows the size and goes back to 95%, the default. The browser remembers the
   choice.
@@ -171,7 +197,7 @@ The backend holds the logic; the page draws what it's given.
 | Business logic | `service.py`, `papers.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, parsing status documents and notes |
 | Storage and sources | `store.py`, `prsource.py` | One SQLite file; pull requests through diffweb's `gh` runner |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
-| Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws `GET /api/desk` every 5 seconds and sends actions |
+| Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 
 desk imports diffweb (its GitHub runner and config). diffweb doesn't import desk.
 
@@ -184,7 +210,8 @@ again.
 
 The API:
 
-- `GET /api/desk`: the whole desk, ready to draw.
+- `GET /api/desk`: the whole desk, ready to draw. Each paper's `changed_since_look` says whether it's new or changed since the last look. Reading the desk isn't a look.
+- `POST /api/look`: Peter looks at the desk. It takes no body and answers with the whole desk, as `GET /api/desk` would have at that moment, so `changed_since_look` marks what changed since the look before this one. It then records the time of this look, which is the one value desk keeps about looks. The page calls it when it loads and when the update button is pressed.
 - `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from. A tab name is cut to one line of 64 characters, never refused.
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404.
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
@@ -193,7 +220,7 @@ The API:
 - `GET /api/papers/revisions?paper_id=...`: the revisions of a paper on the desk, newest first, as `{"revisions": [...]}`. Each has its `number`, its `label` ("r2"), its `title`, an `age_label` ("3 hours ago") and `is_latest`. A pull request has none.
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
-- In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision and nothing else.
+- In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision and nothing else.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

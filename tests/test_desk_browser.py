@@ -5,7 +5,9 @@ Chromium drives it. The tests skip without the built page script (poe
 desk-build) or without the browser (`uv run playwright install chromium`).
 
 The page polls every 5 seconds. No test waits for that: `poll` makes the page
-ask at once, and each test then waits for what the poll draws.
+ask at once. What a poll brings is held until the update button is pressed, so
+a test waits for that button to say how much is held, and then for what
+pressing it draws.
 """
 
 from __future__ import annotations
@@ -96,7 +98,14 @@ def page(browser: sync_api.Browser) -> Iterator[sync_api.Page]:
     page = browser.new_page()
     problems: list[str] = []
     page.on("pageerror", lambda error: problems.append(str(error)))
-    page.on("console", lambda message: problems.append(message.text) if message.type == "error" else None)
+
+    def note_console_error(message: sync_api.ConsoleMessage) -> None:
+        # Chromium logs the 404 that a server from before looks answers one with (see `without_looks`).
+        the_missing_look = message.location["url"].endswith("/api/look") and "404" in message.text
+        if message.type == "error" and not the_missing_look:
+            problems.append(message.text)
+
+    page.on("console", note_console_error)
     # The fonts are the only thing the page asks another site for. The tests don't need them.
     page.route(re.compile(r"^https://fonts\."), lambda route: route.fulfill(status=200, content_type="text/css", body=""))
     yield page
@@ -120,7 +129,27 @@ def tablet(page: sync_api.Page, text: str) -> sync_api.Locator:
     return page.locator(".tablet", has_text=text)
 
 
-def test_a_poll_leaves_a_note_that_is_being_edited_as_it_is(page: sync_api.Page, desk: Desk, url: str) -> None:
+def update_button(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator(".update-desk")
+
+
+def expect_held(page: sync_api.Page, name: str) -> None:
+    """Wait for the update button to say how much is held: "Show 2 updates"."""
+    expect(update_button(page)).to_have_accessible_name(name)
+    expect(update_button(page)).to_be_enabled()
+
+
+def expect_up_to_date(page: sync_api.Page) -> None:
+    expect(update_button(page)).to_have_accessible_name("Up to date")
+    expect(update_button(page)).to_be_disabled()
+
+
+def without_looks(page: sync_api.Page) -> None:
+    """Answer the page as a server from before looks does: it has no POST /api/look."""
+    page.route("**/api/look", lambda route: route.fulfill(status=404, content_type="application/json", body="{}"))
+
+
+def test_a_poll_and_an_update_leave_a_note_that_is_being_edited_as_it_is(page: sync_api.Page, desk: Desk, url: str) -> None:
     desk.write_note("# Today\n\nShip notes.")
     desk.write_note("# Other\n\nStays put.")
     page.goto(url)
@@ -136,17 +165,20 @@ def test_a_poll_leaves_a_note_that_is_being_edited_as_it_is(page: sync_api.Page,
     desk.rewrite_note(note_id(desk, "Today"), "# Today\n\nChanged elsewhere.")
     desk.rewrite_note(note_id(desk, "Other"), "# Other\n\nAlso changed elsewhere.")
     poll(page)
+    expect_held(page, "Show 2 updates")
+    expect(textarea).to_be_focused()
+    update_button(page).click()
 
-    # The poll was drawn: the other note says the new thing.
+    # The update was drawn: the other note says the new thing.
     expect(tablet(page, "Other")).to_contain_text("Also changed elsewhere.")
-    # The note being edited is the same element, with what was typed, the focus and the selection,
+    expect_up_to_date(page)
+    # The note being edited is the same element, with what was typed and the selection,
     # and no second tablet was drawn for it.
     expect(page.locator(".tablet")).to_have_count(2)
     expect(textarea).to_have_value(typed)
-    expect(textarea).to_be_focused()
     assert textarea.evaluate("node => [node.dataset.mark, node.selectionStart, node.selectionEnd]") == ["not rebuilt", 3, 7]
 
-    # Once the editing ends, the next poll shows what the server has.
+    # Once the editing ends, the note is drawn as the update had it.
     page.once("dialog", lambda dialog: dialog.accept())
     textarea.press("Escape")
     expect(page.locator("textarea")).to_have_count(0)
@@ -163,11 +195,13 @@ def test_a_poll_leaves_a_new_note_that_is_not_saved_yet_as_it_is(page: sync_api.
 
     desk.write_note("# Written elsewhere")  # a paper arrives in the same section
     poll(page)
+    expect_held(page, "Show 1 update")
+    expect(textarea).to_be_focused()
+    update_button(page).click()
 
     expect(tablet(page, "Written elsewhere")).to_be_visible()
     expect(page.locator(".tablet")).to_have_count(2)
     expect(textarea).to_have_value("Half a thought")
-    expect(textarea).to_be_focused()
 
     textarea.press("Control+Enter")
     expect(page.locator("textarea")).to_have_count(0)
@@ -190,6 +224,7 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
         route.fulfill(status=200, content_type="application/json", body=json.dumps(view))
 
     page.route("**/api/desk", as_before_notes)
+    without_looks(page)
     page.goto(url)
     expect(tablet(page, "Tests in progress")).to_be_visible()
     assert page.locator(".area").evaluate_all("areas => areas.map(area => area.dataset.section)") == [
@@ -203,11 +238,14 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
 PAPER_ID = "status:able-crane/fix-auth"
 
 
-def post(desk: Desk, headline: str, lead: str, state: str = "working") -> None:
+def post(desk: Desk, headline: str, lead: str, state: str = "working", task: str = "fix-auth") -> None:
     desk.post_status(
-        f"---\nagent: able-crane\ntask: fix-auth\nstate: {state}\n---\n# {headline}\n\n{lead}\n",
-        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name=None,
+        f"---\nagent: able-crane\ntask: {task}\nstate: {state}\n---\n# {headline}\n\n{lead}\n",
+        fragments={}, attachments={}, expected=StatusKey("able-crane", task), tab_name=None,
     )
+
+
+NEEDS_AN_ANSWER = 'needs_input\nneeds: {kind: question, what: "Merge now?"}'
 
 
 def post_three_revisions(desk: Desk) -> None:
@@ -326,14 +364,15 @@ def test_the_list_of_revisions_works_from_the_keyboard(page: sync_api.Page, desk
     expect(revision_label(page)).to_have_text("r2 of 3")
 
 
-def test_a_poll_leaves_a_paper_at_the_earlier_revision_it_is_showing(page: sync_api.Page, desk: Desk, url: str) -> None:
+def test_a_poll_and_an_update_leave_a_paper_at_the_earlier_revision_it_is_showing(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
     post_three_revisions(desk)
     desk.write_note("# Other\n\nStays put.")
     page.goto(url)
     paper = status_tablet(page)
     paper.get_by_role("button", name="Go back one revision").click()
     expect(revision_label(page)).to_have_text("r2 of 3")
-    expect(paper).not_to_have_class(re.compile("arrived"))  # Peter asked for it, so it isn't marked as news
     paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
 
     # The agent posts again, and another paper changes too.
@@ -341,9 +380,13 @@ def test_a_poll_leaves_a_paper_at_the_earlier_revision_it_is_showing(page: sync_
     desk.rewrite_note(note_id(desk, "Other"), "# Other\n\nChanged elsewhere.")
     poll(page)
 
-    # The poll was drawn: the other paper says the new thing, and the count has the new revision.
-    expect(tablet(page, "Other")).to_contain_text("Changed elsewhere.")
+    # The poll keeps the count of revisions up, without the update button. The pinned paper would
+    # stay as it is, so only the other paper's change is held.
     expect(revision_label(page)).to_have_text("r2 of 4")
+    expect_held(page, "Show 1 update")
+    update_button(page).click()
+    expect(tablet(page, "Other")).to_contain_text("Changed elsewhere.")
+    expect_up_to_date(page)
     # The paper is the same element, still showing the revision it was at.
     expect(paper).to_have_attribute("data-mark", "not rebuilt")
     expect(paper).to_have_class(re.compile("is-earlier-revision"))
@@ -438,6 +481,7 @@ def test_with_a_server_from_before_revisions_the_page_shows_no_revision_label(pa
         route.fulfill(status=200, content_type="application/json", body=json.dumps(view))
 
     page.route("**/api/desk", as_before_revisions)
+    without_looks(page)
     page.goto(url)
     expect(status_tablet(page)).to_contain_text("Third lead.")
     expect(status_tablet(page).locator(".freshness-text")).to_have_text(re.compile("^finished "))
@@ -461,3 +505,235 @@ def test_a_pull_request_has_no_revision_label(
     expect(paper.locator(".signature")).to_be_visible()
     expect(paper.locator(".signature")).to_have_text("acme/widgets")
     expect(paper.locator(".revision-corner")).to_have_count(0)
+
+
+# --- papers stay still, and what changed since the last look ---------------------
+
+
+def post_with_details(desk: Desk, headline: str, lead: str) -> None:
+    post(desk, headline, f"{lead}\n\n## Details\n\nThe detail of it.")
+
+
+def changed_tablets(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator(".tablet.is-changed-since-look")
+
+
+def test_a_post_while_the_page_is_open_is_not_drawn_until_update_is_pressed(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post_with_details(desk, "Reading the code", "First lead.")
+    page.goto(url)
+    paper = status_tablet(page)
+    expect(paper).to_contain_text("First lead.")
+    expect_up_to_date(page)
+    expect(page).to_have_title("Desk")
+    expect(page.locator("#desk-count")).to_have_text("1 paper on the desk")
+    paper.locator("summary", has_text="Details").click()
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('.disclosure .rich'))")
+    paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+
+    post_with_details(desk, "Half way", "Second lead.")
+    post(desk, "Stuck on a question", "Which way?", state=NEEDS_AN_ANSWER, task="ask")
+    poll(page)
+
+    # Both are held, and the page says so in its corner, its heading and the browser tab.
+    expect_held(page, "Show 2 updates, 1 needs you")
+    expect(update_button(page).locator(".needs-me")).to_have_text("1 needs you")
+    expect(page).to_have_title("(1) Desk")
+    expect(page.locator("#desk-count")).to_have_text("2 papers on the desk")
+    # Nothing on the desk changed: the paper is the same element, with its block open and the selection in it.
+    expect(page.locator(".tablet")).to_have_count(1)
+    expect(paper).to_have_attribute("data-mark", "not rebuilt")
+    expect(paper.locator(".tablet-title")).to_have_text("Reading the code")
+    expect(paper.locator("details")).to_have_attribute("open", "")
+    assert page.evaluate("getSelection().toString()") == "The detail of it."
+
+    # The button works from the keyboard.
+    update_button(page).focus()
+    page.keyboard.press("Enter")
+    expect(paper.locator(".tablet-title")).to_have_text("Half way")
+    expect(paper).to_contain_text("Second lead.")
+    expect(tablet(page, "Stuck on a question")).to_be_visible()
+    expect(page.locator(".tablet")).to_have_count(2)
+    expect_up_to_date(page)
+
+
+def test_the_text_that_tells_the_time_keeps_up_without_an_update(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Reading the code", "First lead.")
+    post(desk, "Other work", "Its lead.", task="other")
+    page.goto(url)
+    freshness = tablet(page, "Other work").locator(".freshness-text")
+    expect(freshness).to_have_text(re.compile(r"^updated \d+s ago$"))
+    at_first = freshness.inner_text()
+    held_freshness = status_tablet(page).locator(".freshness-text").inner_text()
+    tablet(page, "Other work").evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+
+    post(desk, "Half way", "Second lead.")
+    poll(page)
+    expect_held(page, "Show 1 update")
+
+    expect(freshness).to_have_text(re.compile(r"^updated \d+s ago$"))
+    expect(freshness).not_to_have_text(at_first)
+    expect(tablet(page, "Other work")).to_have_attribute("data-mark", "not rebuilt")
+    # The paper with a held change stays wholly as it was: the newer time is about what it says now.
+    expect(status_tablet(page).locator(".freshness-text")).to_have_text(held_freshness)
+
+
+def test_what_peter_does_to_a_paper_is_drawn_at_once_and_held_changes_stay_held(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Reading the code", "First lead.")
+    post(desk, "Stuck on a question", "Which way?", state=NEEDS_AN_ANSWER, task="ask")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    paper = status_tablet(page)
+    paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+
+    post(desk, "Half way", "Second lead.")
+    post(desk, "Brand new", "Its lead.", task="new")
+    poll(page)
+    expect_held(page, "Show 2 updates")
+
+    # Muting takes that paper off the desk. The two held changes stay held.
+    tablet(page, "Stuck on a question").get_by_role("button", name="Mute for 1 hour").click()
+    expect(tablet(page, "Stuck on a question")).to_have_count(0)
+    expect(page.locator(".muted-paper")).to_contain_text("Stuck on a question")
+    expect_held(page, "Show 2 updates")
+    expect(page.locator(".tablet-title")).to_have_text(["Today", "Reading the code"])
+    expect(paper).to_have_attribute("data-mark", "not rebuilt")
+
+    # So do unmuting, contracting another paper and saving a note.
+    page.locator(".muted-paper").get_by_role("button", name="Unmute").click()
+    expect(tablet(page, "Stuck on a question")).to_be_visible()
+    tablet(page, "Today").get_by_role("button", name="Contract: Today").click()
+    expect(tablet(page, "Today").get_by_role("button", name="Expand: Today")).to_be_focused()
+    tablet(page, "Today").get_by_role("button", name="Expand: Today").click()
+    tablet(page, "Today").get_by_role("button", name="Edit: Today").click()
+    page.locator("textarea").fill("# Today\n\nShipped.")
+    page.locator("textarea").press("Control+Enter")
+    expect(tablet(page, "Today")).to_contain_text("Shipped.")
+    page.get_by_role("button", name="Write a note").click()
+    page.locator("textarea").fill("# Tomorrow")
+    page.locator("textarea").press("Control+Enter")
+    expect(page.locator(".tablet-title")).to_have_text(["Tomorrow", "Today", "Stuck on a question", "Reading the code"])
+    expect(paper).to_have_attribute("data-mark", "not rebuilt")
+    expect_held(page, "Show 2 updates")
+
+    # A paper he acts on is drawn as it is now, so its own held change comes with it.
+    paper.get_by_role("button", name="Put away").click()
+    expect(status_tablet(page)).to_have_count(0)
+    expect(page.locator(".muted-paper")).to_contain_text("Half way")
+    expect_held(page, "Show 1 update")
+    update_button(page).click()
+    expect(tablet(page, "Brand new")).to_be_visible()
+    expect_up_to_date(page)
+
+
+def test_what_changed_since_the_last_look_is_outlined_until_the_next_look(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Reading the code", "First lead.")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    expect(page.locator(".tablet")).to_have_count(2)
+    expect(changed_tablets(page)).to_have_count(0)  # Peter had never looked: nothing is new to him
+    paper = status_tablet(page)
+
+    post(desk, "Half way", "Second lead.")
+    post(desk, "Brand new", "Its lead.", task="new")
+    desk.rewrite_note(note_id(desk, "Today"), "# Today\n\nShipped.")
+    poll(page)
+    expect_held(page, "Show 3 updates")
+    expect(changed_tablets(page)).to_have_count(0)
+    update_button(page).click()
+
+    # The status update that changed and the new one are outlined, and say so. His own note isn't.
+    expect(tablet(page, "Shipped.")).to_be_visible()
+    expect(changed_tablets(page).locator(".tablet-title")).to_have_text(["Brand new", "Half way"])
+    expect(paper.get_by_text("New or changed since you last looked.")).to_be_visible()  # to a screen reader
+    expect(tablet(page, "Today").get_by_text("New or changed since you last looked.")).to_be_hidden()
+    # They stay outlined while the page polls, and when Peter contracts or expands one.
+    poll(page)
+    paper.get_by_role("button", name="Contract: Half way").click()
+    expect(paper.get_by_role("button", name="Expand: Half way")).to_be_focused()
+    expect(changed_tablets(page).locator(".tablet-title")).to_have_text(["Brand new", "Half way"])
+    tablet(page, "Brand new").evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+
+    # The next look outlines what came with it, and no longer the ones before. A paper that only
+    # loses its outline isn't rebuilt.
+    post(desk, "A third thing", "Its lead.", task="third")
+    poll(page)
+    expect_held(page, "Show 1 update")
+    update_button(page).click()
+    expect(changed_tablets(page).locator(".tablet-title")).to_have_text(["A third thing"])
+    expect(tablet(page, "Brand new")).to_have_attribute("data-mark", "not rebuilt")
+    expect(paper.get_by_text("New or changed since you last looked.")).to_be_hidden()
+
+    # Loading the page is a look too.
+    page.reload()
+    expect(page.locator(".tablet")).to_have_count(4)
+    expect(changed_tablets(page)).to_have_count(0)
+
+
+def test_the_last_look_is_the_servers_so_another_window_marks_the_same_papers(
+    page: sync_api.Page, browser: sync_api.Browser, desk: Desk, url: str
+) -> None:
+    post(desk, "Reading the code", "First lead.")
+    page.goto(url)
+    expect(status_tablet(page)).to_be_visible()
+    post(desk, "Half way", "Second lead.")
+
+    other_window = browser.new_page()
+    other_window.route(re.compile(r"^https://fonts\."), lambda route: route.fulfill(status=200, content_type="text/css", body=""))
+    other_window.goto(url)
+    expect(changed_tablets(other_window).locator(".tablet-title")).to_have_text(["Half way"])
+    other_window.close()
+
+
+def test_with_a_server_from_before_looks_nothing_is_outlined_and_the_update_button_works(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    def as_before_looks(route: sync_api.Route) -> None:
+        view = route.fetch().json()
+        for section in view["sections"]:
+            for paper in section["papers"]:
+                del paper["changed_since_look"]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(view))
+
+    looks: list[str] = []
+    page.on("request", lambda request: looks.append(request.url) if request.url.endswith("/api/look") else None)
+    page.route("**/api/desk", as_before_looks)
+    without_looks(page)
+    post(desk, "Reading the code", "First lead.")
+    page.goto(url)
+    expect(status_tablet(page)).to_contain_text("First lead.")
+    expect_up_to_date(page)
+
+    post(desk, "Half way", "Second lead.")
+    poll(page)
+    expect_held(page, "Show 1 update")
+    expect(status_tablet(page)).to_contain_text("First lead.")
+    update_button(page).click()
+    expect(status_tablet(page)).to_contain_text("Second lead.")
+    expect_up_to_date(page)
+    expect(changed_tablets(page)).to_have_count(0)
+    assert len(looks) == 1  # the page asked once, and didn't ask a server without looks again
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_the_update_button_and_the_zoom_control_share_the_corner(page: sync_api.Page, desk: Desk, url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    post(desk, "Reading the code", "First lead.")
+    page.goto(url)
+    expect_up_to_date(page)
+    for task in ("one", "two"):
+        post(desk, f"Stuck on question {task}", "Which way?", state=NEEDS_AN_ANSWER, task=task)
+    poll(page)
+    expect_held(page, "Show 2 updates, 2 need you")  # the longest the label gets, give or take a digit
+
+    button, zoom = update_button(page).bounding_box(), page.locator(".zoom-control").bounding_box()
+    assert button and zoom
+    for box in (button, zoom):
+        assert box["x"] >= 0 and box["x"] + box["width"] <= width - 8
+        assert box["y"] + box["height"] <= 800 - 8
+    beside = button["x"] + button["width"] <= zoom["x"]
+    above = button["y"] + button["height"] <= zoom["y"]
+    assert beside or above
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    # The corner stays in the window's corner when the page is scrolled.
+    page.evaluate("scrollTo(0, document.body.scrollHeight)")
+    assert update_button(page).bounding_box() == button

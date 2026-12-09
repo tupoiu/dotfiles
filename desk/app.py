@@ -126,6 +126,10 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     def api_desk() -> Any:
         return asdict(desk.view())
 
+    @app.post("/api/look")
+    def api_look() -> Any:
+        return asdict(desk.look())
+
     @app.put("/api/status/{agent}/{task}")
     def api_put_status(agent: str, task: str, post: StatusPost, request: Request) -> Any:
         update = desk.post_status(

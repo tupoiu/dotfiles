@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from desk import store as store_module
-from desk.domain import Note, PaperPrefs, StatusContent, StatusKey, StatusUpdate, Working
+from desk.domain import Note, PaperPrefs, PrSnapshot, PullRequest, StatusContent, StatusKey, StatusUpdate, Working
 from desk.store import Store
 
 # The schema desk had before it kept a version: what `CREATE TABLE IF NOT EXISTS` had made by 9 December 2026.
@@ -53,6 +53,12 @@ STATUS_CONTENT = {
 }
 
 
+PR_ROW = {
+    "repo": "acme/widgets", "number": 412, "title": "Add retry", "url": "https://github.com/acme/widgets/pull/412",
+    "author": "jon", "body_html": "", "mine": False, "draft": False, "waiting_since": 120.0, "updated_at": 130.0,
+}
+
+
 def user_version(path: Path) -> int:
     with closing(sqlite3.connect(path)) as db:
         return db.execute("PRAGMA user_version").fetchone()[0]
@@ -72,6 +78,7 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
             (json.dumps(STATUS_CONTENT),),
         )
         db.execute("INSERT INTO paper_prefs VALUES ('status:able-crane/fix-auth', 1, NULL, NULL)")
+        db.execute("INSERT INTO pr_snapshot VALUES (1, ?, 150.0, NULL)", (json.dumps([PR_ROW]),))
     assert user_version(path) == 0
 
     store = Store(path)
@@ -85,6 +92,9 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
     note = Note(id="n1", revision=1, text="# Today", written_at=200.0, created_at=200.0)
     store.save_note(note)
     assert store.latest_notes() == [note]
+    # Migration 3: the pull requests it had are kept, with no time of first fetch, and Peter has never looked.
+    assert store.pr_snapshot() == PrSnapshot(prs=(PullRequest(**PR_ROW),), fetched_at=150.0)
+    assert store.last_looked_at() is None
 
     migrated = path.read_bytes()
     Store(path)
@@ -94,9 +104,12 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
 def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     path = tmp_path / "state" / "desk.db"
     store = Store(path)
-    assert user_version(path) == len(store_module._MIGRATIONS) >= 2
-    assert table_names(path) == {"status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions"}
+    assert user_version(path) == len(store_module._MIGRATIONS) >= 3
+    assert table_names(path) == {
+        "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look",
+    }
     assert store.latest_statuses() == [] and store.latest_notes() == []
+    assert store.last_looked_at() is None
 
 
 def test_a_migration_that_fails_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,3 +171,23 @@ def test_every_revision_of_a_status_update_and_of_a_note_can_be_read_back(tmp_pa
     assert store.note_revision("n1", 1) == first
     assert store.note_revision("n1", 3) is None
     assert store.note_revisions("nope") == []
+
+
+def test_the_time_of_the_last_look_is_one_value_that_the_next_look_replaces(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    store.save_last_looked_at(100.0)
+    store.save_last_looked_at(160.0)
+    assert Store(path).last_looked_at() == 160.0  # a store opened later reads it back
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM last_look").fetchone() == (1,)
+
+
+def test_the_pull_requests_are_read_back_with_when_each_was_first_fetched(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    snapshot = PrSnapshot(
+        prs=(PullRequest(**PR_ROW),), fetched_at=150.0, error="gh timed out",
+        first_fetched_at_by_paper_id={"pr:acme/widgets#412": 140.0},
+    )
+    store.save_pr_snapshot(snapshot)
+    assert store.pr_snapshot() == snapshot

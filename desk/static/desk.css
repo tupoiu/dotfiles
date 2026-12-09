@@ -13,6 +13,8 @@
   --important: #f2d69b;
   --bezel: #45473e;
   --edge: #292f2a;
+  --changed: #b5701a;
+  --changed-edge: #7d4a0e;
   --display: "Fraunces", Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   --tablet-shadow: 0 3px var(--edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa;
@@ -38,6 +40,16 @@ a:hover { color: #633b29; }
 :focus-visible { outline: 2px solid #214c70; outline-offset: 3px; }
 
 .symbols { position: absolute; }
+
+/* Text for a screen reader only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .desk {
   width: min(100%, 1560px);
@@ -200,10 +212,19 @@ h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.05
 .tone-failed { background: #fff3ec; }
 .tone-done { background: #f6f7ee; }
 
-.arrived { animation: arrived 2.4s ease-out; }
-@keyframes arrived {
-  from { box-shadow: var(--tablet-shadow), 0 0 0 6px #3d765680; }
-  to { box-shadow: var(--tablet-shadow), 0 0 0 6px #3d765600; }
+/* A paper that's new or changed since Peter's look before the last one: the
+   bezel is brass, where the others' is dark, with a faint ring of the same
+   round it. It stays so until his next look. */
+.tablet.is-changed-since-look {
+  border-color: var(--changed);
+  box-shadow: 0 3px var(--changed-edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa, 0 0 0 3px #d9952e4d;
+}
+
+/* The paper a link from `desk post` points at is ringed for a moment. */
+.linked { animation: linked 2.4s ease-out; }
+@keyframes linked {
+  from { outline: 6px solid #3d765680; }
+  to { outline: 6px solid #3d765600; }
 }
 
 .tablet-summary {
@@ -679,16 +700,52 @@ td { font-variant-numeric: tabular-nums; }
   .agent-edge { display: none; }
 }
 
-/* --- the zoom control ------------------------------------------------------- */
+/* --- the page's corner: the update button and the zoom control -------------- */
 
-/* Room to scroll the last paper clear of the control, whatever the zoom. */
+/* Room to scroll the last paper clear of the corner, whatever the zoom. */
 body { padding-block-end: 44px; }
 
-.zoom-control {
+/* Fixed in the window's bottom right, however far the page is scrolled. The two
+   are the same height and share one look. */
+.desk-corner {
   position: fixed;
   right: 8px;
   bottom: 8px;
   z-index: 5;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+/* With nothing held it's a quiet label. With updates held it's the one filled
+   button on the page. */
+.update-desk {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--mine);
+  border-radius: 3px;
+  background: var(--mine);
+  color: var(--paper);
+  font: 600 .8rem/1 "DM Sans", system-ui, sans-serif;
+  white-space: nowrap;
+  box-shadow: 0 2px 4px #49341e26;
+}
+
+.update-desk:hover:not(:disabled) { background: #1b3b32; }
+.update-desk:disabled { border-color: #a59b85; background: #f6f0e4; color: var(--quiet); cursor: default; }
+.update-desk .needs-me { padding: 4px 6px; border-radius: 2px; background: var(--important); color: #543719; }
+
+/* In a narrow window the button sits above the zoom control, so its longest
+   label fits. */
+@media (max-width: 480px) {
+  body { padding-block-end: 84px; }
+  .desk-corner { flex-direction: column; align-items: flex-end; }
+}
+
+.zoom-control {
   display: grid;
   grid-template-columns: 32px 48px 32px;
   border: 1px solid #a59b85;

@@ -6,7 +6,8 @@ and it depends on none of them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -174,6 +175,9 @@ class PrSnapshot:
     prs: tuple[PullRequest, ...]
     fetched_at: float | None  # None: never fetched successfully
     error: str | None = None  # the last fetch's failure, if it failed
+    # When desk first fetched each of `prs`, so it can tell which are new since Peter last
+    # looked. A pull request that desk had before it kept this has no entry.
+    first_fetched_at_by_paper_id: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

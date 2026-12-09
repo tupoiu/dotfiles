@@ -36,6 +36,8 @@ type Paper = {
   editable_note?: EditableNote | null;
   // Missing when the server is older than revisions, and null on a pull request.
   revision?: ShownRevision | null;
+  // Missing when the server is older than looks.
+  changed_since_look?: boolean;
   volatile: Volatile;
   fingerprint: string;
 };
@@ -55,9 +57,21 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const KIND_ICON: Record<Paper["kind"], string> = { pr: "pr-icon", status: "status-icon", note: "note-icon" };
 // The section that holds Peter's notes, and so the "Write a note" button.
 const NOTES_SECTION_ID = "my_notes";
+// The section that holds the papers that wait for Peter.
+const NEEDS_ME_SECTION_ID = "needs_me";
 
-// The tablets on the page, so a poll rebuilds only the ones whose fingerprint changed.
-const built = new Map<string, { fingerprint: string; minimised: boolean; el: HTMLElement }>();
+// The desk as the page shows it: what the server answered at Peter's last look (see look()), with
+// what he has done on this page since. null: nothing is drawn yet.
+let shown: DeskView | null = null;
+// The desk as the server last had it. Where it differs from `shown`, the change is held: it isn't
+// drawn until Peter presses the update button.
+let latest: DeskView | null = null;
+// Whether a look is on its way to the server.
+let lookIsInFlight = false;
+// Whether the server has POST /api/look. One from before looks doesn't, and marks nothing.
+let serverTakesLooks = true;
+// The tablets on the page, so that drawing rebuilds only the ones whose fingerprint changed.
+const built = new Map<string, { fingerprint: string; el: HTMLElement }>();
 // The collapsible blocks Peter has opened: "paper id\nposition\nblock title".
 const openBlocks = new Set<string>();
 // The papers Peter has turned back to an earlier revision: paper id -> that revision's number.
@@ -66,7 +80,7 @@ const pinnedRevisionByPaperId = new Map<string, number>();
 // The revision each tablet shows, as last drawn.
 const drawnRevisions = new WeakMap<HTMLElement, ShownRevision>();
 let firstRender = true;
-// Goes up with every action, so a poll that started before one can't redraw the older view over it.
+// Goes up with every action and every look, so a poll that started before one can't take an older view for the latest.
 let actions = 0;
 // What went wrong with the last action, kept on screen for a while.
 let failure: { message: string; until: number } | null = null;
@@ -235,7 +249,7 @@ function noteEditor(
   return editor;
 }
 
-/** Swap an open note's text for the form to edit it in. render() leaves the tablet alone until the form closes. */
+/** Swap an open note's text for the form to edit it in. render() leaves the tablet as it is until the form closes. */
 function editNote(tablet: HTMLElement, paper: Paper, note: EditableNote): void {
   const focusEditButton = () => built.get(paper.id)?.el.querySelector<HTMLElement>(".edit-note")?.focus();
   const close = () => {
@@ -249,7 +263,7 @@ function editNote(tablet: HTMLElement, paper: Paper, note: EditableNote): void {
       const view = await send("PUT", `/api/notes/${encodeURIComponent(note.note_id)}`, { text });
       if (!view) return false;
       close();
-      render(view);
+      drawActionResult(view, [paper.id]);
       focusEditButton();
       return true;
     },
@@ -279,7 +293,7 @@ function buildNewNote(writeButton: HTMLElement): HTMLElement {
         const view = await send("POST", "/api/notes", { text });
         if (!view) return false;
         tablet.remove();
-        render(view);
+        drawActionResult(view, unknownNoteIds(view));
         writeButton.focus();
         return true;
       },
@@ -295,17 +309,21 @@ function buildNewNote(writeButton: HTMLElement): HTMLElement {
 
 /**
  * Show one of a paper's revisions in its tablet; null is the latest. An earlier revision pins the
- * paper to it: polls and actions leave it showing (fetchPinnedRevisions) until Peter chooses another.
- * `focusClass` names the control in the paper's revision corner that gets the keyboard afterwards.
+ * paper to it: polls, looks and actions leave it showing (fetchPinnedRevisions) until Peter chooses
+ * another. `focusClass` names the control in the paper's revision corner that gets the keyboard afterwards.
  */
 async function showRevision(paperId: string, revision: number | null, focusClass: string): Promise<void> {
   if (revision === null) pinnedRevisionByPaperId.delete(paperId);
   else pinnedRevisionByPaperId.set(paperId, revision);
-  actions += 1; // a poll that began before this must not draw the revision that was showing
-  await refresh();
+  actions += 1; // a poll that began before this has the revision that was showing
+  const fetched = await fetchJson<DeskView>("/api/desk");
+  if (!fetched) {
+    showServerUnreachable();
+    return;
+  }
+  drawActionResult(await fetchPinnedRevisions(fetched), [paperId]);
   const tablet = built.get(paperId)?.el;
   if (!tablet) return;
-  tablet.classList.remove("arrived"); // Peter asked for it, so it isn't news
   // The tablet was rebuilt: put the keyboard back in its revision corner.
   const control = tablet.querySelector<HTMLElement>(`.${focusClass}`);
   (control && !control.hidden ? control : tablet.querySelector<HTMLElement>(".revision-label"))?.focus();
@@ -325,7 +343,9 @@ async function fetchPinnedRevisions(view: DeskView): Promise<DeskView> {
     if (revision === undefined) return paper;
     const pinnedPaper = await fetchJson<Paper>(buildRevisionUrl("revision", paper.id, revision));
     if (!pinnedPaper) pinnedRevisionByPaperId.delete(paper.id);
-    return pinnedPaper ?? paper;
+    // Whether the paper is marked as changed is `view`'s to say: a look's view marks what changed
+    // before the look, and the server builds the revision after it.
+    return pinnedPaper ? { ...pinnedPaper, changed_since_look: paper.changed_since_look } : paper;
   };
   const sections = view.sections.map(async (section) => ({
     ...section,
@@ -491,6 +511,8 @@ function buildPaper(paper: Paper): HTMLElement {
     built.get(paper.id)?.el.querySelector<HTMLElement>(".tablet-control")?.focus();
   });
   summary.append(
+    // What the outline says, for a screen reader. updateChangedMark() shows and hides it.
+    el("span", "changed-text visually-hidden", "New or changed since you last looked."),
     kind,
     el("span", `chip ${paper.ownership}`, paper.ownership_label),
     rich(paper.title_html, "tablet-title"),
@@ -583,6 +605,18 @@ function updateVolatile(tablet: HTMLElement, volatile: Volatile): void {
   }
 }
 
+/**
+ * Mark the tablet of a paper that's new or changed since Peter's look before the last one: a
+ * different outline (desk.css), and the same in words. Like the revision, the mark isn't part of
+ * the fingerprint, so it comes and goes without the tablet being rebuilt.
+ */
+function updateChangedMark(tablet: HTMLElement, paper: Paper): void {
+  const changed = paper.changed_since_look === true;
+  tablet.classList.toggle("is-changed-since-look", changed);
+  const text = tablet.querySelector<HTMLElement>(":scope > .tablet-summary > .changed-text");
+  if (text) text.hidden = !changed;
+}
+
 /** A muted or put-away paper, as a slip under the heading with the way back. */
 function offDeskPaper(paper: OffDeskPaper, way: string, action: string): HTMLElement {
   const node = el("span", "muted-paper");
@@ -629,12 +663,8 @@ function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
   return area;
 }
 
+/** Draw the papers of `view`: the tablets in their sections, and the muted and put-away papers under the heading. */
 function render(view: DeskView): void {
-  document.title = view.tab_title;
-  byId("desk-count").textContent = view.count_label;
-  if (failure && Date.now() > failure.until) failure = null;
-  const notices = failure ? [failure.message, ...view.notices] : view.notices;
-  byId("notices").replaceChildren(...notices.map((notice) => el("p", "notice", notice)));
   byId("muted").replaceChildren(
     ...view.muted.map((paper) => offDeskPaper(paper, "Unmute", "unmute")),
     ...view.put_away.map((paper) => offDeskPaper(paper, "Take out", "take-out")),
@@ -650,15 +680,12 @@ function render(view: DeskView): void {
       // A tablet that's being edited is left as it is until the editing ends, so nothing typed is lost.
       const editing = entry !== undefined && entry.el.classList.contains("is-editing");
       if (!entry || (entry.fingerprint !== paper.fingerprint && !editing)) {
-        const tablet = buildPaper(paper);
-        // Mark a paper that's new or says something new, but not one Peter just expanded or contracted.
-        const toggled = entry !== undefined && entry.minimised !== paper.minimised;
-        if (!firstRender && !toggled) tablet.classList.add("arrived");
-        entry = { fingerprint: paper.fingerprint, minimised: paper.minimised, el: tablet };
+        entry = { fingerprint: paper.fingerprint, el: buildPaper(paper) };
         built.set(paper.id, entry);
       }
       updateVolatile(entry.el, paper.volatile);
       updateRevisionCorner(entry.el, paper);
+      updateChangedMark(entry.el, paper);
       return entry.el;
     });
     // The same goes for a tablet being edited that the view doesn't list: a new note that isn't
@@ -686,13 +713,163 @@ function render(view: DeskView): void {
   }
 }
 
-/** A link from `desk post` ends in #<paper id>: bring that paper into view. */
+/** A link from `desk post` ends in #<paper id>: bring that paper into view, and point it out for a moment. */
 function showLinkedPaper(): void {
   const id = decodeURIComponent(location.hash.slice(1));
   const tablet = id ? built.get(id)?.el : undefined;
   if (!tablet) return;
   tablet.scrollIntoView({ block: "center" });
-  tablet.classList.add("arrived");
+  tablet.classList.add("linked");
+}
+
+// --- what's shown and what's held ---------------------------------------------
+//
+// The page shows the desk as it was at Peter's last look, so that nothing changes under him
+// while he reads. It still asks the server every 5 seconds. What comes back is `latest`, and
+// what differs from `shown` waits for the update button.
+
+function papersOnDesk(view: DeskView): Paper[] {
+  return view.sections.flatMap((section) => section.papers);
+}
+
+/**
+ * How each paper of `view` appears on the page, as text that's the same in two views when the paper
+ * would be drawn the same: its fingerprint for a paper on the desk, and the list it's in for one that's off it.
+ */
+function appearanceByPaperId(view: DeskView): Map<string, string> {
+  return new Map([
+    ...view.muted.map((paper): [string, string] => [paper.id, "muted"]),
+    ...view.put_away.map((paper): [string, string] => [paper.id, "put away"]),
+    ...papersOnDesk(view).map((paper): [string, string] => [paper.id, `on the desk: ${paper.fingerprint}`]),
+  ]);
+}
+
+type HeldUpdates = { count: number; needsMeCount: number };
+
+/**
+ * How much the update button would change: the papers that `latest` has differently from `shown`
+ * (new, gone, moved to another section, or saying something else), and how many of those need Peter.
+ * One needs him if it's now in "Needs me", or its flag is new or has gone up. Papers that only
+ * changed their order in a section aren't counted.
+ */
+function countHeldUpdates(shown: DeskView, latest: DeskView): HeldUpdates {
+  const shownAppearanceByPaperId = appearanceByPaperId(shown);
+  const latestAppearanceByPaperId = appearanceByPaperId(latest);
+  const changedIds = new Set(
+    [...shownAppearanceByPaperId.keys(), ...latestAppearanceByPaperId.keys()].filter(
+      (id) => shownAppearanceByPaperId.get(id) !== latestAppearanceByPaperId.get(id),
+    ),
+  );
+  const shownPaperById = new Map(papersOnDesk(shown).map((paper) => [paper.id, paper]));
+  const paperNeedsMe = (paper: Paper): boolean =>
+    paper.section === NEEDS_ME_SECTION_ID ||
+    (paper.flag !== null && paper.flag.level !== shownPaperById.get(paper.id)?.flag?.level);
+  return {
+    count: changedIds.size,
+    needsMeCount: papersOnDesk(latest).filter((paper) => changedIds.has(paper.id) && paperNeedsMe(paper)).length,
+  };
+}
+
+/**
+ * `shown` with the text that changes as time passes as `latest` has it: a paper's `volatile` and
+ * its revision, and the label of a muted or put-away paper. A paper with a held change keeps its
+ * own, because `latest`'s is about what the paper says now.
+ */
+function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
+  const latestPaperById = new Map(papersOnDesk(latest).map((paper) => [paper.id, paper]));
+  const withTimeText = (paper: Paper): Paper => {
+    const latestPaper = latestPaperById.get(paper.id);
+    if (!latestPaper || latestPaper.fingerprint !== paper.fingerprint) return paper;
+    return { ...paper, volatile: latestPaper.volatile, revision: latestPaper.revision };
+  };
+  const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
+    latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;
+  return {
+    ...shown,
+    sections: shown.sections.map((section) => ({ ...section, papers: section.papers.map(withTimeText) })),
+    muted: shown.muted.map(withLatestLabel(latest.muted)),
+    put_away: shown.put_away.map(withLatestLabel(latest.put_away)),
+  };
+}
+
+/**
+ * `shownItems` with the one whose id is `id` as `latestItems` has it. If it's in both, it's replaced
+ * where it is. If only `latestItems` has it, it goes in after the nearest item that comes before it there.
+ */
+function withItemAtLatest<Item extends { id: string }>(shownItems: Item[], latestItems: Item[], id: string): Item[] {
+  const latestPosition = latestItems.findIndex((item) => item.id === id);
+  const latestItem = latestItems[latestPosition];
+  if (!latestItem) return shownItems.filter((item) => item.id !== id);
+  if (shownItems.some((item) => item.id === id)) return shownItems.map((item) => (item.id === id ? latestItem : item));
+  const idsBefore = new Set(latestItems.slice(0, latestPosition).map((item) => item.id));
+  const position = shownItems.findLastIndex((item) => idsBefore.has(item.id)) + 1;
+  return [...shownItems.slice(0, position), latestItem, ...shownItems.slice(position)];
+}
+
+/** `shown` with one paper as `latest` has it: what it says, and where it is. The other papers stay as `shown` has them. */
+function withPaperAtLatest(shown: DeskView, latest: DeskView, paperId: string): DeskView {
+  // A paper keeps its outline until Peter's next look, whatever he does to it.
+  const wasMarkedChanged = papersOnDesk(shown).some((paper) => paper.id === paperId && paper.changed_since_look);
+  const withChangedMark = (paper: Paper): Paper =>
+    wasMarkedChanged && paper.id === paperId ? { ...paper, changed_since_look: true } : paper;
+  return {
+    ...latest,
+    sections: latest.sections.map((latestSection) => {
+      const shownPaperById = shown.sections.find((section) => section.id === latestSection.id)?.papers ?? [];
+      return { ...latestSection, papers: withItemAtLatest(shownPaperById, latestSection.papers, paperId).map(withChangedMark) };
+    }),
+    muted: withItemAtLatest(shown.muted, latest.muted, paperId),
+    put_away: withItemAtLatest(shown.put_away, latest.put_away, paperId),
+  };
+}
+
+/** The notes on the desk in `view` that the page hasn't been told of. When Peter has just written a note, that's the one. */
+function unknownNoteIds(view: DeskView): string[] {
+  const knownIds = new Set([shown, latest].flatMap((known) => (known ? [...appearanceByPaperId(known).keys()] : [])));
+  return papersOnDesk(view)
+    .filter((paper) => paper.kind === "note" && !knownIds.has(paper.id))
+    .map((paper) => paper.id);
+}
+
+/**
+ * The update button, for the page's bottom right corner. Pressing it is a look: the desk is drawn
+ * as it is now. setUpdateButtonLabel() says on it how much that would change.
+ */
+const updateButton = button("", () => void look());
+updateButton.className = "update-desk";
+
+function setUpdateButtonLabel(held: HeldUpdates): void {
+  const label = held.count ? `Show ${held.count} update${held.count === 1 ? "" : "s"}` : "Up to date";
+  const needsYouLabel = held.needsMeCount ? `${held.needsMeCount} need${held.needsMeCount === 1 ? "s" : ""} you` : "";
+  // With nothing held there's nothing to press it for.
+  updateButton.disabled = held.count === 0;
+  updateButton.setAttribute("aria-label", needsYouLabel ? `${label}, ${needsYouLabel}` : label);
+  updateButton.replaceChildren(el("span", "", label), ...(needsYouLabel ? [el("span", "needs-me", needsYouLabel)] : []));
+}
+
+/**
+ * Draw `shown`, and from `latest` the parts that keep up with the server without moving a paper:
+ * the browser tab's title, the count in the heading, the notices, and how much is held.
+ */
+function draw(): void {
+  if (!shown || !latest) return;
+  document.title = latest.tab_title;
+  byId("desk-count").textContent = latest.count_label;
+  if (failure && Date.now() > failure.until) failure = null;
+  const notices = failure ? [failure.message, ...latest.notices] : latest.notices;
+  byId("notices").replaceChildren(...notices.map((notice) => el("p", "notice", notice)));
+  render(shown);
+  setUpdateButtonLabel(countHeldUpdates(shown, latest));
+}
+
+/**
+ * Draw what Peter just did to the papers `paperIds`. `view` is the desk as the server has it now:
+ * those papers are drawn as it has them, and whatever else it has differently stays held.
+ */
+function drawActionResult(view: DeskView, paperIds: string[]): void {
+  shown = paperIds.reduce((merged, paperId) => withPaperAtLatest(merged, view, paperId), shown ?? view);
+  latest = view;
+  draw();
 }
 
 function storedZoomPercent(): number {
@@ -706,7 +883,7 @@ function storedZoomPercent(): number {
   return DEFAULT_ZOOM_PERCENT;
 }
 
-/** The zoom control for the page's bottom right corner. It also applies the zoom that was kept. */
+/** The zoom control, which shares the page's bottom right corner with the update button. It also applies the zoom that was kept. */
 function zoomControl(desk: HTMLElement): HTMLElement {
   let percent = storedZoomPercent();
   const zoomOut = button("\u2212", () => setZoom(percent - ZOOM_STEP_PERCENT));
@@ -749,6 +926,10 @@ function showFailure(message: string): void {
   byId("notices").replaceChildren(el("p", "notice", message));
 }
 
+function showServerUnreachable(): void {
+  byId("notices").replaceChildren(el("p", "notice", "Can't reach desk's server. What's shown may be out of date."));
+}
+
 /** Read from the API. null: the server couldn't be reached, or it refused. */
 async function fetchJson<Reply>(url: string): Promise<Reply | null> {
   try {
@@ -766,18 +947,64 @@ function buildRevisionUrl(endpoint: "revisions" | "revision", paperId: string, r
   return `/api/papers/${endpoint}?${query}`;
 }
 
+/**
+ * Tell the server that Peter is looking at the desk. The answer is the desk to show him, with the
+ * papers marked that changed since his look before this one. null: the server couldn't be reached.
+ */
+async function sendLook(): Promise<DeskView | null> {
+  if (serverTakesLooks) {
+    try {
+      const response = await fetch("/api/look", { method: "POST" });
+      if (response.ok) return (await response.json()) as DeskView;
+      if (response.status !== 404 && response.status !== 405) return null;
+    } catch {
+      return null;
+    }
+    serverTakesLooks = false;
+  }
+  return fetchJson<DeskView>("/api/desk");
+}
+
+/**
+ * A look: show Peter the desk as it is now. The page does it when it loads, and when he presses the
+ * update button. The papers that changed since his look before this one are outlined until the next.
+ */
+async function look(): Promise<void> {
+  // A second look straight after the first would find nothing changed, and take the outlines away.
+  if (lookIsInFlight) return;
+  lookIsInFlight = true;
+  try {
+    actions += 1; // a poll that began before the look is older than it
+    const fetched = await sendLook();
+    actions += 1;
+    if (!fetched) {
+      showServerUnreachable();
+      return;
+    }
+    shown = latest = await fetchPinnedRevisions(fetched);
+    draw();
+  } finally {
+    lookIsInFlight = false;
+  }
+}
+
+/** Ask the server for the desk, as the page does every 5 seconds. What it answers is held, not drawn (draw()). */
 async function refresh(): Promise<void> {
+  if (!shown) return look(); // nothing is drawn yet, so the page's first look hasn't worked
   const startedAfter = actions;
   const fetched = await fetchJson<DeskView>("/api/desk");
   if (!fetched) {
-    byId("notices").replaceChildren(el("p", "notice", "Can't reach desk's server. What's shown may be out of date."));
+    showServerUnreachable();
     return;
   }
   const view = await fetchPinnedRevisions(fetched);
-  if (startedAfter === actions) render(view);
+  if (startedAfter !== actions || !shown) return;
+  latest = view;
+  shown = withLatestTimeText(shown, view);
+  draw();
 }
 
-/** Send something Peter did. The answer is the desk as it is afterwards, or null if it failed: the page then says why. */
+/** Send something Peter did. The answer is the desk as the server has it afterwards, or null if it failed: the page then says why. */
 async function send(method: "POST" | "PUT", url: string, body: Record<string, unknown>): Promise<DeskView | null> {
   actions += 1;
   let response: Response;
@@ -802,17 +1029,20 @@ async function send(method: "POST" | "PUT", url: string, body: Record<string, un
   return fetchPinnedRevisions(reply as DeskView);
 }
 
-/** Do one of the paper actions (mute, minimise, put away...) and draw the desk as it is afterwards. */
-async function act(action: string, body: Record<string, unknown>): Promise<void> {
+/** Do one of the paper actions (mute, minimise, put away...) and draw what it did to that paper. */
+async function act(action: string, body: { paper_id: string } & Record<string, unknown>): Promise<void> {
   const view = await send("POST", `/api/papers/${action}`, body);
-  if (view) render(view);
+  if (view) drawActionResult(view, [body.paper_id]);
 }
 
-// The control sits beside <main>, not in it, so it keeps its own size while the desk's changes.
+// The page's bottom right corner: the update button, then the zoom control. It sits beside <main>,
+// not in it, so it keeps its own size while the desk's changes.
 const desk = document.querySelector<HTMLElement>("main");
 if (!desk) throw new Error("desk.html has no <main>");
-desk.after(zoomControl(desk));
-void refresh();
+const corner = el("div", "desk-corner");
+corner.append(updateButton, zoomControl(desk));
+desk.after(corner);
+void look();
 setInterval(() => void refresh(), POLL_MS);
 window.addEventListener("hashchange", showLinkedPaper);
 document.addEventListener("visibilitychange", () => {
