@@ -23,7 +23,7 @@ from .cleanhtml import ATTACHMENT_PREFIX
 from .domain import StatusKey
 from .notedoc import NoteError
 from .papers import MuteDuration
-from .service import Desk, NotAllowed, UnknownPaper, UploadedFile
+from .service import Desk, NotAllowed, UnknownPaper, UnknownRevision, UploadedFile
 from .statusdoc import StatusDocError
 
 HERE = Path(__file__).parent
@@ -110,6 +110,10 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     def _unknown_paper(request: Request, exc: UnknownPaper) -> JSONResponse:
         return JSONResponse({"error": f"desk has no paper {exc}"}, status_code=404)
 
+    @app.exception_handler(UnknownRevision)
+    def _unknown_revision(request: Request, exc: UnknownRevision) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
     @app.exception_handler(NotAllowed)
     def _not_allowed(request: Request, exc: NotAllowed) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=409)
@@ -180,6 +184,16 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     def api_take_out(body: PaperRequest) -> Any:
         desk.take_out(body.paper_id)
         return asdict(desk.view())
+
+    # A paper id has "/" and ":" in it, so these two take it as a query parameter.
+
+    @app.get("/api/papers/revisions")
+    def api_revisions(paper_id: str) -> Any:
+        return {"revisions": [asdict(option) for option in desk.revision_options(paper_id)]}
+
+    @app.get("/api/papers/revision")
+    def api_paper_at_revision(paper_id: str, revision: int) -> Any:
+        return asdict(desk.paper_at_revision(paper_id, revision))
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:

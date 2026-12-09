@@ -7,6 +7,8 @@ type Volatile = { age: string; wait_note: string; freshness: string; freshness_t
 type MuteOption = { id: string; label: string; short_label: string };
 type MuteGroup = { label: string; options: MuteOption[]; default_option_id: string };
 type EditableNote = { note_id: string; text: string };
+type ShownRevision = { number: number; label: string; is_latest: boolean; previous_number: number | null };
+type RevisionOption = { number: number; label: string; title: string; age_label: string; is_latest: boolean };
 type Paper = {
   id: string;
   kind: "pr" | "status" | "note";
@@ -32,6 +34,8 @@ type Paper = {
   can_put_away: boolean;
   // Missing when the server is older than notes.
   editable_note?: EditableNote | null;
+  // Missing when the server is older than revisions, and null on a pull request.
+  revision?: ShownRevision | null;
   volatile: Volatile;
   fingerprint: string;
 };
@@ -56,6 +60,11 @@ const NOTES_SECTION_ID = "my_notes";
 const built = new Map<string, { fingerprint: string; minimised: boolean; el: HTMLElement }>();
 // The collapsible blocks Peter has opened: "paper id\nposition\nblock title".
 const openBlocks = new Set<string>();
+// The papers Peter has turned back to an earlier revision: paper id -> that revision's number.
+// It's this tab's own state. The server isn't told, and a reload shows the latest again.
+const pinnedRevisionByPaperId = new Map<string, number>();
+// The revision each tablet shows, as last drawn.
+const drawnRevisions = new WeakMap<HTMLElement, ShownRevision>();
 let firstRender = true;
 // Goes up with every action, so a poll that started before one can't redraw the older view over it.
 let actions = 0;
@@ -284,6 +293,173 @@ function buildNewNote(writeButton: HTMLElement): HTMLElement {
   return tablet;
 }
 
+/**
+ * Show one of a paper's revisions in its tablet; null is the latest. An earlier revision pins the
+ * paper to it: polls and actions leave it showing (fetchPinnedRevisions) until Peter chooses another.
+ * `focusClass` names the control in the paper's revision corner that gets the keyboard afterwards.
+ */
+async function showRevision(paperId: string, revision: number | null, focusClass: string): Promise<void> {
+  if (revision === null) pinnedRevisionByPaperId.delete(paperId);
+  else pinnedRevisionByPaperId.set(paperId, revision);
+  actions += 1; // a poll that began before this must not draw the revision that was showing
+  await refresh();
+  const tablet = built.get(paperId)?.el;
+  if (!tablet) return;
+  tablet.classList.remove("arrived"); // Peter asked for it, so it isn't news
+  // The tablet was rebuilt: put the keyboard back in its revision corner.
+  const control = tablet.querySelector<HTMLElement>(`.${focusClass}`);
+  (control && !control.hidden ? control : tablet.querySelector<HTMLElement>(".revision-label"))?.focus();
+}
+
+/**
+ * Fetch each pinned paper as it read at its pinned revision, which the server builds. The answer
+ * is the view with those in place of the latest. A pin ends when its paper has left the desk or
+ * the server can't give the revision.
+ */
+async function fetchPinnedRevisions(view: DeskView): Promise<DeskView> {
+  const idsOnDesk = new Set(view.sections.flatMap((section) => section.papers.map((paper) => paper.id)));
+  for (const id of [...pinnedRevisionByPaperId.keys()]) if (!idsOnDesk.has(id)) pinnedRevisionByPaperId.delete(id);
+  if (!pinnedRevisionByPaperId.size) return view;
+  const fetchAtPinnedRevision = async (paper: Paper): Promise<Paper> => {
+    const revision = pinnedRevisionByPaperId.get(paper.id);
+    if (revision === undefined) return paper;
+    const pinnedPaper = await fetchJson<Paper>(buildRevisionUrl("revision", paper.id, revision));
+    if (!pinnedPaper) pinnedRevisionByPaperId.delete(paper.id);
+    return pinnedPaper ?? paper;
+  };
+  const sections = view.sections.map(async (section) => ({
+    ...section,
+    papers: await Promise.all(section.papers.map(fetchAtPinnedRevision)),
+  }));
+  return { ...view, sections: await Promise.all(sections) };
+}
+
+/**
+ * The bottom left corner of a paper that has revisions. The label says which one is showing ("r5",
+ * or "r2 of 5") and opens the list of them all, to choose from. Above the label, a button goes
+ * back one revision. Beside it, on an earlier revision, is the way to the latest.
+ * updateRevisionCorner() makes the corner and fills in which revision is showing.
+ */
+function revisionCorner(tablet: HTMLElement, paper: Paper): HTMLElement {
+  const corner = el("div", "revision-corner");
+  const back = button("", () => {
+    const previousNumber = drawnRevisions.get(tablet)?.previous_number;
+    if (previousNumber != null) void showRevision(paper.id, previousNumber, "revision-back");
+  });
+  back.className = "revision-back";
+  back.title = "Go back one revision";
+  back.setAttribute("aria-label", `Go back one revision: ${paper.title}`);
+  back.append(icon("back-icon"));
+
+  const label = button("", () => (listIsOpen() ? closeList() : void openList()));
+  label.className = "revision-label";
+  label.setAttribute("aria-haspopup", "menu");
+  label.setAttribute("aria-expanded", "false");
+  const latest = button("Latest", () => void showRevision(paper.id, null, "revision-label"));
+  latest.className = "revision-latest";
+  latest.setAttribute("aria-label", `Show the latest revision: ${paper.title}`);
+
+  const list = el("div", "revision-list");
+  list.setAttribute("role", "menu");
+  list.setAttribute("aria-label", `Revisions of: ${paper.title}`);
+
+  function listIsOpen(): boolean {
+    return label.getAttribute("aria-expanded") === "true";
+  }
+
+  async function openList(): Promise<void> {
+    const reply = await fetchJson<{ revisions: RevisionOption[] }>(buildRevisionUrl("revisions", paper.id));
+    if (!reply) {
+      showFailure("Can't get that paper's revisions from desk's server.");
+      return;
+    }
+    const drawnNumber = drawnRevisions.get(tablet)?.number;
+    list.replaceChildren(
+      ...reply.revisions.map((option) => {
+        const choice = button("", () => {
+          closeList();
+          void showRevision(paper.id, option.is_latest ? null : option.number, "revision-label");
+        });
+        choice.className = "revision-option";
+        choice.setAttribute("role", "menuitemradio");
+        choice.setAttribute("aria-checked", String(option.number === drawnNumber));
+        choice.tabIndex = -1; // the arrow keys move between the choices
+        choice.append(
+          el("span", "revision-option-label", option.label),
+          el("span", "revision-option-title", option.title),
+          el("span", "revision-option-age", option.is_latest ? `latest \u00b7 ${option.age_label}` : option.age_label),
+        );
+        return choice;
+      }),
+    );
+    corner.append(list);
+    label.setAttribute("aria-expanded", "true");
+    (list.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.querySelector<HTMLElement>("button"))?.focus();
+  }
+
+  function closeList(): void {
+    // Taking the list away takes the keyboard out of it, which asks for this again (see "focusout").
+    if (!listIsOpen()) return;
+    label.setAttribute("aria-expanded", "false");
+    list.remove();
+  }
+
+  list.addEventListener("keydown", (event) => {
+    const choices = [...list.querySelectorAll<HTMLElement>("button")];
+    const position = choices.indexOf(document.activeElement as HTMLElement);
+    const nextPositionByKey: Record<string, number> = {
+      ArrowDown: (position + 1) % choices.length,
+      ArrowUp: (position - 1 + choices.length) % choices.length,
+      Home: 0,
+      End: choices.length - 1,
+    };
+    const nextPosition = nextPositionByKey[event.key];
+    if (event.key === "Escape") {
+      closeList();
+      label.focus();
+    } else if (nextPosition !== undefined) choices[nextPosition]?.focus();
+    else return;
+    event.preventDefault();
+  });
+  label.addEventListener("keydown", (event) => {
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || listIsOpen()) return;
+    event.preventDefault();
+    void openList();
+  });
+  // A click outside the list, or Tab, takes the keyboard out of the corner: the list closes.
+  corner.addEventListener("focusout", (event) => {
+    if (!(event.relatedTarget instanceof Node && corner.contains(event.relatedTarget))) closeList();
+  });
+
+  const row = el("div", "revision-row");
+  row.append(label, latest);
+  corner.append(back, row);
+  return corner;
+}
+
+/**
+ * Say which revision the tablet shows, in its revision corner, and mark the tablet on an earlier one.
+ * The corner is made on first use, in the footer's left corner. It's updated in place from then on:
+ * the revision isn't part of the fingerprint, so a new post with the same content doesn't rebuild the tablet.
+ */
+function updateRevisionCorner(tablet: HTMLElement, paper: Paper): void {
+  const revision = paper.revision;
+  const footer = tablet.querySelector<HTMLElement>(".status-footer");
+  if (!revision || !footer) return;
+  if (!footer.querySelector(".revision-corner")) footer.prepend(revisionCorner(tablet, paper));
+  drawnRevisions.set(tablet, revision);
+  tablet.classList.toggle("is-earlier-revision", !revision.is_latest);
+  const label = tablet.querySelector<HTMLElement>(".revision-label");
+  if (label) {
+    label.textContent = revision.label;
+    label.setAttribute("aria-label", `Revision ${revision.label}. Choose a revision of: ${paper.title}`);
+  }
+  const back = tablet.querySelector<HTMLElement>(".revision-back");
+  if (back) back.hidden = revision.previous_number === null;
+  const latest = tablet.querySelector<HTMLElement>(".revision-latest");
+  if (latest) latest.hidden = revision.is_latest;
+}
+
 function tiltClass(id: string): string {
   let sum = 0;
   for (const char of id) sum = (sum * 31 + char.charCodeAt(0)) % 997;
@@ -371,7 +547,9 @@ function buildPaper(paper: Paper): HTMLElement {
   const footer = el("footer", "status-footer");
   const freshness = el("span", "freshness");
   freshness.append(el("span", "live-dot"), el("span", "freshness-text"));
-  footer.append(freshness, el("span", "signature", paper.source_label));
+  const footerText = el("div", "footer-text");
+  footerText.append(freshness, el("span", "signature", paper.source_label));
+  footer.append(footerText);
   body.append(footer);
 
   tablet.append(summary, body);
@@ -480,6 +658,7 @@ function render(view: DeskView): void {
         built.set(paper.id, entry);
       }
       updateVolatile(entry.el, paper.volatile);
+      updateRevisionCorner(entry.el, paper);
       return entry.el;
     });
     // The same goes for a tablet being edited that the view doesn't list: a new note that isn't
@@ -570,17 +749,31 @@ function showFailure(message: string): void {
   byId("notices").replaceChildren(el("p", "notice", message));
 }
 
+/** Read from the API. null: the server couldn't be reached, or it refused. */
+async function fetchJson<Reply>(url: string): Promise<Reply | null> {
+  try {
+    const response = await fetch(url);
+    return response.ok ? ((await response.json()) as Reply) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The address of "revisions" (the list of a paper's revisions) or "revision" (the paper at one of them). */
+function buildRevisionUrl(endpoint: "revisions" | "revision", paperId: string, revision?: number): string {
+  const query = new URLSearchParams({ paper_id: paperId });
+  if (revision !== undefined) query.set("revision", String(revision));
+  return `/api/papers/${endpoint}?${query}`;
+}
+
 async function refresh(): Promise<void> {
   const startedAfter = actions;
-  let view: DeskView;
-  try {
-    const response = await fetch("/api/desk");
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    view = (await response.json()) as DeskView;
-  } catch {
+  const fetched = await fetchJson<DeskView>("/api/desk");
+  if (!fetched) {
     byId("notices").replaceChildren(el("p", "notice", "Can't reach desk's server. What's shown may be out of date."));
     return;
   }
+  const view = await fetchPinnedRevisions(fetched);
   if (startedAfter === actions) render(view);
 }
 
@@ -606,7 +799,7 @@ async function send(method: "POST" | "PUT", url: string, body: Record<string, un
     return null;
   }
   failure = null;
-  return reply as DeskView;
+  return fetchPinnedRevisions(reply as DeskView);
 }
 
 /** Do one of the paper actions (mute, minimise, put away...) and draw the desk as it is afterwards. */

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from desk import store as store_module
-from desk.domain import Note, PaperPrefs, Working
+from desk.domain import Note, PaperPrefs, StatusContent, StatusKey, StatusUpdate, Working
 from desk.store import Store
 
 # The schema desk had before it kept a version: what `CREATE TABLE IF NOT EXISTS` had made by 9 December 2026.
@@ -126,3 +126,35 @@ def test_saving_a_note_again_adds_a_revision_and_the_first_is_kept(tmp_path: Pat
         assert rows.fetchall() == [(1, "# Today", 100.0), (2, "# Today\n\nMore.", 160.0)]
     with pytest.raises(sqlite3.IntegrityError):  # a revision is never written over
         store.save_note(Note(id="n1", revision=2, text="Overwrite", written_at=170.0, created_at=100.0))
+
+
+def test_every_revision_of_a_status_update_and_of_a_note_can_be_read_back(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    key = StatusKey("able-crane", "fix-auth")
+
+    def update(revision: int, headline: str, task: str = "fix-auth") -> StatusUpdate:
+        content = StatusContent(
+            key=StatusKey("able-crane", task), state=Working(), headline=headline, headline_html=headline,
+            lead_html="", todos=(), blocks=(), links=(),
+        )
+        at = 100.0 * revision
+        return StatusUpdate(content=content, tab_name=None, revision=revision, posted_at=at, changed_at=at, state_since=at)
+
+    for saved in (update(1, "Started"), update(2, "Half way"), update(3, "Finished"), update(1, "Another task", task="other")):
+        store.save_status(saved, "# raw")
+
+    assert store.status_revisions(key) == [update(1, "Started"), update(2, "Half way"), update(3, "Finished")]
+    assert store.status_revision(key, 2) == update(2, "Half way")
+    assert store.status_revision(key, 4) is None
+    assert store.status_revisions(StatusKey("able-crane", "nope")) == []
+
+    first = Note(id="n1", revision=1, text="# Today", written_at=100.0, created_at=100.0)
+    second = Note(id="n1", revision=2, text="# Today\n\nMore.", written_at=160.0, created_at=100.0)
+    store.save_note(first)
+    store.save_note(second)
+    store.save_note(Note(id="n2", revision=1, text="Other", written_at=130.0, created_at=130.0))
+
+    assert store.note_revisions("n1") == [first, second]
+    assert store.note_revision("n1", 1) == first
+    assert store.note_revision("n1", 3) is None
+    assert store.note_revisions("nope") == []

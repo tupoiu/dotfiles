@@ -91,10 +91,25 @@ sources of remote images are removed. Pictures must be attached, not linked.
   "Cancel", or Escape, discards it, after asking if you've typed anything.
   "Edit" on an open note brings back the text to change, with the same keys.
   A note that's being edited stays as it is while the page refreshes. Every
-  save is kept as a revision, and nothing is overwritten; the page shows the
-  latest. A note is up to 20 kB, can't be empty, can be contracted and put
+  save is kept as a revision, and nothing is overwritten (see "Revisions"
+  below). A note is up to 20 kB, can't be empty, can be contracted and put
   away, can't be muted and is never flagged. There's no delete. The newest
   note comes first, and editing a note doesn't move it.
+- **Revisions**: every post of a status update and every save of a note is
+  kept as a revision, numbered from 1. An open status update or note says
+  which one it's showing in its bottom left corner: "r5". That label opens a
+  list of the paper's revisions, newest first, each with its title and how
+  long ago it was posted or written; choosing one shows it in place of the
+  latest. In the list, the arrow keys move, Enter chooses and Escape closes.
+  The small button above the label goes back one revision. An earlier
+  revision has a dithered background, its label reads "r2 of 5", and "Latest"
+  beside the label goes back to the latest. It says when it was posted or
+  written, and it's never stale or flagged. It has no "Mute", "Put away" or
+  "Edit": those act on the paper as it is now. Its links and pictures are as
+  they were. The paper stays on the revision you chose while the page
+  refreshes, and the count ("of 5") keeps up with new posts. Which revision a
+  paper shows belongs to the browser tab: the server isn't told, and a reload
+  shows the latest. A pull request has no revisions.
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
@@ -175,6 +190,10 @@ The API:
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
 - Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id, except that a note can't be muted (409).
+- `GET /api/papers/revisions?paper_id=...`: the revisions of a paper on the desk, newest first, as `{"revisions": [...]}`. Each has its `number`, its `label` ("r2"), its `title`, an `age_label` ("3 hours ago") and `is_latest`. A pull request has none.
+- `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
+- Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
+- In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision and nothing else.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

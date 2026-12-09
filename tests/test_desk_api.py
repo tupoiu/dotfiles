@@ -638,3 +638,171 @@ def test_notes_leave_the_rest_of_the_desk_as_it_was(fx: Fixture) -> None:
         ("agents", ["status:able-crane/fix-auth"]),
     ]
     assert all(p["editable_note"] is None for s in view["sections"] for p in s["papers"])
+
+
+# --- revisions ----------------------------------------------------------------
+
+STATUS_PAPER_ID = "status:able-crane/fix-auth"
+
+
+def revisions_of(fx: Fixture, paper_id: str):
+    return fx.client.get("/api/papers/revisions", params={"paper_id": paper_id})
+
+
+def at_revision(fx: Fixture, paper_id: str, revision: int):
+    return fx.client.get("/api/papers/revision", params={"paper_id": paper_id, "revision": revision})
+
+
+def post_three_revisions(fx: Fixture) -> None:
+    """r1 is working, r2 asks a question an hour later, and r3 is done two hours after that."""
+    fx.put(doc(body="# Reading the code\n\nNothing yet.\n"), tab_name="desk 1")
+    fx.clock.now += HOUR
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "Merge now?"}', "# A question\n\nSee below.\n"))
+    fx.clock.now += 2 * HOUR
+    fx.put(doc("state: done", "# All green\n\nDone.\n"))
+
+
+def test_each_paper_on_the_desk_says_which_revision_it_shows(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    fx.put(doc())
+    first = {"number": 1, "label": "r1", "is_latest": True, "previous_number": None}
+    assert fx.papers()[STATUS_PAPER_ID]["revision"] == first
+    before = fx.papers()[STATUS_PAPER_ID]["fingerprint"]
+    fx.put(doc())  # the same content again is still a revision
+    assert fx.papers()[STATUS_PAPER_ID]["revision"] == {"number": 2, "label": "r2", "is_latest": True, "previous_number": 1}
+    assert fx.papers()[STATUS_PAPER_ID]["fingerprint"] == before
+
+    note_paper_id = fx.write_note(NOTE)
+    assert fx.papers()[note_paper_id]["revision"] == first
+    fx.rewrite_note(note_paper_id, "# Tomorrow")
+    assert fx.papers()[note_paper_id]["revision"]["label"] == "r2"
+    assert fx.papers()["pr:acme/widgets#418"]["revision"] is None
+
+
+def test_the_revisions_of_a_status_update_are_listed_newest_first(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    fx.clock.now += 40
+    reply = revisions_of(fx, STATUS_PAPER_ID)
+    assert reply.status_code == 200
+    assert reply.json() == {
+        "revisions": [
+            {"number": 3, "label": "r3", "title": "All green", "age_label": "40s ago", "is_latest": True},
+            {"number": 2, "label": "r2", "title": "A question", "age_label": "2 hours ago", "is_latest": False},
+            {"number": 1, "label": "r1", "title": "Reading the code", "age_label": "3 hours ago", "is_latest": False},
+        ]
+    }
+
+
+def test_the_revisions_of_a_note_are_listed_with_the_title_each_had(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    fx.clock.now += 5 * 60
+    fx.rewrite_note(paper_id, "# Tomorrow\n\nRest.")
+    assert revisions_of(fx, paper_id).json() == {
+        "revisions": [
+            {"number": 2, "label": "r2", "title": "Tomorrow", "age_label": "0s ago", "is_latest": True},
+            {"number": 1, "label": "r1", "title": "Today", "age_label": "5 min ago", "is_latest": False},
+        ]
+    }
+
+
+def test_a_status_update_at_its_latest_revision_is_the_paper_on_the_desk(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    reply = at_revision(fx, STATUS_PAPER_ID, 3)
+    assert reply.status_code == 200
+    assert reply.json() == fx.papers()[STATUS_PAPER_ID]
+    assert reply.json()["revision"] == {"number": 3, "label": "r3", "is_latest": True, "previous_number": 2}
+    assert reply.json()["can_put_away"] is True
+
+
+def test_a_status_update_at_an_earlier_revision_says_what_it_said_then_with_no_actions(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    fx.clock.now += 3 * DAY  # the question would be urgent by now, if it were still what the update says
+    latest = fx.papers()[STATUS_PAPER_ID]
+
+    asked = at_revision(fx, STATUS_PAPER_ID, 2).json()
+    assert (asked["id"], asked["title"], asked["lead_html"]) == (STATUS_PAPER_ID, "A question", "<p>See below.</p>")
+    assert asked["note_html"] == "Needs your answer: Merge now?"
+    assert asked["revision"] == {"number": 2, "label": "r2 of 3", "is_latest": False, "previous_number": 1}
+    assert asked["volatile"] == {"age": "3d", "wait_note": "", "freshness": "posted 3 days ago", "freshness_tone": "idle"}
+    assert (asked["flag"], asked["tone"]) == (None, "")
+    assert (asked["mute_groups"], asked["can_put_away"], asked["editable_note"]) == ([], False, None)
+    # Where the paper sits and whether it's contracted are as they are now.
+    assert (asked["section"], asked["minimised"], asked["can_minimise"]) == ("agents", False, True)
+    assert asked["fingerprint"] not in ("", latest["fingerprint"])
+
+    first = at_revision(fx, STATUS_PAPER_ID, 1).json()
+    assert (first["title"], first["agent_label"]) == ("Reading the code", "able-crane \u00b7 desk 1")
+    assert first["revision"] == {"number": 1, "label": "r1 of 3", "is_latest": False, "previous_number": None}
+    assert fx.papers()[STATUS_PAPER_ID] == latest  # looking back changed nothing
+
+
+def test_an_earlier_revision_is_contracted_when_its_paper_is(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    fx.client.post("/api/papers/minimise", json={"paper_id": STATUS_PAPER_ID, "minimised": True})
+    assert at_revision(fx, STATUS_PAPER_ID, 1).json()["minimised"] is True
+
+
+def test_a_note_at_its_latest_and_at_an_earlier_revision(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    fx.clock.now += 5 * 60
+    fx.rewrite_note(paper_id, "# Tomorrow\n\nRest.")
+
+    assert at_revision(fx, paper_id, 2).json() == fx.papers()[paper_id]
+    first = at_revision(fx, paper_id, 1).json()
+    assert (first["id"], first["title"], first["lead_html"]) == (paper_id, "Today", "<p>Ship <strong>notes</strong>.</p>")
+    assert first["revision"] == {"number": 1, "label": "r1 of 2", "is_latest": False, "previous_number": None}
+    assert first["volatile"]["freshness"] == "written 5 min ago"
+    assert (first["editable_note"], first["can_put_away"], first["mute_groups"]) == (None, False, [])
+    assert first["can_minimise"] is True
+
+
+def test_a_picture_from_an_earlier_revision_still_loads(fx: Fixture) -> None:
+    with_picture = doc("state: working\nattach: {shot: shot.png}", "# With a picture\n\n## Screenshot\n{{shot}}\n")
+    attachment = {"shot": {"filename": "shot.png", "data_base64": base64.b64encode(PNG).decode()}}
+    assert fx.put(with_picture, attachments=attachment).status_code == 200
+    assert fx.put(doc(body="# Without it\n")).status_code == 200
+    assert fx.papers()[STATUS_PAPER_ID]["blocks"] == []
+
+    html = at_revision(fx, STATUS_PAPER_ID, 1).json()["blocks"][0]["html"]
+    served = fx.client.get(html.split('src="')[1].split('"')[0])
+    assert (served.status_code, served.content) == (200, PNG)
+
+
+@pytest.mark.parametrize("revision", [0, 4, -1])
+def test_a_revision_that_a_paper_does_not_have_is_a_404(fx: Fixture, revision: int) -> None:
+    post_three_revisions(fx)
+    reply = at_revision(fx, STATUS_PAPER_ID, revision)
+    assert (reply.status_code, reply.json()) == (404, {"error": f"{STATUS_PAPER_ID} has no revision {revision}"})
+
+
+def test_a_revision_must_be_a_whole_number(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    reply = fx.client.get("/api/papers/revision", params={"paper_id": STATUS_PAPER_ID, "revision": "latest"})
+    assert reply.status_code == 422
+
+
+def test_the_revisions_of_a_paper_that_does_not_exist_are_a_404(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    for paper_id in ("status:able-crane/nope", "note:nope", "pr:acme/widgets#1", "nonsense"):
+        expected = (404, {"error": f"desk has no paper {paper_id}"})
+        assert (revisions_of(fx, paper_id).status_code, revisions_of(fx, paper_id).json()) == expected
+        assert (at_revision(fx, paper_id, 1).status_code, at_revision(fx, paper_id, 1).json()) == expected
+
+
+def test_a_pull_request_has_no_revisions(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    paper_id = "pr:acme/widgets#418"
+    assert (revisions_of(fx, paper_id).status_code, revisions_of(fx, paper_id).json()) == (200, {"revisions": []})
+    reply = at_revision(fx, paper_id, 1)
+    assert (reply.status_code, reply.json()) == (404, {"error": f"{paper_id} has no revision 1"})
+
+
+def test_a_paper_that_is_off_the_desk_does_not_show_its_revisions(fx: Fixture) -> None:
+    post_three_revisions(fx)
+    fx.client.post("/api/papers/put-away", json={"paper_id": STATUS_PAPER_ID})
+    expected = (409, {"error": f"{STATUS_PAPER_ID} is put away; take it out first"})
+    assert (revisions_of(fx, STATUS_PAPER_ID).status_code, revisions_of(fx, STATUS_PAPER_ID).json()) == expected
+    reply = at_revision(fx, STATUS_PAPER_ID, 1)
+    assert (reply.status_code, reply.json()) == expected

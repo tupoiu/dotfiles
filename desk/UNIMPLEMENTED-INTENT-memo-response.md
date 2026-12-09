@@ -44,6 +44,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - A revision that isn't the latest has a dithered background.
 - Old revisions don't have to keep working: a desk choice or a link on an old revision may be dead.
 - The revision label goes in the bottom left of the paper (answered below).
+- Built on 9 December 2026, for status updates and notes. The button that goes back one works from any revision that has one before it, not only the latest. See "Revisions" in the [README](README.md).
 
 ### 3. Papers stay still while Peter reads them
 

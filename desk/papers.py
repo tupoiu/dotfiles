@@ -106,6 +106,27 @@ class Volatile:
 
 
 @dataclass(frozen=True)
+class ShownRevision:
+    """Which of its revisions a paper's view shows. Like `volatile`, the page updates it in place."""
+
+    number: int
+    label: str  # "r5" on the latest revision; "r2 of 5" on an earlier one
+    is_latest: bool
+    previous_number: int | None  # None: this is the first revision
+
+
+@dataclass(frozen=True)
+class RevisionOption:
+    """One of a paper's revisions, as a line of the list to choose from."""
+
+    number: int
+    label: str  # "r2"
+    title: str  # plain: a status update's headline, or a note's title
+    age_label: str  # how long ago it was posted or written: "3 hours ago"
+    is_latest: bool
+
+
+@dataclass(frozen=True)
 class EditableNote:
     """What the page needs to let Peter edit a note."""
 
@@ -140,8 +161,9 @@ class PaperView:
     mute_groups: tuple[MuteGroup, ...]
     can_put_away: bool
     editable_note: EditableNote | None  # None: not a note, so Peter can't edit it
+    revision: ShownRevision | None  # None: a pull request, which has no revisions
     volatile: Volatile
-    # Changes exactly when something other than `volatile` changes.
+    # Changes exactly when something other than `revision` and `volatile` changes.
     fingerprint: str = ""
 
 
@@ -237,14 +259,11 @@ def find_place(view: DeskView, paper_id: str) -> PaperPlace | None:
 def _status_paper(
     update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float
 ) -> tuple[PaperView, float, tuple[float, ...]]:
-    content = update.content
-    state = content.state
+    state = update.content.state
     posted_ago = now - update.posted_at
     in_state_for = now - update.state_since
     flag = None
-    note = ""
     wait_note = ""
-    tone: Literal["", "urgent", "done", "failed"] = ""
     match state:
         case Working():
             stale = posted_ago > rules.stale_after_seconds
@@ -252,34 +271,105 @@ def _status_paper(
             freshness_tone: Literal["live", "stale", "idle"] = "stale" if stale else "live"
             age = f"{_duration_short(posted_ago)} stale" if stale else f"{_duration_short(posted_ago)} ago"
             rank = (1, posted_ago)
-        case NeedsInput(kind=kind, what_html=what_html):
+        case NeedsInput():
             flag = _flag(rules.status_needs_input, in_state_for)
-            note = f"Needs your {_NEEDS_WORDS[kind.value]}" + (f": {what_html}" if what_html else "")
             wait_note = f"Ignored {_duration_words(in_state_for)}" if flag else ""
             freshness, freshness_tone, age = f"asked {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (_flag_rank(flag), -in_state_for)
-        case Waiting(on=on):
-            note = f"Waiting on {escape(on)}" if on else "Waiting on someone else"
+        case Waiting():
             freshness, freshness_tone, age = f"waiting for {_duration_words(in_state_for)}", "idle", _duration_short(in_state_for)
             rank = (2, posted_ago)
         case Done():
-            tone = "done"
             freshness, freshness_tone, age = f"finished {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (3, posted_ago)
         case Failed():
-            tone = "failed"
-            note = "Failed"
             freshness, freshness_tone, age = f"failed {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (0, -in_state_for)
+    urgent = flag is not None and flag.level == "urgent"
+    paper = _status_view(
+        update,
+        section="needs_me" if isinstance(state, NeedsInput | Failed) else "agents",
+        flag=flag,
+        minimised=_minimised(prefs, default=False, urgent=urgent),
+        can_minimise=not urgent,
+        mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
+        can_put_away=True,
+        volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
+        revision=_shown_revision(update.revision, latest_number=update.revision),
+    )
+    return paper, update.changed_at, rank
+
+
+def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpdate, now: float) -> PaperView:
+    """A status update's paper as it read at `update`, a revision before its latest.
+
+    It says what that revision said and when it was posted. It says nothing of how the
+    update stands now, so it's never stale or flagged, and it offers none of the
+    actions that act on the paper as it is now. Where the paper sits and whether it's
+    contracted are the paper's own, so they're `latest`'s.
+    """
+    posted_ago = now - update.posted_at
+    return _with_fingerprint(
+        _status_view(
+            update,
+            section=latest.section,
+            flag=None,
+            minimised=latest.minimised,
+            can_minimise=latest.can_minimise,
+            mute_groups=(),
+            can_put_away=False,
+            volatile=Volatile(
+                age=_duration_short(posted_ago),
+                wait_note="",
+                freshness=f"posted {_duration_words(posted_ago)} ago",
+                freshness_tone="idle",
+            ),
+            revision=_shown_revision(update.revision, latest_number),
+        )
+    )
+
+
+def status_revision_options(updates: Sequence[StatusUpdate], now: float) -> tuple[RevisionOption, ...]:
+    """`updates` is every revision of one status update."""
+    return _revision_options([(update.revision, update.content.headline, update.posted_at) for update in updates], now)
+
+
+def _status_view(
+    update: StatusUpdate,
+    *,
+    section: SectionId,
+    flag: Flag | None,
+    minimised: bool,
+    can_minimise: bool,
+    mute_groups: tuple[MuteGroup, ...],
+    can_put_away: bool,
+    volatile: Volatile,
+    revision: ShownRevision,
+) -> PaperView:
+    """What one revision of a status update says, on a paper that stands as the other arguments say."""
+    content = update.content
+    match content.state:
+        case NeedsInput(kind=kind, what_html=what_html):
+            note = f"Needs your {_NEEDS_WORDS[kind.value]}" + (f": {what_html}" if what_html else "")
+        case Waiting(on=on):
+            note = f"Waiting on {escape(on)}" if on else "Waiting on someone else"
+        case Failed():
+            note = "Failed"
+        case _:
+            note = ""
+    tone: Literal["", "urgent", "done", "failed"] = ""
     if flag and flag.level == "urgent":
         tone = "urgent"
-    needs_me = isinstance(state, NeedsInput | Failed)
+    elif isinstance(content.state, Done):
+        tone = "done"
+    elif isinstance(content.state, Failed):
+        tone = "failed"
     todos_done = sum(todo.done for todo in content.todos)
     agent_label = update.key.agent + (f" · {update.tab_name}" if update.tab_name else "")
-    paper = PaperView(
+    return PaperView(
         id=update.key.paper_id,
         kind="status",
-        section="needs_me" if needs_me else "agents",
+        section=section,
         ownership="mine",
         ownership_label="By me",
         kind_label="Status update",
@@ -295,14 +385,14 @@ def _status_paper(
         agent_label=agent_label,
         flag=flag,
         tone=tone,
-        minimised=_minimised(prefs, default=False, urgent=tone == "urgent"),
-        can_minimise=tone != "urgent",
-        mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
-        can_put_away=True,
+        minimised=minimised,
+        can_minimise=can_minimise,
+        mute_groups=mute_groups,
+        can_put_away=can_put_away,
         editable_note=None,
-        volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
+        revision=revision,
+        volatile=volatile,
     )
-    return paper, update.changed_at, rank
 
 
 # --- pull requests ------------------------------------------------------------
@@ -351,6 +441,7 @@ def _pr_paper(pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float) -> t
         mute_groups=() if pr.mine else _MUTE_GROUPS,
         can_put_away=pr.mine,
         editable_note=None,
+        revision=None,
         volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
     )
     return paper, pr.updated_at, rank
@@ -387,6 +478,7 @@ def _note_paper(
         mute_groups=(),
         can_put_away=True,
         editable_note=EditableNote(note_id=note.id, text=note.text),
+        revision=_shown_revision(note.revision, latest_number=note.revision),
         volatile=Volatile(
             age=_duration_short(written_ago),
             wait_note="",
@@ -397,6 +489,29 @@ def _note_paper(
     # The newest note first. A note keeps its position when it's edited, so it
     # doesn't move under Peter as he saves it.
     return paper, note.written_at, (-note.created_at,)
+
+
+def note_at_revision(latest: PaperView, latest_number: int, note: Note, content: NoteContent, now: float) -> PaperView:
+    """A note's paper as it read at `note`, a revision before its latest.
+
+    It says when that revision was written, and it can't be edited or put away:
+    those act on the note as it is now. Whether it's contracted is `latest`'s.
+    """
+    paper, _, _ = _note_paper(note, content, PaperPrefs(), now)
+    return _with_fingerprint(
+        replace(
+            paper,
+            minimised=latest.minimised,
+            can_put_away=False,
+            editable_note=None,
+            revision=_shown_revision(note.revision, latest_number),
+        )
+    )
+
+
+def note_revision_options(notes: Sequence[tuple[Note, NoteContent]], now: float) -> tuple[RevisionOption, ...]:
+    """`notes` is every revision of one note."""
+    return _revision_options([(note.revision, content.title, note.written_at) for note, content in notes], now)
 
 
 # --- shared rules -------------------------------------------------------------
@@ -442,9 +557,39 @@ def _minimised(prefs: PaperPrefs, default: bool, urgent: bool) -> bool:
     return default if prefs.minimised is None else prefs.minimised
 
 
+def _revision_label(number: int) -> str:
+    return f"r{number}"
+
+
+def _shown_revision(number: int, latest_number: int) -> ShownRevision:
+    is_latest = number == latest_number
+    return ShownRevision(
+        number=number,
+        label=_revision_label(number) if is_latest else f"{_revision_label(number)} of {latest_number}",
+        is_latest=is_latest,
+        # Revisions are numbered from 1 with none left out.
+        previous_number=number - 1 if number > 1 else None,
+    )
+
+
+def _revision_options(revisions: Sequence[tuple[int, str, float]], now: float) -> tuple[RevisionOption, ...]:
+    """A paper's revisions, newest first. Each of `revisions` is its number, its title and when it was made."""
+    latest_number = max((number for number, _, _ in revisions), default=0)
+    return tuple(
+        RevisionOption(
+            number=number,
+            label=_revision_label(number),
+            title=title,
+            age_label=f"{_duration_words(now - made_at)} ago",
+            is_latest=number == latest_number,
+        )
+        for number, title, made_at in sorted(revisions, reverse=True)
+    )
+
+
 def _with_fingerprint(paper: PaperView) -> PaperView:
     stable = asdict(paper)
-    del stable["volatile"], stable["fingerprint"]
+    del stable["revision"], stable["volatile"], stable["fingerprint"]
     digest = hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
     return replace(paper, fingerprint=digest)
 

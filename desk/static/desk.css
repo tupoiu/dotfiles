@@ -187,6 +187,14 @@ h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.05
    tilt pushes its ends sideways off the section. It lies straight. */
 .tablet.is-open:has(.agent-edge) { transform: none; }
 
+/* A revision that isn't the latest: the paper is dithered, the way e-paper
+   shows grey. A fine checker of the bezel's ink over the paper's own colour,
+   faint enough to read text on. */
+.tablet.is-earlier-revision {
+  background-image: repeating-conic-gradient(#45473e29 0 25%, #0000 0 50%);
+  background-size: 4px 4px;
+}
+
 .tone-urgent { background: #fff3ec; }
 .tone-urgent .wait-note { color: #813029; }
 .tone-failed { background: #fff3ec; }
@@ -498,17 +506,115 @@ td { font-variant-numeric: tabular-nums; }
   font: 600 .74rem/1 "DM Sans", system-ui, sans-serif;
 }
 
+/* The footer: the revision corner in the bottom left, then the freshness and
+   the signature, which wrap beside the corner in a narrow tablet. */
 .status-footer {
+  --revision-button-height: 24px;
+  position: relative;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  align-items: flex-end;
+  gap: 12px;
   color: var(--quiet);
   font: 500 .75rem/1.4 var(--mono);
 }
 
+.footer-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* Beside a revision corner, its one line sits level with the revision label. */
+.revision-corner + .footer-text { min-height: var(--revision-button-height); }
+
 .signature { margin-inline-start: auto; }
+
+/* --- a paper's revisions ---------------------------------------------------- */
+
+.revision-corner { flex: none; display: grid; justify-items: start; gap: 3px; }
+.revision-row { display: flex; gap: 5px; }
+
+.revision-corner > button, .revision-row > button {
+  min-height: var(--revision-button-height);
+  padding: 0 7px;
+  border: 1px solid #b9b09b;
+  border-radius: 3px;
+  background: #f6f0e4;
+  color: var(--quiet);
+  font: inherit;
+  white-space: nowrap;
+}
+
+.revision-corner > button:hover, .revision-row > button:hover { background: #ece3d0; color: var(--ink); }
+.revision-back { display: grid; place-items: center; width: 28px; }
+.revision-back .icon { width: 13px; height: 13px; }
+
+/* The label opens a list above it, so its caret points up. */
+.revision-label::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 6px;
+  border: solid currentColor;
+  border-width: 1.5px 0 0 1.5px;
+  transform: translateY(1px) rotate(45deg);
+}
+
+.revision-row > .revision-latest { border-color: var(--mine); color: var(--mine); font-weight: 600; }
+
+/* The list of revisions hangs above the label, as wide as the tablet's text allows. */
+.tablet:has(.revision-list) { z-index: 3; }
+
+.revision-list {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: calc(var(--revision-button-height) + 4px);
+  width: min(100%, 28rem);
+  max-height: min(19rem, 60vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--bezel);
+  border-radius: 5px;
+  background: var(--paper);
+  box-shadow: 0 2px var(--edge), 0 8px 14px -3px #3c302c66;
+}
+
+.revision-option {
+  display: grid;
+  grid-template-columns: 3.2ch minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--quiet);
+  font: inherit;
+  text-align: start;
+}
+
+/* A long title takes a second line, then is cut. */
+.revision-option-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 500 .84rem/1.35 "DM Sans", system-ui, sans-serif;
+}
+
+.revision-option:hover, .revision-option:focus-visible { background: #ece3d0; }
+.revision-option:focus-visible { outline-offset: -2px; }
+.revision-option[aria-checked="true"] { background: #e3e8dc; color: var(--mine); }
+.revision-option[aria-checked="true"] .revision-option-title { font-weight: 700; }
 
 /* Who posted a status update, printed sideways down the right edge of an open
    tablet, in the padding beside the text. The label is sticky inside a rail as

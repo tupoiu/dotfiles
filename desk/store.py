@@ -81,18 +81,28 @@ CREATE TABLE note_revisions (
 """,
 )
 
-_LATEST = """
+_SELECT_STATUSES = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name FROM status_revisions r
+"""
+_LATEST = (
+    _SELECT_STATUSES
+    + """
 JOIN (SELECT agent, task, MAX(revision) AS revision FROM status_revisions GROUP BY agent, task) latest
   ON r.agent = latest.agent AND r.task = latest.task AND r.revision = latest.revision
 """
+)
 
-_LATEST_NOTES = """
+_SELECT_NOTES = """
 SELECT r.note_id, r.revision, r.text, r.written_at, first.written_at AS created_at FROM note_revisions r
-JOIN (SELECT note_id, MAX(revision) AS revision FROM note_revisions GROUP BY note_id) latest
-  ON r.note_id = latest.note_id AND r.revision = latest.revision
 JOIN note_revisions first ON first.note_id = r.note_id AND first.revision = 1
 """
+_LATEST_NOTES = (
+    _SELECT_NOTES
+    + """
+JOIN (SELECT note_id, MAX(revision) AS revision FROM note_revisions GROUP BY note_id) latest
+  ON r.note_id = latest.note_id AND r.revision = latest.revision
+"""
+)
 
 
 class Store:
@@ -120,6 +130,19 @@ class Store:
     def latest_status(self, key: StatusKey) -> StatusUpdate | None:
         with self._db() as db:
             row = db.execute(_LATEST + " WHERE r.agent = ? AND r.task = ?", (key.agent, key.task)).fetchone()
+        return _status(row) if row else None
+
+    def status_revisions(self, key: StatusKey) -> list[StatusUpdate]:
+        """Every revision of a status update, oldest first."""
+        with self._db() as db:
+            rows = db.execute(_SELECT_STATUSES + " WHERE r.agent = ? AND r.task = ? ORDER BY r.revision", (key.agent, key.task))
+            return [_status(row) for row in rows]
+
+    def status_revision(self, key: StatusKey, revision: int) -> StatusUpdate | None:
+        with self._db() as db:
+            row = db.execute(
+                _SELECT_STATUSES + " WHERE r.agent = ? AND r.task = ? AND r.revision = ?", (key.agent, key.task, revision)
+            ).fetchone()
         return _status(row) if row else None
 
     def save_status(self, update: StatusUpdate, raw_markdown: str) -> None:
@@ -150,6 +173,16 @@ class Store:
     def latest_note(self, note_id: str) -> Note | None:
         with self._db() as db:
             row = db.execute(_LATEST_NOTES + " WHERE r.note_id = ?", (note_id,)).fetchone()
+        return _note(row) if row else None
+
+    def note_revisions(self, note_id: str) -> list[Note]:
+        """Every revision of a note, oldest first."""
+        with self._db() as db:
+            return [_note(row) for row in db.execute(_SELECT_NOTES + " WHERE r.note_id = ? ORDER BY r.revision", (note_id,))]
+
+    def note_revision(self, note_id: str, revision: int) -> Note | None:
+        with self._db() as db:
+            row = db.execute(_SELECT_NOTES + " WHERE r.note_id = ? AND r.revision = ?", (note_id, revision)).fetchone()
         return _note(row) if row else None
 
     def save_note(self, note: Note) -> None:

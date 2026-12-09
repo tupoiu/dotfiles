@@ -40,6 +40,11 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
   - A **placeholder** is the name inside `{{...}}` in a status document. The
     document format and its error messages call it a "key"; the code doesn't,
     because `key` already means the `StatusKey`.
+  - A **revision** is one post of a status update, or one save of a note.
+    Revisions are numbered from 1 and none is ever changed. The **latest** is
+    the newest, and one before it is an **earlier** revision ("old" is only
+    Peter's word for it). The page **pins** a paper to an earlier revision
+    while it shows that one in place of the latest.
   - **Muted** means off the desk until a time. **Put away** means off the desk
     until the paper changes (a note: until Peter takes it out). **Minimised**
     means contracted to one line.

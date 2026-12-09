@@ -28,7 +28,7 @@ from .domain import (
     StatusUpdate,
     note_paper_id,
 )
-from .papers import DeskView, PaperPlace, PaperView, Rules
+from .papers import DeskView, PaperPlace, PaperView, RevisionOption, Rules
 from .prsource import PrSourceError
 from .store import Store
 
@@ -38,6 +38,10 @@ _PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/s
 
 class UnknownPaper(LookupError):
     """No paper has that id: none on the desk, muted or put away."""
+
+
+class UnknownRevision(LookupError):
+    """The paper is there, but it has no revision with that number."""
 
 
 class NotAllowed(ValueError):
@@ -140,6 +144,58 @@ class Desk:
             if text == previous.text:
                 return  # nothing was written, so there's no revision to add
             self._store.save_note(replace(previous, revision=previous.revision + 1, text=text, written_at=self._clock()))
+
+    # --- revisions ------------------------------------------------------------
+    #
+    # Reading only. Which revision the page shows is the page's own business.
+
+    def revision_options(self, paper_id: str) -> tuple[RevisionOption, ...]:
+        """The revisions of a paper on the desk, newest first. A pull request has none."""
+        self._paper_on_desk(self.view(), paper_id)
+        now = self._clock()
+        match self._status_or_note(paper_id):
+            case StatusUpdate() as update:
+                return papers.status_revision_options(self._store.status_revisions(update.key), now)
+            case Note() as note:
+                revisions = self._store.note_revisions(note.id)
+                return papers.note_revision_options([(n, notedoc.parse(n.text)) for n in revisions], now)
+        return ()
+
+    def paper_at_revision(self, paper_id: str, revision: int) -> PaperView:
+        """A paper on the desk as it read at one of its revisions.
+
+        At its latest revision that's the paper as the desk has it. Raises
+        UnknownRevision if it has no such revision, as a pull request never does.
+        """
+        no_such_revision = UnknownRevision(f"{paper_id} has no revision {revision}")
+        latest = self._paper_on_desk(self.view(), paper_id)
+        if latest.revision is None:
+            raise no_such_revision
+        latest_number = latest.revision.number
+        if revision == latest_number:
+            return latest
+        now = self._clock()
+        match self._status_or_note(paper_id):
+            case StatusUpdate() as update:
+                stored_update = self._store.status_revision(update.key, revision)
+                if stored_update:
+                    return papers.status_at_revision(latest, latest_number, stored_update, now)
+            case Note() as note:
+                stored_note = self._store.note_revision(note.id, revision)
+                if stored_note:
+                    content = notedoc.parse(stored_note.text)
+                    return papers.note_at_revision(latest, latest_number, stored_note, content, now)
+        raise no_such_revision
+
+    def _status_or_note(self, paper_id: str) -> StatusUpdate | Note | None:
+        """The status update or the note that a paper shows, as stored. None: neither, so a pull request."""
+        for update in self._store.latest_statuses():
+            if update.key.paper_id == paper_id:
+                return update
+        for note in self._store.latest_notes():
+            if note.paper_id == paper_id:
+                return note
+        return None
 
     # --- pull requests --------------------------------------------------------
 

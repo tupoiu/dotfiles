@@ -22,7 +22,20 @@ from desk.domain import (
     Waiting,
     Working,
 )
-from desk.papers import DeskView, EditableNote, PaperView, Rules, UrgencyRule, build_view
+from desk.papers import (
+    DeskView,
+    EditableNote,
+    PaperView,
+    RevisionOption,
+    ShownRevision,
+    Rules,
+    UrgencyRule,
+    build_view,
+    note_at_revision,
+    note_revision_options,
+    status_at_revision,
+    status_revision_options,
+)
 
 NOW = 1_000_000.0
 HOUR = 3600.0
@@ -280,3 +293,82 @@ def test_a_notes_fingerprint_changes_with_its_text() -> None:
     assert only(notes=[(first, content)]).fingerprint == only(notes=[(first, content)], now=NOW + 60).fingerprint
     rewritten = replace(first, text="# Today\n\nShip notes and migrations.")
     assert only(notes=[(rewritten, content)]).fingerprint != only(notes=[(first, content)]).fingerprint
+
+
+def test_a_status_update_and_a_note_say_which_revision_they_show_and_a_pull_request_has_none() -> None:
+    first = only(statuses=[status(Working())])
+    assert first.revision == ShownRevision(number=1, label="r1", is_latest=True, previous_number=None)
+    third = only(statuses=[replace(status(Working()), revision=3)])
+    assert third.revision == ShownRevision(number=3, label="r3", is_latest=True, previous_number=2)
+    assert only(notes=[note()]).revision == ShownRevision(number=2, label="r2", is_latest=True, previous_number=1)
+    assert only(prs=[pr()]).revision is None
+
+
+def test_posting_the_same_content_again_changes_the_revision_but_not_the_fingerprint() -> None:
+    update = status(Working())
+    reposted = only(statuses=[replace(update, revision=2)])
+    assert reposted.revision != only(statuses=[update]).revision
+    assert reposted.fingerprint == only(statuses=[update]).fingerprint
+
+
+def test_an_earlier_revision_of_a_status_update_says_what_it_said_then_and_offers_no_actions() -> None:
+    latest = only(statuses=[replace(status(Done(), posted_ago=40), revision=3)])
+    # It asked 3 days ago, which would be urgent if it were what the update says now.
+    asked = replace(status(NeedsInput(NeedsKind.QUESTION, "Merge now?"), posted_ago=3 * DAY, tab_name="desk 1"), revision=1)
+    paper = status_at_revision(latest, 3, asked, NOW)
+
+    assert (paper.id, paper.title, paper.lead_html) == (latest.id, "Tests in progress", "<p>Lead.</p>")
+    assert (paper.note_html, paper.agent_label) == ("Needs your answer: Merge now?", "able-crane · desk 1")
+    assert paper.revision == ShownRevision(number=1, label="r1 of 3", is_latest=False, previous_number=None)
+    assert (paper.volatile.freshness, paper.volatile.freshness_tone) == ("posted 3 days ago", "idle")
+    assert (paper.volatile.age, paper.volatile.wait_note) == ("3d", "")
+    assert (paper.flag, paper.tone) == (None, "")
+    assert (paper.mute_groups, paper.can_put_away, paper.editable_note) == ((), False, None)
+    assert (paper.section, paper.minimised, paper.can_minimise) == (latest.section, latest.minimised, latest.can_minimise)
+    assert paper.fingerprint and paper.fingerprint != latest.fingerprint
+
+
+def test_an_earlier_revision_keeps_the_tint_of_its_state_and_is_never_stale() -> None:
+    latest = only(statuses=[replace(status(Working()), revision=4)])
+    failed = status_at_revision(latest, 4, replace(status(Failed(), posted_ago=HOUR), revision=3), NOW)
+    assert (failed.tone, failed.note_html, failed.revision.label) == ("failed", "Failed", "r3 of 4")
+    working = status_at_revision(latest, 4, replace(status(Working(), posted_ago=HOUR), revision=2), NOW)
+    assert (working.volatile.freshness, working.volatile.freshness_tone) == ("posted 60 min ago", "idle")
+    assert working.revision.previous_number == 1
+
+
+def test_an_earlier_revision_is_contracted_when_its_paper_is() -> None:
+    contracted = only(
+        statuses=[replace(status(Working()), revision=2)], prefs={"status:able-crane/t": PaperPrefs(minimised=True)}
+    )
+    assert status_at_revision(contracted, 2, status(Working()), NOW).minimised is True
+
+
+def test_an_earlier_revision_of_a_note_cannot_be_edited_or_put_away() -> None:
+    latest = only(notes=[note()], prefs={"note:n1": PaperPrefs(minimised=True)})
+    first = Note(id="n1", revision=1, text="# Yesterday\n\nRest.", written_at=NOW - DAY, created_at=NOW - DAY)
+    content = NoteContent(title="Yesterday", title_html="Yesterday", body_html="<p>Rest.</p>")
+    paper = note_at_revision(latest, 2, first, content, NOW)
+
+    assert (paper.id, paper.kind, paper.title, paper.lead_html) == ("note:n1", "note", "Yesterday", "<p>Rest.</p>")
+    assert paper.revision == ShownRevision(number=1, label="r1 of 2", is_latest=False, previous_number=None)
+    assert paper.volatile.freshness == "written 1 day ago"
+    assert (paper.editable_note, paper.can_put_away, paper.mute_groups) == (None, False, ())
+    assert (paper.minimised, paper.can_minimise) == (True, True)
+    assert paper.fingerprint and paper.fingerprint != latest.fingerprint
+
+
+def test_the_revisions_of_a_paper_are_listed_newest_first_with_their_titles_and_ages() -> None:
+    first = replace(status(Working(), posted_ago=3 * HOUR), revision=1)
+    second = replace(status(Done(), posted_ago=40), revision=2)
+    second = replace(second, content=replace(second.content, headline="All green"))
+    assert status_revision_options([first, second], NOW) == (
+        RevisionOption(number=2, label="r2", title="All green", age_label="40s ago", is_latest=True),
+        RevisionOption(number=1, label="r1", title="Tests in progress", age_label="3 hours ago", is_latest=False),
+    )
+
+    saved, content = note(written_ago=5 * 60)
+    assert note_revision_options([(saved, content)], NOW) == (
+        RevisionOption(number=2, label="r2", title="Today", age_label="5 min ago", is_latest=True),
+    )
+    assert status_revision_options([], NOW) == ()
