@@ -15,8 +15,9 @@ $ poe desk     # builds the page script, then serves http://127.0.0.1:8787
 ```
 
 You need `bun` (to bundle the page script) and `gh`, logged in (for the pull
-requests). `poe desk-dev` also rebuilds the page script on save; restart it
-after a Python change.
+requests). `poe desk-dev` is the same with hot reload: the server restarts
+when the Python code changes, and the page script is rebuilt on save. Reload
+the browser tab to pick up a rebuilt page.
 
 Pull requests come from the repos in diffweb's HUD config (`hud.repos` in
 `~/.config/diffweb.yaml`) unless desk's own config names some. If neither

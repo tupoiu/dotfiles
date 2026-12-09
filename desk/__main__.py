@@ -10,9 +10,13 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cli
 from .config import ENV_VAR, DeskConfig, load_config
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 URL_ENV_VAR = "DESK_URL"
 # herdr sets these in each of its panes: that the pane is herdr's, and where herdr's own program is.
@@ -28,6 +32,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
     serve = commands.add_parser("serve", help="run the desk")
     serve.add_argument("--port", type=int, help="the port to serve on (default: the config's, else 8787)")
+    serve.add_argument("--reload", action="store_true", help="restart when the Python code changes (development)")
 
     post = commands.add_parser("post", help="post a status update, replacing the one with the same agent and task")
     post.add_argument("file", type=Path, help="the status document (markdown with frontmatter)")
@@ -43,7 +48,7 @@ def main(argv: list[str] | None = None) -> None:
         herdr_path = os.environ.get(HERDR_PATH_ENV_VAR, "herdr")
         find_tab_name: cli.FindTabName = (lambda: cli.herdr_tab_name(herdr_path)) if in_herdr else (lambda: None)
         sys.exit(_post(args.file, args.url or os.environ.get(URL_ENV_VAR) or config.url(), find_tab_name))
-    _serve(config)
+    _serve(config, reload=args.reload)
 
 
 def _post(file: Path, url: str, find_tab_name: cli.FindTabName) -> int:
@@ -55,8 +60,38 @@ def _post(file: Path, url: str, find_tab_name: cli.FindTabName) -> int:
     return 0
 
 
-def _serve(config: DeskConfig) -> None:
+def _serve(config: DeskConfig, reload: bool) -> None:
     import uvicorn
+
+    if not BUNDLE.exists():
+        print("desk: page script not built; run `poe desk-build` (or `poe desk`)", file=sys.stderr)
+    print(f"desk on {config.url()}", flush=True)
+    if reload:
+        # The reloader starts a new process for each restart and needs something
+        # it can import there, so it gets the factory's name, not an app.
+        uvicorn.run(
+            "desk.__main__:app_from_argv",
+            factory=True,
+            reload=True,
+            reload_dirs=[str(Path(__file__).parent)],
+            host=config.server.host,
+            port=config.server.port,
+        )
+    else:
+        uvicorn.run(_build_app(config), host=config.server.host, port=config.server.port)
+
+
+def app_from_argv() -> FastAPI:
+    """The app for the command line this process was started with.
+
+    The reloader's worker is a new process with the same `sys.argv`, so it
+    loads the config the way `main` did.
+    """
+    args = parse_args(sys.argv[1:])
+    return _build_app(load_config(args.config, port=args.port))
+
+
+def _build_app(config: DeskConfig) -> FastAPI:
     from diffweb.config import load_config as load_diffweb_config
 
     from .app import create_app
@@ -90,17 +125,10 @@ def _serve(config: DeskConfig) -> None:
         ),
         clock=time.time,
     )
-    if not BUNDLE.exists():
-        print("desk: page script not built; run `poe desk-build` (or `poe desk`)", file=sys.stderr)
-    print(f"desk on {config.url()}", flush=True)
-    uvicorn.run(
-        create_app(
-            desk,
-            pr_refresh_seconds=config.github.refresh_seconds,
-            allowed_hosts=[config.server.host, "127.0.0.1", "localhost"],
-        ),
-        host=config.server.host,
-        port=config.server.port,
+    return create_app(
+        desk,
+        pr_refresh_seconds=config.github.refresh_seconds,
+        allowed_hosts=[config.server.host, "127.0.0.1", "localhost"],
     )
 
 
