@@ -22,6 +22,10 @@ from .domain import (
     ActionLog,
     AgentState,
     Attachment,
+    ChoiceAttempt,
+    ChoiceOutcome,
+    Delivered,
+    DeliveryOutcome,
     NeedsInput,
     Note,
     PaperPrefs,
@@ -31,6 +35,7 @@ from .domain import (
     PullRequest,
     StatusKey,
     StatusUpdate,
+    Superseded,
     note_paper_id,
 )
 from .papers import DeskView, PaperPlace, PaperView, RevisionOption, Rules
@@ -67,10 +72,22 @@ class PrSource(Protocol):
         ...
 
 
+class Delivery(Protocol):
+    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
+        """Deliver one line of text to the agent in a herdr pane, if that agent is waiting for input.
+
+        It never raises: whatever stops the delivery is the outcome.
+        """
+        ...
+
+
 class Desk:
-    def __init__(self, store: Store, pr_source: PrSource, rules: Rules, clock: Callable[[], float]) -> None:
+    def __init__(
+        self, store: Store, pr_source: PrSource, delivery: Delivery, rules: Rules, clock: Callable[[], float]
+    ) -> None:
         self._store = store
         self._pr_source = pr_source
+        self._delivery = delivery
         self._rules = rules
         self._clock = clock
         # Two posts for one key, or two saves of one note, must not pick the same revision number.
@@ -78,6 +95,9 @@ class Desk:
         # what the look didn't show is marked at the next one. Each thing Peter does to a paper
         # reads its prefs and the action log and then writes both, so those take turns too.
         self._writing = threading.Lock()
+        # One choice at a time, so two presses can't both be delivered for one revision. It's a
+        # lock of its own because a delivery waits on herdr, and an agent's post mustn't wait on that.
+        self._choosing = threading.Lock()
 
     def view(self) -> DeskView:
         """The desk as it is now. It marks what changed since Peter's last look."""
@@ -116,11 +136,13 @@ class Desk:
         attachments: Mapping[str, UploadedFile],
         expected: StatusKey,
         tab_name: str | None,
+        pane_id: str | None,
     ) -> StatusUpdate:
         """Replace the status update that the document's agent and task name.
 
         `expected` is the key the sender addressed; the document must agree with it.
-        `tab_name` is the herdr tab the post came from, if the sender knew it.
+        `tab_name` is the herdr tab the post came from, if the sender knew it, and
+        `pane_id` the herdr pane, if it came from one.
         """
         pictures = {placeholder: _picture(file) for placeholder, file in attachments.items()}
         urls = {placeholder: ATTACHMENT_PREFIX + picture.id for placeholder, picture in pictures.items()}
@@ -143,6 +165,7 @@ class Desk:
                 posted_at=now,
                 changed_at=previous.changed_at if previous and previous.content == content else now,
                 state_since=previous.state_since if previous and continues else now,
+                pane_id=pane_id,
             )
             self._store.save_status(update, markdown)
             if previous and not continues:
@@ -305,6 +328,37 @@ class Desk:
             view = self.view()
             if self._place(view, paper_id) == "put_away":
                 self._do("take_out", view, paper_id, self._clock(), {"put_away_at": None})
+
+    def choose(self, paper_id: str, revision: int, label: str) -> None:
+        """Peter presses the choice `label` on a status update, where he saw it at `revision`.
+
+        The choice is delivered to the agent's pane, and what became of that is kept with the
+        revision for the paper to show. A choice that isn't delivered isn't an error: he can try
+        again. One that's delivered can't be taken back, so it isn't an action and isn't in the
+        action log, and no other is delivered for that revision: pressing again changes nothing.
+        """
+        with self._choosing:
+            self._paper_on_desk(self.view(), paper_id)
+            update = self._status_or_note(paper_id)
+            if not isinstance(update, StatusUpdate):
+                raise NotAllowed(f"{paper_id} isn't a status update, so it offers no choices")
+            if revision > update.revision:
+                raise UnknownRevision(f"{paper_id} has no revision {revision}")
+            if update.choice_attempt and isinstance(update.choice_attempt.outcome, Delivered):
+                return
+            outcome: ChoiceOutcome
+            if revision < update.revision:
+                # The page showed him an earlier revision's choices: the agent has posted since.
+                outcome = Superseded()
+            else:
+                choice = next((choice for choice in update.content.choices if choice.label == label), None)
+                if choice is None:
+                    raise NotAllowed(f"{paper_id} doesn't offer the choice {label!r}")
+                if update.pane_id is None:
+                    raise NotAllowed(f"{paper_id} wasn't posted from a herdr pane, so a choice can't be delivered")
+                outcome = self._delivery.deliver(update.pane_id, papers.delivery_line(update.key, choice))
+            attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome)
+            self._store.save_choice_attempt(update.key, update.revision, attempt)
 
     def undo(self) -> None:
         """Reverse Peter's most recent action that isn't undone. With nothing to undo, nothing changes.

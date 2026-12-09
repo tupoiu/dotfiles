@@ -3,7 +3,7 @@
 The format (see examples/status-update.md):
 
 - YAML frontmatter: `agent`, `task`, `state`, `needs` (with `needs_input`),
-  and optionally `waiting_on`, `links`, `html` and `attach`.
+  and optionally `waiting_on`, `links`, `choices`, `html` and `attach`.
 - The `#` heading is the headline.
 - The text between the heading and the first `##` is the lead, shown whenever
   the paper is open. A checklist in it is the TODO list.
@@ -18,7 +18,7 @@ import html as html_escape
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -27,6 +27,7 @@ from .cleanhtml import clean
 from .domain import (
     AgentState,
     Block,
+    Choice,
     Done,
     Failed,
     Link,
@@ -47,6 +48,9 @@ _FRONTMATTER_PATTERN = re.compile(r"\A---[ \t]*\n(.*?\n)?---[ \t]*\n?(.*)\Z", re
 MAX_HEADLINE_CHARS = 160
 MAX_MARKDOWN_BYTES = 200_000
 MAX_FRAGMENT_BYTES = 500_000
+MAX_CHOICE_COUNT = 6
+MAX_CHOICE_LABEL_CHARS = 60
+MAX_CHOICE_SEND_CHARS = 500
 
 # What a frontmatter mistake means, in place of the validator's wording.
 _PROBLEMS = {
@@ -55,6 +59,7 @@ _PROBLEMS = {
     "extra_forbidden": "isn't a key desk knows",
     "missing": "is required",
     "dict_type": "must be a mapping, such as `- Label: https://...`",
+    "list_type": "must be a list, with each item on a line of its own after `- `",
     "string_too_short": "can't be empty",
 }
 _TODO_PATTERN = re.compile(r"^\s*[-*] \[([ xX])\] (.+)$")
@@ -80,6 +85,8 @@ class _Frontmatter(BaseModel):
     needs: _Needs | None = None
     waiting_on: str | None = None
     links: list[dict[str, str]] = Field(default_factory=list)
+    # Each is a label, or a mapping with `label` and `send`. `_choices` checks them, to say what to fix.
+    choices: list[Any] = Field(default_factory=list)
     html: dict[str, str] = Field(default_factory=dict)
     attach: dict[str, str] = Field(default_factory=dict)
 
@@ -135,6 +142,7 @@ def parse(markdown: str, fragments: Mapping[str, str], attachment_urls: Mapping[
         todos=tuple(Todo(html=inline_html(text), done=done) for text, done in todos),
         blocks=tuple(Block(title=title, html=_render(text, html_by_placeholder)) for title, text in sections),
         links=tuple(_link(raw) for raw in front.links),
+        choices=_choices(front.choices),
     )
 
 
@@ -193,6 +201,44 @@ def _link(raw: dict[str, str]) -> Link:
     if not url.startswith(("http://", "https://")):
         raise StatusDocError(f"links: {label!r} must be an http or https URL, not {url!r}")
     return Link(label=label, url=url)
+
+
+def _choices(raw_choices: list[Any]) -> tuple[Choice, ...]:
+    if len(raw_choices) > MAX_CHOICE_COUNT:
+        raise StatusDocError(f"choices: there are {len(raw_choices)}; offer at most {MAX_CHOICE_COUNT}")
+    choices = tuple(_choice(raw, position) for position, raw in enumerate(raw_choices, start=1))
+    labels = [choice.label for choice in choices]
+    if twice := sorted({label for label in labels if labels.count(label) > 1}):
+        raise StatusDocError(f"choices: {twice[0]!r} is there twice; give each choice its own label")
+    return choices
+
+
+def _choice(raw: object, position: int) -> Choice:
+    """One item of `choices`: a label, or a mapping with `label` and, optionally, `send`."""
+    field_name = f"choices: item {position}"
+    if isinstance(raw, dict):
+        if "label" not in raw or not set(raw) <= {"label", "send"}:
+            raise StatusDocError(f'{field_name} must be a label, or a mapping with `label` and `send`, not {raw!r}')
+        label = _choice_text(raw["label"], f"{field_name}'s label", MAX_CHOICE_LABEL_CHARS)
+        send = raw.get("send")
+        send_text = None if send is None else _choice_text(send, f"{field_name}'s `send`", MAX_CHOICE_SEND_CHARS)
+        return Choice(label=label, send_text=send_text)
+    return Choice(label=_choice_text(raw, field_name, MAX_CHOICE_LABEL_CHARS))
+
+
+def _choice_text(raw: object, field_name: str, max_chars: int) -> str:
+    """A choice's label or its `send` text, which is typed into the agent's pane: one line, not too long."""
+    if not isinstance(raw, str):
+        # YAML reads a bare `Yes`, `No` or `2` as something other than text.
+        raise StatusDocError(f"{field_name} is {raw!r}, which YAML doesn't read as text; put it in double quotes")
+    text = raw.strip()
+    if not text:
+        raise StatusDocError(f"{field_name} can't be empty")
+    if len(text.splitlines()) > 1:
+        raise StatusDocError(f"{field_name} must be one line")
+    if len(text) > max_chars:
+        raise StatusDocError(f"{field_name} is {len(text)} characters; keep it to {max_chars}")
+    return text
 
 
 def _check_supplied(field: str, declared: Mapping[str, str], supplied: Mapping[str, str]) -> None:

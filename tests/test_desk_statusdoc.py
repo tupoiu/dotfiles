@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
-from desk.domain import Done, Link, NeedsInput, NeedsKind, StatusKey, Waiting, Working
+from desk.domain import Choice, Done, Link, NeedsInput, NeedsKind, StatusKey, Waiting, Working
 from desk.statusdoc import StatusDocError, outline, parse
 
 EXAMPLE = Path(__file__).parent.parent / "desk" / "examples" / "status-update.md"
@@ -160,3 +161,65 @@ def test_an_svg_paint_that_points_at_a_url_is_removed() -> None:
 def test_frontmatter_fences_may_have_trailing_spaces_and_a_bom() -> None:
     markdown = "﻿--- \nagent: able-crane\ntask: fix-auth\nstate: done\n---  \n# Headline\n"
     assert parse(markdown, {}, {}).state == Done()
+
+
+# --- desk choices ---------------------------------------------------------------
+
+CHOICES = """choices:
+  - Merge now
+  - "Wait for Jon"
+  - label: Something else
+    send: "Stop and wait; Peter will come to your pane."
+"""
+
+
+def test_choices_are_labels_or_a_label_with_other_text_to_send() -> None:
+    content = parse(doc('state: needs_input\nneeds: {kind: question, what: "Merge now?"}\n' + CHOICES), {}, {})
+    assert content.choices == (
+        Choice("Merge now"),
+        Choice("Wait for Jon"),
+        Choice("Something else", send_text="Stop and wait; Peter will come to your pane."),
+    )
+
+
+@pytest.mark.parametrize("state", ["state: working", "state: waiting", "state: done", "state: failed"])
+def test_choices_go_with_any_state(state: str) -> None:
+    assert parse(doc(f"{state}\nchoices: [Retry, Stop]"), {}, {}).choices == (Choice("Retry"), Choice("Stop"))
+
+
+def test_a_document_without_choices_or_with_an_empty_list_offers_none() -> None:
+    assert parse(doc("state: working"), {}, {}).choices == ()
+    assert parse(doc("state: working\nchoices: []"), {}, {}).choices == ()
+
+
+def test_a_choice_is_trimmed_and_may_be_as_long_as_the_limits() -> None:
+    content = parse(
+        doc(f'state: working\nchoices:\n  - "  Merge now  "\n  - label: "{"l" * 60}"\n    send: "{"s" * 500}"'), {}, {}
+    )
+    assert content.choices == (Choice("Merge now"), Choice("l" * 60, send_text="s" * 500))
+    six = "".join(f"\n  - Choice {n}" for n in range(6))
+    assert len(parse(doc(f"state: working\nchoices:{six}"), {}, {}).choices) == 6
+
+
+@pytest.mark.parametrize(
+    ("choices", "message"),
+    [
+        ("choices: Merge now", "choices must be a list"),
+        ("choices:" + "".join(f"\n  - Choice {n}" for n in range(7)), "choices: there are 7; offer at most 6"),
+        (f'choices: ["{"l" * 61}"]', "choices: item 1 is 61 characters; keep it to 60"),
+        (f'choices:\n  - label: Other\n    send: "{"s" * 501}"', "item 1's `send` is 501 characters; keep it to 500"),
+        ("choices: [Merge now, Yes]", "choices: item 2 is True, which YAML doesn't read as text; put it in double quotes"),
+        ("choices: [7]", "choices: item 1 is 7, which YAML doesn't read as text"),
+        ('choices: ["Merge\\nnow"]', "choices: item 1 must be one line"),
+        ("choices:\n  - label: Other\n    send: |\n      Stop.\n      Then wait.", "item 1's `send` must be one line"),
+        ('choices: ["  "]', "choices: item 1 can't be empty"),
+        ('choices:\n  - label: Other\n    send: ""', "item 1's `send` can't be empty"),
+        ("choices:\n  - send: Stop", "item 1 must be a label, or a mapping with `label` and `send`"),
+        ("choices:\n  - label: Other\n    sned: Stop", "item 1 must be a label, or a mapping with `label` and `send`"),
+        ("choices:\n  - label: 7", "item 1's label is 7, which YAML doesn't read as text"),
+        ("choices: [Merge now, Wait, Merge now]", "choices: 'Merge now' is there twice; give each choice its own label"),
+    ],
+)
+def test_choices_that_break_the_limits_are_refused_with_what_to_fix(choices: str, message: str) -> None:
+    with pytest.raises(StatusDocError, match=re.escape(message)):
+        parse(doc(f"state: working\n{choices}"), {}, {})

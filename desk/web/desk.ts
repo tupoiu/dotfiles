@@ -3,12 +3,23 @@
 // decided by the backend (desk/papers.py).
 
 type Flag = { level: "important" | "urgent"; label: string };
-type Volatile = { age: string; wait_note: string; freshness: string; freshness_tone: "live" | "stale" | "idle" };
+type Volatile = {
+  age: string;
+  wait_note: string;
+  freshness: string;
+  freshness_tone: "live" | "stale" | "idle";
+  // Which choice Peter pressed last, and how long ago. Missing when the server is older than desk choices.
+  choice_outcome_label?: string;
+};
 type MuteOption = { id: string; label: string; short_label: string };
 type MuteGroup = { label: string; options: MuteOption[]; default_option_id: string };
 type EditableNote = { note_id: string; text: string };
 type ShownRevision = { number: number; label: string; is_latest: boolean; previous_number: number | null };
 type RevisionOption = { number: number; label: string; title: string; age_label: string; is_latest: boolean };
+// One choice of a desk choice. `delivery_line` is what pressing it types into the agent's pane.
+type Choice = { label: string; delivery_line: string; is_chosen: boolean };
+// A status update's desk choice: the choices its agent offers Peter, and whether one can be pressed.
+type DeskChoice = { caption: string; choices: Choice[]; can_choose: boolean; problem: string };
 type Paper = {
   id: string;
   kind: "pr" | "status" | "note";
@@ -34,6 +45,8 @@ type Paper = {
   can_put_away: boolean;
   // Missing when the server is older than notes.
   editable_note?: EditableNote | null;
+  // Missing when the server is older than desk choices, and null on a paper that has none.
+  desk_choice?: DeskChoice | null;
   // Missing when the server is older than revisions, and null on a pull request.
   revision?: ShownRevision | null;
   // Missing when the server is older than looks.
@@ -493,6 +506,57 @@ function updateRevisionCorner(tablet: HTMLElement, paper: Paper): void {
   if (latest) latest.hidden = revision.is_latest;
 }
 
+/**
+ * A status update's desk choice: the choices its agent offers, as a row of buttons under a caption
+ * that says who they go to. Pressing one sends it to the server, which types it into the agent's
+ * pane. Below the buttons the paper says why a choice can't be pressed or wasn't delivered, and
+ * which one Peter pressed last (updateVolatile() fills that in, because it tells the time).
+ */
+function deskChoiceMenu(paper: Paper, deskChoice: DeskChoice): HTMLElement {
+  const menu = el("div", "desk-choice");
+  menu.tabIndex = -1; // so that the keyboard can be put back here after a choice
+  const buttons = deskChoice.choices.map((choice) => {
+    const node = button(choice.label, () => void choose(choice));
+    // What pressing it types, for Peter to check: the agent may have asked for more than the label.
+    node.title = choice.delivery_line;
+    node.disabled = !deskChoice.can_choose;
+    if (choice.is_chosen) node.setAttribute("aria-pressed", "true");
+    return node;
+  });
+
+  async function choose(choice: Choice): Promise<void> {
+    // A delivery can take a few seconds, and a second press mustn't start another.
+    for (const node of buttons) node.disabled = true;
+    menu.classList.add("is-sending");
+    const view = await send("POST", "/api/papers/choose", {
+      paper_id: paper.id,
+      revision: paper.revision?.number,
+      label: choice.label,
+    });
+    menu.classList.remove("is-sending");
+    for (const node of buttons) node.disabled = !deskChoice.can_choose;
+    if (!view) return;
+    drawActionResult(view, [paper.id]);
+    // The tablet was rebuilt if the choice changed anything: put the keyboard back on the button
+    // if it can be pressed again, and on the menu if it can't.
+    const drawnMenu = built.get(paper.id)?.el.querySelector<HTMLElement>(".desk-choice");
+    const drawnButton = [...(drawnMenu?.querySelectorAll("button") ?? [])].find(
+      (node) => node.textContent === choice.label && !node.disabled,
+    );
+    (drawnButton ?? drawnMenu)?.focus();
+  }
+
+  if (buttons.length) {
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", `${deskChoice.caption}: ${paper.title}`);
+    const row = el("div", "actions choices");
+    row.append(...buttons);
+    menu.append(el("p", "choice-caption", deskChoice.caption), row);
+  }
+  menu.append(el("p", "choice-problem", deskChoice.problem), el("p", "choice-outcome"));
+  return menu;
+}
+
 function tiltClass(id: string): string {
   let sum = 0;
   for (const char of id) sum = (sum * 31 + char.charCodeAt(0)) % 997;
@@ -538,6 +602,7 @@ function buildPaper(paper: Paper): HTMLElement {
   if (paper.note_html) body.append(rich(paper.note_html, "paper-note"));
   body.append(el("p", "wait-note"));
   if (paper.lead_html) body.append(rich(paper.lead_html, "rich status-lead"));
+  if (paper.desk_choice) body.append(deskChoiceMenu(paper, paper.desk_choice));
   if (paper.todos.length) {
     const progress = el("progress", "todo-progress");
     progress.max = paper.todos.length;
@@ -616,6 +681,8 @@ function updateVolatile(tablet: HTMLElement, volatile: Volatile): void {
     const text = freshness.querySelector(".freshness-text");
     if (text) text.textContent = volatile.freshness;
   }
+  const choiceOutcome = tablet.querySelector<HTMLElement>(".choice-outcome");
+  if (choiceOutcome) choiceOutcome.textContent = volatile.choice_outcome_label ?? "";
 }
 
 /**

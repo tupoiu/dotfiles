@@ -446,6 +446,18 @@ td { font-variant-numeric: tabular-nums; }
   cursor: default;
 }
 
+/* --- a desk choice ---------------------------------------------------------- */
+
+/* The agent's question to Peter, not one of desk's own controls: it's directly under the
+   lead, inside a rule down its left edge, with a caption that says where a choice goes. */
+.desk-choice { display: grid; gap: 7px; padding: 3px 0 3px 12px; border-inline-start: 3px solid var(--mine); }
+.choice-caption, .choice-outcome { color: var(--quiet); font: 500 .74rem/1.35 var(--mono); }
+.choice-problem { color: #813029; font-weight: 600; }
+.choice-problem:empty, .choice-outcome:empty { display: none; }
+/* The one Peter chose stands out among the others, which can no longer be pressed. */
+.choices > button[aria-pressed="true"]:disabled { border-color: var(--mine); background: var(--mine); color: var(--paper); }
+.desk-choice.is-sending .choices > button { cursor: progress; }
+
 /* --- writing a note --------------------------------------------------------- */
 
 /* A tablet that's being edited shows the form in place of what it says. */

@@ -19,9 +19,11 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
 URL_ENV_VAR = "DESK_URL"
-# herdr sets these in each of its panes: that the pane is herdr's, and where herdr's own program is.
+# herdr sets these in each of its panes: that the pane is herdr's, where herdr's own program is,
+# and the pane's id.
 HERDR_ENV_VAR = "HERDR_ENV"
 HERDR_PATH_ENV_VAR = "HERDR_BIN_PATH"
+HERDR_PANE_ENV_VAR = "HERDR_PANE_ID"
 BUNDLE = Path(__file__).parent / "static" / "dist" / "desk.js"
 
 
@@ -43,24 +45,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     config = load_config(args.config, port=getattr(args, "port", None))
+    herdr_path = _herdr_path()
     if args.command == "post":
         in_herdr = os.environ.get(HERDR_ENV_VAR) == "1"
-        herdr_path = os.environ.get(HERDR_PATH_ENV_VAR, "herdr")
         find_tab_name: cli.FindTabName = (lambda: cli.herdr_tab_name(herdr_path)) if in_herdr else (lambda: None)
-        sys.exit(_post(args.file, args.url or os.environ.get(URL_ENV_VAR) or config.url(), find_tab_name))
-    _serve(config, reload=args.reload)
+        pane_id = os.environ.get(HERDR_PANE_ENV_VAR) if in_herdr else None
+        sys.exit(_post(args.file, args.url or os.environ.get(URL_ENV_VAR) or config.url(), find_tab_name, pane_id))
+    _serve(config, herdr_path, reload=args.reload)
 
 
-def _post(file: Path, url: str, find_tab_name: cli.FindTabName) -> int:
+def _post(file: Path, url: str, find_tab_name: cli.FindTabName, pane_id: str | None) -> int:
     try:
-        print(cli.post(file, url, cli.http_put, find_tab_name))
+        print(cli.post(file, url, cli.http_put, find_tab_name, pane_id))
     except cli.PostError as exc:
         print(f"desk post: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
-def _serve(config: DeskConfig, reload: bool) -> None:
+def _herdr_path() -> str:
+    """herdr's program: the one whose pane this process is in, else whichever `herdr` is on the PATH."""
+    return os.environ.get(HERDR_PATH_ENV_VAR, "herdr")
+
+
+def _serve(config: DeskConfig, herdr_path: str, reload: bool) -> None:
     import uvicorn
 
     if not BUNDLE.exists():
@@ -78,23 +86,24 @@ def _serve(config: DeskConfig, reload: bool) -> None:
             port=config.server.port,
         )
     else:
-        uvicorn.run(_build_app(config), host=config.server.host, port=config.server.port)
+        uvicorn.run(_build_app(config, herdr_path), host=config.server.host, port=config.server.port)
 
 
 def app_from_argv() -> FastAPI:
     """The app for the command line this process was started with.
 
-    The reloader's worker is a new process with the same `sys.argv`, so it
-    loads the config the way `main` did.
+    The reloader's worker is a new process with the same `sys.argv` and environment,
+    so it loads the config and finds herdr the way `main` did.
     """
     args = parse_args(sys.argv[1:])
-    return _build_app(load_config(args.config, port=args.port))
+    return _build_app(load_config(args.config, port=args.port), _herdr_path())
 
 
-def _build_app(config: DeskConfig) -> FastAPI:
+def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
     from diffweb.config import load_config as load_diffweb_config
 
     from .app import create_app
+    from .delivery import HerdrDelivery
     from .papers import Rules, UrgencyRule
     from .prsource import GhPrSource
     from .service import Desk
@@ -114,6 +123,11 @@ def _build_app(config: DeskConfig) -> FastAPI:
             limit=config.github.limit,
             gh_path=diffweb.tools.gh_path,
             timeout=config.github.timeout_seconds,
+        ),
+        delivery=HerdrDelivery(
+            herdr_path=herdr_path,
+            deliverable_agent_statuses=frozenset(config.choice_delivery.deliverable_agent_statuses),
+            timeout_seconds=config.choice_delivery.herdr_timeout_seconds,
         ),
         rules=Rules(
             pr_review=rule(urgency.pr_review.important_after_hours, urgency.pr_review.urgent_after_hours),

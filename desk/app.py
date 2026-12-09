@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import re
 import traceback
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -36,6 +37,9 @@ _PAGE_CSP = (
 # An uploaded SVG opened in its own tab must not run script on desk's origin.
 _ATTACHMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 MAX_TAB_NAME_LENGTH = 64
+# A herdr pane id, such as "w7:pF". It becomes an argument to herdr's program, so it's one short
+# word that doesn't start like an option.
+_PANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,63}")
 
 
 class AttachmentPost(BaseModel):
@@ -48,6 +52,14 @@ class StatusPost(BaseModel):
     fragments: dict[str, str] = Field(default_factory=dict)
     attachments: dict[str, AttachmentPost] = Field(default_factory=dict)
     tab_name: str | None = None
+    pane_id: str | None = None
+
+    @field_validator("pane_id")
+    @classmethod
+    def _a_pane_id_or_none(cls, pane_id: str | None) -> str | None:
+        """Like the tab's name, the pane says where the post came from, and a post doesn't fail
+        over it: one that isn't a pane id is dropped, and the update's choices can't be delivered."""
+        return pane_id if pane_id is not None and _PANE_ID_PATTERN.fullmatch(pane_id) else None
 
     @field_validator("tab_name")
     @classmethod
@@ -74,6 +86,11 @@ class MuteRequest(PaperRequest):
 
 class MinimiseRequest(PaperRequest):
     minimised: bool
+
+
+class ChooseRequest(PaperRequest):
+    revision: int  # the revision of the status update on which Peter saw the choice
+    label: str  # the choice he pressed
 
 
 def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list[str]) -> FastAPI:
@@ -138,6 +155,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
             {placeholder: _uploaded(placeholder, a) for placeholder, a in post.attachments.items()},
             expected=StatusKey(agent=agent, task=task),
             tab_name=post.tab_name,
+            pane_id=post.pane_id,
         )
         return {
             "agent": update.key.agent,
@@ -187,6 +205,12 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     @app.post("/api/papers/take-out")
     def api_take_out(body: PaperRequest) -> Any:
         desk.take_out(body.paper_id)
+        return asdict(desk.view())
+
+    @app.post("/api/papers/choose")
+    def api_choose(body: ChooseRequest) -> Any:
+        # A choice that isn't delivered is in the view, on its paper, not an HTTP error.
+        desk.choose(body.paper_id, body.revision, body.label)
         return asdict(desk.view())
 
     @app.post("/api/undo")

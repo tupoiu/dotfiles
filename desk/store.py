@@ -13,15 +13,23 @@ from typing import Any
 from .domain import (
     Action,
     ActionLog,
+    AgentNotWaiting,
     AgentState,
     Attachment,
     Block,
+    Choice,
+    ChoiceAttempt,
+    ChoiceOutcome,
+    Delivered,
+    DeliveryFailed,
     Done,
     Failed,
     Link,
     NeedsInput,
     NeedsKind,
+    NotConfirmed,
     Note,
+    PaneClosed,
     PaperPrefs,
     PrefsChange,
     PrSnapshot,
@@ -29,6 +37,7 @@ from .domain import (
     StatusContent,
     StatusKey,
     StatusUpdate,
+    Superseded,
     Todo,
     Waiting,
     Working,
@@ -103,10 +112,29 @@ CREATE TABLE action_log (
     changes TEXT NOT NULL          -- JSON: each field of paper_prefs it touched, before and after
 );
 """,
+    # 5: desk choices. The pane a status update was posted from, where a choice is delivered, and
+    # what became of the choice Peter pressed last on each revision. That's a table of its own:
+    # a row of status_revisions is never changed.
+    """
+ALTER TABLE status_revisions ADD COLUMN pane_id TEXT;  -- the herdr pane it was posted from; NULL when not from one
+CREATE TABLE choice_attempts (
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    label TEXT NOT NULL,           -- the choice Peter pressed
+    attempted_at REAL NOT NULL,
+    outcome TEXT NOT NULL,         -- JSON: that it was delivered, or why it wasn't
+    PRIMARY KEY (agent, task, revision)
+);
+""",
 )
 
 _SELECT_STATUSES = """
-SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name FROM status_revisions r
+SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name, r.pane_id,
+       attempt.label, attempt.attempted_at, attempt.outcome
+FROM status_revisions r
+LEFT JOIN choice_attempts attempt
+  ON attempt.agent = r.agent AND attempt.task = r.task AND attempt.revision = r.revision
 """
 _LATEST = (
     _SELECT_STATUSES
@@ -173,8 +201,8 @@ class Store:
         with self._db() as db:
             db.execute(
                 "INSERT INTO status_revisions"
-                " (agent, task, revision, posted_at, changed_at, state_since, content, raw_markdown, tab_name)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (agent, task, revision, posted_at, changed_at, state_since, content, raw_markdown, tab_name, pane_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     update.key.agent,
                     update.key.task,
@@ -185,6 +213,23 @@ class Store:
                     json.dumps(_content_to_json(update.content)),
                     raw_markdown,
                     update.tab_name,
+                    update.pane_id,
+                ),
+            )
+
+    def save_choice_attempt(self, key: StatusKey, revision: int, attempt: ChoiceAttempt) -> None:
+        """Keep Peter's latest press of a choice on one revision of a status update, in place of the one before."""
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO choice_attempts (agent, task, revision, label, attempted_at, outcome)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    key.agent,
+                    key.task,
+                    revision,
+                    attempt.label,
+                    attempt.attempted_at,
+                    json.dumps(_outcome_to_json(attempt.outcome)),
                 ),
             )
 
@@ -393,6 +438,39 @@ def _state_from_json(raw: dict[str, Any]) -> AgentState:
     raise ValueError(f"unknown stored state {raw['kind']!r}")
 
 
+def _outcome_to_json(outcome: ChoiceOutcome) -> dict[str, Any]:
+    match outcome:
+        case Delivered():
+            return {"kind": "delivered"}
+        case AgentNotWaiting(agent_status=agent_status):
+            return {"kind": "agent_not_waiting", "agent_status": agent_status}
+        case PaneClosed():
+            return {"kind": "pane_closed"}
+        case DeliveryFailed(reason=reason):
+            return {"kind": "delivery_failed", "reason": reason}
+        case NotConfirmed():
+            return {"kind": "not_confirmed"}
+        case Superseded():
+            return {"kind": "superseded"}
+
+
+def _outcome_from_json(raw: dict[str, Any]) -> ChoiceOutcome:
+    match raw["kind"]:
+        case "delivered":
+            return Delivered()
+        case "agent_not_waiting":
+            return AgentNotWaiting(agent_status=raw["agent_status"])
+        case "pane_closed":
+            return PaneClosed()
+        case "delivery_failed":
+            return DeliveryFailed(reason=raw["reason"])
+        case "not_confirmed":
+            return NotConfirmed()
+        case "superseded":
+            return Superseded()
+    raise ValueError(f"unknown stored outcome {raw['kind']!r}")
+
+
 def _content_to_json(content: StatusContent) -> dict[str, Any]:
     return {
         "agent": content.key.agent,
@@ -404,11 +482,13 @@ def _content_to_json(content: StatusContent) -> dict[str, Any]:
         "todos": [asdict(todo) for todo in content.todos],
         "blocks": [asdict(block) for block in content.blocks],
         "links": [asdict(link) for link in content.links],
+        "choices": [asdict(choice) for choice in content.choices],
     }
 
 
-def _status(row: tuple[int, float, float, float, str, str | None]) -> StatusUpdate:
-    revision, posted_at, changed_at, state_since, content, tab_name = row
+def _status(row: tuple[Any, ...]) -> StatusUpdate:
+    """A status update from a row of `_SELECT_STATUSES`."""
+    revision, posted_at, changed_at, state_since, content, tab_name, pane_id, label, attempted_at, outcome = row
     raw = json.loads(content)
     return StatusUpdate(
         content=StatusContent(
@@ -420,10 +500,17 @@ def _status(row: tuple[int, float, float, float, str, str | None]) -> StatusUpda
             todos=tuple(Todo(**todo) for todo in raw["todos"]),
             blocks=tuple(Block(**block) for block in raw["blocks"]),
             links=tuple(Link(**link) for link in raw["links"]),
+            # A status update from before desk choices has none.
+            choices=tuple(Choice(**choice) for choice in raw.get("choices", [])),
         ),
         tab_name=tab_name,
         revision=revision,
         posted_at=posted_at,
         changed_at=changed_at,
         state_since=state_since,
+        pane_id=pane_id,
+        # The join gives no label when Peter hasn't pressed a choice on this revision.
+        choice_attempt=None
+        if label is None
+        else ChoiceAttempt(label=label, attempted_at=attempted_at, outcome=_outcome_from_json(json.loads(outcome))),
     )

@@ -46,10 +46,29 @@ Run in a herdr pane, `desk post` also sends the name of the pane's tab, and
 the paper shows it beside your agent name ("- calm-heron · tooling"), so Peter
 can find you. There's nothing for you to do, and a post never fails over it:
 outside herdr, or if herdr doesn't answer within 2 seconds, the update is
-posted without a tab name.
+posted without a tab name. It sends the pane's id too (`$HERDR_PANE_ID`),
+which is where desk delivers a choice Peter presses.
 
-The format, with [examples/status-update.md](examples/status-update.md) as the
-agreed example (to post it you'd also need its `timings.html` and `legend.png`):
+### What to write
+
+- **Headline**: the main point, as a statement: "Auth test fixed; #431 is ready to merge", not "Update on the auth test".
+- **Lead**: at most two short sentences. What Peter needs to do, or that he needs to do nothing, and the one thing he most needs to know.
+  - Not this (24 words): "You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked."
+  - This (8 words): "Nothing needed. I'll queue it once it's approved."
+- **Detail** goes in `##` sections. Say what's dealt with and what isn't: the checklist is for that, with one item for each thing. In a section, lead each item with its state: "Fixed: ...", "Not done: ...", "Needs you: ...".
+- **`state`**:
+  - `working`: you're on it now.
+  - `needs_input`: you can't go on until Peter does what `needs.what` says.
+  - `waiting`: you're waiting on someone who isn't Peter (a reviewer, CI). Name them in `waiting_on`.
+  - `done`: finished, with nothing left for you or for Peter.
+  - `failed`: you've stopped and can't finish. The lead says why.
+- Peter: "Putting a status update on my desk isn't the same as being done, if there's stuff you can do, let me give you a kick with a desk choice". If there's a next step you could take, offer it in `choices` (see the format below), then end your turn: a choice is only delivered while you're waiting for input. When he presses one, a line like this is typed into your session, followed by that choice's `send` text if it has one: `[desk] Peter chose "Merge now" on your status update fix-flaky-auth-test.` Act on it. He can choose once for each post, so post again to offer more.
+- **Post again when something changes.** A `working` update is marked stale after 2 minutes.
+
+### The format
+
+[examples/status-update.md](examples/status-update.md) is the agreed example
+(to post it you'd also need its `timings.html` and `legend.png`):
 
 - **Frontmatter**
   - `agent`: your session name. `task`: a short slug. Each is up to 64 characters of lower case letters, digits, `.`, `_`, `-`, starting with a letter or digit.
@@ -65,6 +84,17 @@ agreed example (to post it you'd also need its `timings.html` and `legend.png`):
 
   - `waiting_on: "..."`: optional with `waiting`. Who or what you're waiting on, when it isn't Peter.
   - `links`: a list of `- Label: https://...`. Local links (127.0.0.1) are fine.
+  - `choices`: optional, with any `state`. A desk choice: up to 6 choices, which desk draws as a row of buttons under your lead. Each is a label of up to 60 characters, which is what its button says. Pressing one types a line that names the label into your session; `send` adds up to 500 characters after it. Each label and each `send` is one line, and no two choices have the same label. Put `Yes`, `No` and numbers in double quotes.
+
+    ```yaml
+    choices:
+      - Merge now
+      - Wait for Jon
+      - label: Something else
+        send: "Stop and wait; Peter will come to your pane."
+    ```
+
+    A choice can only be delivered to an update that was posted from a herdr pane.
   - `html: {key: file.html}` and `attach: {key: picture.png}`: files in the markdown file's folder, or below it. A key is letters, digits, `_` and `-`. A picture is a png, jpeg, gif, webp or svg of up to 5 MB; an HTML fragment is up to 500 kB.
   - Any other key is rejected.
   - Put a value in double quotes if it contains `?`, `:`, `,` or `#`, which YAML would otherwise read as syntax.
@@ -95,7 +125,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   browser tab's title, the count in the heading, the notices, and what the
   undo and redo buttons would do. What you do
   to a paper yourself (mute, put away, take out, contract, expand, save a
-  note, choose a revision, undo, redo) is drawn at once, on that paper only:
+  note, choose a revision, press a choice, undo, redo) is drawn at once, on that paper only:
   it's drawn as it is now, and whatever else is held stays held.
 - **Since you last looked**: a status update that's new, or says something new,
   since the look before your last one has a brass outline in place of the dark
@@ -136,6 +166,31 @@ sources of remote images are removed. Pictures must be attached, not linked.
   keeps up with new posts. Which revision a
   paper shows belongs to the browser tab: the server isn't told, and a reload
   shows the latest. A pull request has no revisions.
+- **Desk choices**: a status update can offer you a few choices: a row of
+  buttons directly under its lead, inside a green rule, with a caption that
+  names the agent ("Send able-crane one of these"). Pressing one types a line
+  into the agent's herdr pane and enters it, as if you'd typed it there:
+  `[desk] Peter chose "Merge now" on your status update fix-flaky-auth-test.`,
+  then the text the agent asked to have sent with that choice, if any. A
+  button's tooltip is the whole line.
+  - desk types only while herdr says the agent is waiting for input. If the
+    agent is busy or is showing a prompt, if herdr can't see it, or if its
+    pane is closed, nothing is typed and the paper says why: "Not delivered:
+    able-crane is busy. Try again when it's waiting." The buttons stay, so
+    you can try again.
+  - After a choice is delivered the paper says so, 'You chose "Merge now" ·
+    delivered 12s ago', and its buttons can't be pressed: it's one choice for
+    each revision, because a paper isn't a conversation. The agent's next post
+    offers its choices afresh, even if it says the same.
+  - Delivered means herdr saw the agent start on the line. If the agent hasn't
+    started about 10 seconds after the line was typed, the paper says that
+    and asks you to look at the pane before you choose again.
+  - A choice can't be undone, so it isn't an action (see "Undo and redo"). An
+    earlier revision doesn't offer its choices, but says which one you chose
+    on it. The choices of an update that was posted outside herdr are greyed
+    out, with the reason. If the agent posted again while the page held the
+    paper still, the choice you pressed isn't delivered: the paper is drawn
+    as it is now, and says so.
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
@@ -170,8 +225,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
     been redone.
   - The server keeps the log, so it's the same in every window and it's still
     there after a reload or a restart.
-  - Only those six are actions. Saving a note, choosing a revision, zooming
-    and looking aren't, and neither is what an agent's post does to a paper
+  - Only those six are actions. Saving a note, choosing a revision, pressing
+    a choice, zooming and looking aren't, and neither is what an agent's post does to a paper
     (ending a mute, opening a contracted paper). Asking for what a paper
     already is isn't one either.
   - An action names its paper by the title it had then, and it can always be
@@ -204,11 +259,25 @@ urgency:
 stale_after_seconds: 120
 github: {repos: [owner/name], refresh_seconds: 120, limit: 30, timeout_seconds: 20}
 db_path: ~/.local/state/desk/desk.db
+choice_delivery: {deliverable_agent_statuses: [idle, done], herdr_timeout_seconds: 2}
 # diffweb_url: http://127.0.0.1:8765   # for "Open in diffweb"; default is the address in diffweb's own config
 ```
 
 A key that desk doesn't know is an error at startup. `github.repos` defaults
 to diffweb's `hud.repos`.
+
+`choice_delivery.deliverable_agent_statuses` is the safety rule for desk choices.
+A choice is typed into an agent's pane only while herdr reports one of these
+statuses for the pane, and what's typed arrives as if you typed it. herdr's
+statuses: `idle` and `done` both mean the agent is ready for input (`done`:
+it finished and you haven't looked at its pane since); `working`: it's in a
+turn; `blocked`: it's showing an approval or a question; `unknown`: herdr
+can't tell, or the pane has no agent in it, such as a shell the agent has
+exited to. The default is the two that mean ready. Don't add `blocked` or
+`unknown` on a desk you use: a line typed into a prompt answers it, and a
+line typed into a shell is run as a command. `herdr_timeout_seconds` is how
+long each herdr command gets to answer. desk runs the herdr program named by
+`$HERDR_BIN_PATH`, which herdr sets in its panes, else `herdr` on the `PATH`.
 
 `desk post` posts to `--url`, else `$DESK_URL`, else the configured address.
 
@@ -220,7 +289,7 @@ The backend holds the logic; the page draws what it's given.
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post`, loading config and wiring |
 | Business logic | `service.py`, `papers.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, parsing status documents and notes |
-| Storage and sources | `store.py`, `prsource.py` | One SQLite file; pull requests through diffweb's `gh` runner |
+| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice delivered to its agent through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 
@@ -237,8 +306,9 @@ The API:
 
 - `GET /api/desk`: the whole desk, ready to draw. Each paper's `changed_since_look` says whether it's new or changed since the last look. Reading the desk isn't a look.
 - `POST /api/look`: Peter looks at the desk. It takes no body and answers with the whole desk, as `GET /api/desk` would have at that moment, so `changed_since_look` marks what changed since the look before this one. It then records the time of this look, which is the one value desk keeps about looks. The page calls it when it loads and when the update button is pressed.
-- `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from. A tab name is cut to one line of 64 characters, never refused.
+- `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from, and `"pane_id"`: the herdr pane. A tab name is cut to one line of 64 characters, never refused. A pane id that doesn't look like one (a letter or digit, then up to 63 letters, digits, `:`, `.`, `_` or `-`) is dropped, never refused.
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404.
+- `POST /api/papers/choose`: Peter presses a choice on a status update. The body is `{"paper_id": ..., "revision": 3, "label": "Merge now"}`: the revision he saw the choice on, and the choice's label. desk delivers the choice's line to the pane the revision was posted from and answers with the whole desk, like the paper actions. A choice that isn't delivered is not an HTTP error: the paper's `desk_choice.problem` says why. That covers a `revision` that's no longer the latest, for which nothing is typed. Once a choice is delivered on a revision, another request for that revision changes nothing. A label the revision doesn't offer, a paper that isn't a status update, one with no pane and one that's muted or put away are a 409; a revision the paper doesn't have yet and an id that no paper has are a 404. It isn't an action, so it's not in the action log.
 - `POST /api/undo`, `POST /api/redo`: reverse Peter's most recent action that isn't undone, or do again the one he undid most recently. Neither takes a body, and both answer with the whole desk, like the paper actions. With nothing to undo or redo they change nothing and answer the same way, because the page can be behind and a key can be pressed twice. The actions are the paper actions above that changed something; each is kept in the action log with its paper's id and title, the time, and the before and after of each of the paper's settings it changed. The log keeps the 200 most recent.
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
@@ -247,6 +317,7 @@ The API:
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision and nothing else.
+- In `GET /api/desk`, each paper's `desk_choice` is its desk choice, or null when the revision shown offers no choices and none was chosen on it. It has a `caption` ("Send able-crane one of these"); the `choices`, each with its `label`, the `delivery_line` that pressing it types and `is_chosen`; `can_choose`, which is false when the buttons are to be drawn disabled; and `problem`, one line that says why no choice can be pressed or why the last one pressed wasn't delivered ("" when neither). `volatile.choice_outcome_label` says which choice Peter pressed last on the revision, and how long ago: 'You chose "Merge now" · delivered 12s ago', or 'Tried "Merge now" 12s ago' ("" when none). At an earlier revision, `choices` is empty and `desk_choice` is there only when a choice was delivered on it.
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /attachments/{id}`: an attached picture.
 

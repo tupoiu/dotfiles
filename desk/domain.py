@@ -72,6 +72,15 @@ class Block:
 
 
 @dataclass(frozen=True)
+class Choice:
+    """One of the choices an agent offers Peter in a status update: a button of its desk choice."""
+
+    label: str  # what the button says. No other choice of the same status update has it
+    # What to tell the agent after naming the choice: one line. None: the label says it all.
+    send_text: str | None = None
+
+
+@dataclass(frozen=True)
 class StatusKey:
     """Names one status update. Posting again with the same key replaces it."""
 
@@ -95,11 +104,63 @@ class StatusContent:
     todos: tuple[Todo, ...]
     blocks: tuple[Block, ...]
     links: tuple[Link, ...]
+    choices: tuple[Choice, ...] = ()  # its desk choice; empty when it offers none
+
+
+# --- what became of a choice Peter pressed -------------------------------------
+
+
+@dataclass(frozen=True)
+class Delivered:
+    """The choice was typed into the agent's pane and entered."""
+
+
+@dataclass(frozen=True)
+class AgentNotWaiting:
+    """Nothing was typed: herdr didn't report the pane's agent as waiting for input."""
+
+    agent_status: str  # what herdr reported: "working", "blocked", "unknown"
+
+
+@dataclass(frozen=True)
+class PaneClosed:
+    """Nothing was typed: the pane no longer exists."""
+
+
+@dataclass(frozen=True)
+class DeliveryFailed:
+    """Nothing was entered: herdr couldn't be asked, or it failed."""
+
+    reason: str  # for Peter, to follow "Not delivered: "; no full stop
+
+
+@dataclass(frozen=True)
+class NotConfirmed:
+    """The choice was typed and Enter was pressed, but the agent wasn't seen to start on it."""
+
+
+@dataclass(frozen=True)
+class Superseded:
+    """Nothing was typed: the agent had posted a later revision than the one Peter chose on."""
+
+
+DeliveryOutcome = Delivered | AgentNotWaiting | PaneClosed | DeliveryFailed | NotConfirmed
+ChoiceOutcome = DeliveryOutcome | Superseded
+
+
+@dataclass(frozen=True)
+class ChoiceAttempt:
+    """Peter's latest press of a choice on one revision of a status update, and what became of it."""
+
+    label: str  # the choice he pressed
+    attempted_at: float
+    outcome: ChoiceOutcome
 
 
 @dataclass(frozen=True)
 class StatusUpdate:
-    """A posted status update, with what the desk knows about when and where it came from."""
+    """A posted status update, with what the desk knows about when and where it came from,
+    and what Peter chose on it."""
 
     content: StatusContent
     # The herdr tab it was posted from, by the name Peter gave the tab. None: not
@@ -111,6 +172,11 @@ class StatusUpdate:
     changed_at: float
     # When the update entered its current kind of state (working, waiting, ...).
     state_since: float
+    # The herdr pane it was posted from, where a choice is delivered. None: it wasn't posted
+    # from one. Like `tab_name`, it's not part of `content`.
+    pane_id: str | None = None
+    # None: Peter hasn't pressed a choice on this revision.
+    choice_attempt: ChoiceAttempt | None = None
 
     @property
     def key(self) -> StatusKey:

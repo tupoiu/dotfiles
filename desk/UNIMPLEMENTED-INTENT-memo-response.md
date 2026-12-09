@@ -33,6 +33,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - Constraint: agent HTML is cleaned before it's shown, and forms and scripts are removed today. A desk choice needs a form the cleaner allows and desk itself draws, not agent-written script.
 - Open (Peter): which route carries the choice back to the agent: herdr, ACP, or Claude Code?
 - The roadmap's "respond inline like plannotator" item (select text, write a reply) is free text going to the agent. Answered below: that's fine as long as the paper stays dense.
+- Built on 9 December 2026, with herdr as the route, behind one delivery function (`delivery.py`) so that the route can change. The agent declares its choices in the status document's frontmatter and desk draws the menu. A choice is typed into the agent's pane only while herdr reports the agent as waiting for input, and it's one choice for each revision. See "Desk choices" in the [README](README.md).
 
 ### 2. Papers are an append-only log, with their revisions on show
 
@@ -186,7 +187,7 @@ Peter's answers to the first four open questions, 9 December 2026, in his words.
 
 | Question | Who answers |
 | --- | --- |
-| Which route carries a desk choice back to the agent: herdr, ACP or Claude Code? | Claude to propose, after checking what Claude Code supports |
+| Which route carries a desk choice back to the agent: herdr, ACP or Claude Code? | Claude to propose, after checking what Claude Code supports (built as: herdr, behind one delivery function) |
 | Does the update button refresh everything, and does it show a count? | Peter (built as: everything, with a count) |
 | What makes a status update match a dossier, and does it join by itself? | Peter |
 | Where do his own PRs go? | Peter (thinking about it) |

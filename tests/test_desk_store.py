@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,15 @@ from desk import store as store_module
 from desk.domain import (
     Action,
     ActionLog,
+    AgentNotWaiting,
+    Choice,
+    ChoiceAttempt,
+    ChoiceOutcome,
+    Delivered,
+    DeliveryFailed,
+    NotConfirmed,
     Note,
+    PaneClosed,
     PaperPrefs,
     PrefsChange,
     PrSnapshot,
@@ -21,6 +30,7 @@ from desk.domain import (
     StatusContent,
     StatusKey,
     StatusUpdate,
+    Superseded,
     Working,
 )
 from desk.store import Store
@@ -109,6 +119,8 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
     assert store.last_looked_at() is None
     # Migration 4: an empty action log, so there's nothing to undo.
     assert store.action_log() == ActionLog()
+    # Migration 5: the status update it had offers no choices, has no pane and nothing was chosen on it.
+    assert (update.content.choices, update.pane_id, update.choice_attempt) == ((), None, None)
 
     migrated = path.read_bytes()
     Store(path)
@@ -121,6 +133,7 @@ def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     assert user_version(path) == len(store_module._MIGRATIONS) >= 4
     assert table_names(path) == {
         "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look", "action_log",
+        "choice_attempts",
     }
     assert store.latest_statuses() == [] and store.latest_notes() == []
     assert store.last_looked_at() is None
@@ -263,3 +276,70 @@ def test_prefs_and_the_action_log_are_saved_together_or_not_at_all(tmp_path: Pat
 
     assert store.all_prefs() == {"note:n1": PaperPrefs(minimised=True)}
     assert store.action_log() == log
+
+
+def status_update(revision: int, pane_id: str | None = "w7:pF", choices: tuple[Choice, ...] = ()) -> StatusUpdate:
+    content = StatusContent(
+        key=StatusKey("able-crane", "fix-auth"), state=Working(), headline="Merge?", headline_html="Merge?",
+        lead_html="", todos=(), blocks=(), links=(), choices=choices,
+    )
+    at = 100.0 * revision
+    return StatusUpdate(
+        content=content, tab_name="desk 1", revision=revision, posted_at=at, changed_at=at, state_since=at, pane_id=pane_id,
+    )
+
+
+def test_a_status_update_is_read_back_with_its_choices_and_the_pane_it_came_from(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    choices = (Choice("Merge now"), Choice("Something else", send_text="Stop and wait."))
+    store.save_status(status_update(1, pane_id="w7:pF", choices=choices), "# raw")
+    store.save_status(status_update(2, pane_id=None), "# raw")
+
+    first, second = store.status_revisions(StatusKey("able-crane", "fix-auth"))
+    assert (first.content.choices, first.pane_id, first.choice_attempt) == (choices, "w7:pF", None)
+    assert (second.content.choices, second.pane_id, second.choice_attempt) == ((), None, None)
+    assert store.latest_statuses() == [second]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        Delivered(),
+        AgentNotWaiting(agent_status="working"),
+        PaneClosed(),
+        DeliveryFailed(reason="herdr didn't answer within 2 seconds"),
+        NotConfirmed(),
+        Superseded(),
+    ],
+)
+def test_what_became_of_a_choice_is_read_back_with_its_revision(tmp_path: Path, outcome: ChoiceOutcome) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    key = StatusKey("able-crane", "fix-auth")
+    for revision in (1, 2, 3):
+        store.save_status(status_update(revision), "# raw")
+    attempt = ChoiceAttempt(label="Merge now", attempted_at=250.0, outcome=outcome)
+    store.save_choice_attempt(key, 2, attempt)
+
+    # A store opened later reads it back, on that revision and no other.
+    assert [update.choice_attempt for update in Store(path).status_revisions(key)] == [None, attempt, None]
+    assert store.status_revision(key, 2) == replace(status_update(2), choice_attempt=attempt)
+    latest = store.latest_status(key)
+    assert latest is not None and latest.choice_attempt is None
+
+
+def test_the_latest_press_of_a_choice_replaces_the_one_before_on_that_revision(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    key = StatusKey("able-crane", "fix-auth")
+    store.save_status(status_update(1), "# raw")
+    store.save_choice_attempt(key, 1, ChoiceAttempt("Merge now", 110.0, AgentNotWaiting("working")))
+    delivered = ChoiceAttempt("Wait for Jon", 120.0, Delivered())
+    store.save_choice_attempt(key, 1, delivered)
+
+    latest = store.latest_status(key)
+    assert latest is not None and latest.choice_attempt == delivered
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM choice_attempts").fetchone() == (1,)
+        # The revision's own row is as it was posted: a choice doesn't change it.
+        assert db.execute("SELECT revision, posted_at, pane_id FROM status_revisions").fetchall() == [(1, 100.0, "w7:pF")]

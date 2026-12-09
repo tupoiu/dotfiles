@@ -17,17 +17,26 @@ from .domain import (
     Action,
     ActionKind,
     ActionLog,
+    AgentNotWaiting,
     Block,
+    Choice,
+    ChoiceAttempt,
+    Delivered,
+    DeliveryFailed,
     Done,
     Failed,
     Link,
     NeedsInput,
+    NotConfirmed,
     Note,
     NoteContent,
+    PaneClosed,
     PaperPrefs,
     PrSnapshot,
     PullRequest,
+    StatusKey,
     StatusUpdate,
+    Superseded,
     Todo,
     Waiting,
     Working,
@@ -106,6 +115,9 @@ class Volatile:
     wait_note: str  # "Ignored 2 days"
     freshness: str  # "updated 40s ago"
     freshness_tone: Literal["live", "stale", "idle"]
+    # The choice Peter pressed last on this revision, and how long ago: 'You chose "Merge now" ·
+    # delivered 12s ago', or 'Tried "Merge now" 12s ago' when it wasn't delivered. "": he pressed none.
+    choice_outcome_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -138,6 +150,29 @@ class EditableNote:
 
 
 @dataclass(frozen=True)
+class ChoiceView:
+    """One choice of a desk choice, as a button."""
+
+    label: str  # what the button says, and what names the choice to the API
+    delivery_line: str  # what pressing it types into the agent's pane, for Peter to check
+    is_chosen: bool  # Peter pressed it, and it was delivered
+
+
+@dataclass(frozen=True)
+class DeskChoiceView:
+    """A status update's desk choice, as its paper shows it: the choices, and whether one can be pressed.
+
+    `Volatile.choice_outcome_label` says which one Peter pressed last, and when.
+    """
+
+    caption: str  # above the buttons: "Send able-crane one of these"
+    choices: tuple[ChoiceView, ...]  # empty when the revision shown doesn't offer its choices
+    can_choose: bool  # False: the buttons are drawn disabled
+    # Why no choice can be pressed, or why the last one pressed wasn't delivered. "": neither.
+    problem: str
+
+
+@dataclass(frozen=True)
 class PaperView:
     id: str
     kind: Literal["pr", "status", "note"]
@@ -164,6 +199,8 @@ class PaperView:
     mute_groups: tuple[MuteGroup, ...]
     can_put_away: bool
     editable_note: EditableNote | None  # None: not a note, so Peter can't edit it
+    # None: the revision shown offers Peter no choices, and he didn't choose one on it.
+    desk_choice: DeskChoiceView | None
     revision: ShownRevision | None  # None: a pull request, which has no revisions
     # It's new on the desk, or says something new, since Peter's last look: the page gives it
     # a different outline. Never true of a note, which he wrote himself.
@@ -331,7 +368,14 @@ def _status_paper(
         can_minimise=not urgent,
         mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
         can_put_away=True,
-        volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
+        desk_choice=_desk_choice(update),
+        volatile=Volatile(
+            age=age,
+            wait_note=wait_note,
+            freshness=freshness,
+            freshness_tone=freshness_tone,
+            choice_outcome_label=_choice_outcome_label(update.choice_attempt, now),
+        ),
         revision=_shown_revision(update.revision, latest_number=update.revision),
         # A repost of the same content doesn't move `changed_at`, so it isn't a change.
         changed_since_look=_is_since_look(update.changed_at, looked_at),
@@ -344,11 +388,13 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
 
     It says what that revision said and when it was posted. It says nothing of how the
     update stands now, so it's never stale or flagged, and it offers none of the
-    actions that act on the paper as it is now. Where the paper sits, whether it's
+    actions that act on the paper as it is now. It doesn't offer its choices either,
+    but it says which one Peter chose on it. Where the paper sits, whether it's
     contracted and whether it changed since Peter's last look are the paper's own, so
     they're `latest`'s.
     """
     posted_ago = now - update.posted_at
+    chosen = update.choice_attempt is not None and isinstance(update.choice_attempt.outcome, Delivered)
     return _with_fingerprint(
         _status_view(
             update,
@@ -358,11 +404,13 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
             can_minimise=latest.can_minimise,
             mute_groups=(),
             can_put_away=False,
+            desk_choice=DeskChoiceView(caption="", choices=(), can_choose=False, problem="") if chosen else None,
             volatile=Volatile(
                 age=_duration_short(posted_ago),
                 wait_note="",
                 freshness=f"posted {_duration_words(posted_ago)} ago",
                 freshness_tone="idle",
+                choice_outcome_label=_choice_outcome_label(update.choice_attempt, now) if chosen else "",
             ),
             revision=_shown_revision(update.revision, latest_number),
             changed_since_look=latest.changed_since_look,
@@ -384,6 +432,7 @@ def _status_view(
     can_minimise: bool,
     mute_groups: tuple[MuteGroup, ...],
     can_put_away: bool,
+    desk_choice: DeskChoiceView | None,
     volatile: Volatile,
     revision: ShownRevision,
     changed_since_look: bool,
@@ -432,10 +481,93 @@ def _status_view(
         mute_groups=mute_groups,
         can_put_away=can_put_away,
         editable_note=None,
+        desk_choice=desk_choice,
         revision=revision,
         changed_since_look=changed_since_look,
         volatile=volatile,
     )
+
+
+# --- desk choices -------------------------------------------------------------
+
+
+def delivery_line(key: StatusKey, choice: Choice) -> str:
+    """The line that's typed into the agent's pane when Peter presses `choice` on the status update `key`.
+
+    It says where it's from, so the agent knows it isn't Peter at the keyboard. It's one line of
+    printable text whatever the agent wrote: typed into a terminal, a newline would enter the
+    line early and a control character could be a key press.
+    """
+    line = f'[desk] Peter chose "{_printable_line(choice.label)}" on your status update {key.task}.'
+    return f"{line} {_printable_line(choice.send_text)}" if choice.send_text else line
+
+
+def _printable_line(text: str) -> str:
+    """`text` on one line, with each run of spaces, line ends and characters that don't print as one space."""
+    return " ".join("".join(char if char.isprintable() else " " for char in text).split())
+
+
+def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
+    """The desk choice of a status update's latest revision, with what became of the choice Peter pressed last."""
+    attempt = update.choice_attempt
+    choices = update.content.choices
+    if not choices and attempt is None:
+        return None
+    agent = update.key.agent
+    delivered_choice_label = attempt.label if attempt is not None and isinstance(attempt.outcome, Delivered) else None
+    if delivered_choice_label is not None:
+        problem = ""
+    elif update.pane_id is None:
+        problem = f"{agent} posted this outside herdr, so there's no pane to deliver a choice to."
+    elif attempt is not None:
+        problem = _not_delivered_label(attempt, agent, offers_choices=bool(choices))
+    else:
+        problem = ""
+    return DeskChoiceView(
+        caption=f"Send {agent} one of these",
+        choices=tuple(
+            ChoiceView(
+                label=choice.label,
+                delivery_line=delivery_line(update.key, choice),
+                is_chosen=choice.label == delivered_choice_label,
+            )
+            for choice in choices
+        ),
+        # One choice for each revision: a paper isn't a conversation.
+        can_choose=delivered_choice_label is None and update.pane_id is not None,
+        problem=problem,
+    )
+
+
+def _not_delivered_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> str:
+    """Why the choice Peter pressed last wasn't delivered, and what he can do about it."""
+    match attempt.outcome:
+        case AgentNotWaiting(agent_status="working"):
+            return f"Not delivered: {agent} is busy. Try again when it's waiting."
+        case AgentNotWaiting(agent_status="blocked"):
+            return f"Not delivered: {agent} is asking something in its pane. Answer it there, then try again."
+        case AgentNotWaiting():
+            return f"Not delivered: herdr can't see {agent} waiting for input in its pane. It may have exited."
+        case PaneClosed():
+            return f"Not delivered: {agent}'s pane is closed."
+        case DeliveryFailed(reason=reason):
+            return f"Not delivered: {reason}."
+        case NotConfirmed():
+            return f"Typed into {agent}'s pane, but {agent} hasn't started on it. Look at its pane before you choose again."
+        case Superseded():
+            problem = f'Not delivered: {agent} posted again after it offered "{attempt.label}".'
+            return f"{problem} These are its choices now." if offers_choices else problem
+    raise AssertionError(f"a delivered choice has no problem to report: {attempt}")
+
+
+def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:
+    """Which choice Peter pressed last on a revision, and how long ago. "": he pressed none."""
+    if attempt is None:
+        return ""
+    ago = f"{_duration_words(now - attempt.attempted_at)} ago"
+    if isinstance(attempt.outcome, Delivered):
+        return f'You chose "{attempt.label}" · delivered {ago}'
+    return f'Tried "{attempt.label}" {ago}'
 
 
 # --- pull requests ------------------------------------------------------------
@@ -486,6 +618,7 @@ def _pr_paper(
         mute_groups=() if pr.mine else _MUTE_GROUPS,
         can_put_away=pr.mine,
         editable_note=None,
+        desk_choice=None,
         revision=None,
         changed_since_look=changed_since_look,
         volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
@@ -524,6 +657,7 @@ def _note_paper(
         mute_groups=(),
         can_put_away=True,
         editable_note=EditableNote(note_id=note.id, text=note.text),
+        desk_choice=None,
         revision=_shown_revision(note.revision, latest_number=note.revision),
         changed_since_look=False,
         volatile=Volatile(

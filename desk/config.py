@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 
 import yaml
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 ENV_VAR = "DESK_CONFIG"
@@ -47,10 +49,28 @@ class GitHub(_Section):
     timeout_seconds: float = 20
 
 
+# What herdr says of the agent in a pane. `idle` and `done` both mean it's ready for input (`done`:
+# it finished and Peter hasn't looked at its pane since). `working`: it's in a turn. `blocked`: it's
+# showing an approval or a question. `unknown`: herdr can't tell, or the pane has no agent in it.
+HerdrAgentStatus = Literal["idle", "done", "working", "blocked", "unknown"]
+
+
+class ChoiceDelivery(_Section):
+    """How a choice Peter presses is delivered to the agent that offered it."""
+
+    # A choice is typed into the agent's pane only while herdr reports one of these for the pane.
+    # What's typed arrives as if Peter typed it, so the default is the two that mean the agent is
+    # waiting for input: typed into a busy agent, a prompt or a shell, it could do something else.
+    deliverable_agent_statuses: list[HerdrAgentStatus] = Field(default_factory=lambda: ["idle", "done"])
+    # How long each herdr command gets to answer.
+    herdr_timeout_seconds: float = Field(default=2, gt=0)
+
+
 class DeskConfig(_Section):
     server: Server = Field(default_factory=Server)
     urgency: Urgency = Field(default_factory=Urgency)
     github: GitHub = Field(default_factory=GitHub)
+    choice_delivery: ChoiceDelivery = Field(default_factory=ChoiceDelivery)
     # A working agent's status update is stale when it's older than this.
     stale_after_seconds: float = 120
     db_path: str = "~/.local/state/desk/desk.db"

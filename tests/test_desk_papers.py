@@ -4,16 +4,26 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from desk.domain import (
     Action,
     ActionLog,
+    AgentNotWaiting,
     AgentState,
+    Choice,
+    ChoiceAttempt,
+    ChoiceOutcome,
+    Delivered,
+    DeliveryFailed,
     Done,
     Failed,
     NeedsInput,
     NeedsKind,
+    NotConfirmed,
     Note,
     NoteContent,
+    PaneClosed,
     PaperPrefs,
     PrefsChange,
     PrSnapshot,
@@ -21,12 +31,15 @@ from desk.domain import (
     StatusContent,
     StatusKey,
     StatusUpdate,
+    Superseded,
     Todo,
     Waiting,
     Working,
 )
 from desk.papers import (
     ActionView,
+    ChoiceView,
+    DeskChoiceView,
     DeskView,
     EditableNote,
     PaperView,
@@ -35,6 +48,7 @@ from desk.papers import (
     Rules,
     UrgencyRule,
     build_view,
+    delivery_line,
     note_at_revision,
     note_revision_options,
     status_at_revision,
@@ -495,4 +509,166 @@ def test_an_action_reads_as_it_was_done_whatever_the_paper_is_now() -> None:
         paper_id="status:able-crane/t",
         label="Undo: mute 'Tests in progress' for 1 hour",
         done_label="Muted 'Tests in progress' for 1 hour",
+    )
+
+
+# --- desk choices ---------------------------------------------------------------
+
+CHOICES = (Choice("Merge now"), Choice("Something else", send_text="Stop and wait; Peter will come to your pane."))
+MERGE_NOW_LINE = '[desk] Peter chose "Merge now" on your status update t.'
+SOMETHING_ELSE_LINE = (
+    '[desk] Peter chose "Something else" on your status update t. Stop and wait; Peter will come to your pane.'
+)
+
+
+def offering(
+    choices: tuple[Choice, ...] = CHOICES,
+    pane_id: str | None = "w7:pF",
+    attempt: ChoiceAttempt | None = None,
+    revision: int = 1,
+) -> StatusUpdate:
+    """A status update that needs an answer and offers `choices`, with Peter's last press of one, if any."""
+    update = status(NeedsInput(NeedsKind.QUESTION, "Merge now?"))
+    return replace(
+        update, content=replace(update.content, choices=choices), pane_id=pane_id, choice_attempt=attempt, revision=revision
+    )
+
+
+def pressed(outcome: ChoiceOutcome, label: str = "Merge now", ago: float = 12) -> ChoiceAttempt:
+    return ChoiceAttempt(label=label, attempted_at=NOW - ago, outcome=outcome)
+
+
+def test_a_paper_that_offers_no_choices_has_no_desk_choice() -> None:
+    assert only(statuses=[status(Working())]).desk_choice is None
+    assert only(statuses=[status(Working())]).volatile.choice_outcome_label == ""
+    assert only(prs=[pr()]).desk_choice is None
+    assert only(notes=[note()]).desk_choice is None
+
+
+def test_a_status_update_offers_its_choices_with_the_line_each_one_types() -> None:
+    paper = only(statuses=[offering()])
+    assert paper.desk_choice == DeskChoiceView(
+        caption="Send able-crane one of these",
+        choices=(
+            ChoiceView(label="Merge now", delivery_line=MERGE_NOW_LINE, is_chosen=False),
+            ChoiceView(label="Something else", delivery_line=SOMETHING_ELSE_LINE, is_chosen=False),
+        ),
+        can_choose=True,
+        problem="",
+    )
+    assert paper.volatile.choice_outcome_label == ""
+    # Choices go with any state, and don't move the paper.
+    working = status(Working())
+    working = replace(working, content=replace(working.content, choices=CHOICES), pane_id="w7:pF")
+    assert only(statuses=[working]).desk_choice == paper.desk_choice
+    assert only(statuses=[working]).section == "agents"
+
+
+def test_choices_posted_outside_herdr_cannot_be_pressed_and_the_paper_says_why() -> None:
+    desk_choice = only(statuses=[offering(pane_id=None)]).desk_choice
+    assert desk_choice is not None
+    assert [choice.label for choice in desk_choice.choices] == ["Merge now", "Something else"]
+    assert desk_choice.can_choose is False
+    assert desk_choice.problem == "able-crane posted this outside herdr, so there's no pane to deliver a choice to."
+
+
+def test_a_delivered_choice_is_marked_and_no_other_can_be_pressed() -> None:
+    paper = only(statuses=[offering(attempt=pressed(Delivered()))])
+    assert paper.desk_choice is not None
+    assert [(choice.label, choice.is_chosen) for choice in paper.desk_choice.choices] == [
+        ("Merge now", True), ("Something else", False),
+    ]
+    assert (paper.desk_choice.can_choose, paper.desk_choice.problem) == (False, "")
+    assert paper.volatile.choice_outcome_label == 'You chose "Merge now" · delivered 12s ago'
+    later = only(statuses=[offering(attempt=pressed(Delivered()))], now=NOW + 3 * HOUR)
+    assert later.volatile.choice_outcome_label == 'You chose "Merge now" · delivered 3 hours ago'
+    # Passing time isn't a change to the paper. Choosing is.
+    assert later.fingerprint == paper.fingerprint
+    assert paper.fingerprint != only(statuses=[offering()]).fingerprint
+
+
+@pytest.mark.parametrize(
+    ("outcome", "problem"),
+    [
+        (AgentNotWaiting("working"), "Not delivered: able-crane is busy. Try again when it's waiting."),
+        (
+            AgentNotWaiting("blocked"),
+            "Not delivered: able-crane is asking something in its pane. Answer it there, then try again.",
+        ),
+        (
+            AgentNotWaiting("unknown"),
+            "Not delivered: herdr can't see able-crane waiting for input in its pane. It may have exited.",
+        ),
+        (PaneClosed(), "Not delivered: able-crane's pane is closed."),
+        (DeliveryFailed("herdr didn't answer within 2 seconds"), "Not delivered: herdr didn't answer within 2 seconds."),
+        (
+            NotConfirmed(),
+            "Typed into able-crane's pane, but able-crane hasn't started on it. Look at its pane before you choose again.",
+        ),
+        (
+            Superseded(),
+            'Not delivered: able-crane posted again after it offered "Merge now". These are its choices now.',
+        ),
+    ],
+)
+def test_a_choice_that_was_not_delivered_says_why_and_can_be_pressed_again(outcome: ChoiceOutcome, problem: str) -> None:
+    paper = only(statuses=[offering(attempt=pressed(outcome))])
+    assert paper.desk_choice is not None
+    assert paper.desk_choice.problem == problem
+    assert paper.desk_choice.can_choose is True
+    assert not any(choice.is_chosen for choice in paper.desk_choice.choices)
+    assert paper.volatile.choice_outcome_label == 'Tried "Merge now" 12s ago'
+
+
+def test_a_choice_from_before_the_agent_posted_again_is_reported_on_a_revision_that_offers_none() -> None:
+    paper = only(statuses=[offering(choices=(), attempt=pressed(Superseded()), revision=2)])
+    assert paper.desk_choice == DeskChoiceView(
+        caption="Send able-crane one of these",
+        choices=(),
+        can_choose=True,
+        problem='Not delivered: able-crane posted again after it offered "Merge now".',
+    )
+
+
+def test_an_earlier_revision_does_not_offer_its_choices_but_says_which_one_was_chosen() -> None:
+    latest = only(statuses=[replace(status(Done()), revision=3)])
+    chosen_on = status_at_revision(latest, 3, offering(attempt=pressed(Delivered(), ago=2 * HOUR), revision=2), NOW)
+    assert chosen_on.desk_choice == DeskChoiceView(caption="", choices=(), can_choose=False, problem="")
+    assert chosen_on.volatile.choice_outcome_label == 'You chose "Merge now" · delivered 2 hours ago'
+
+    for not_chosen_on in (offering(revision=1), offering(attempt=pressed(PaneClosed()), revision=1)):
+        paper = status_at_revision(latest, 3, not_chosen_on, NOW)
+        assert (paper.desk_choice, paper.volatile.choice_outcome_label) == (None, "")
+
+
+def test_the_line_that_is_typed_says_where_it_is_from_and_ends_with_the_text_to_send() -> None:
+    key = StatusKey("able-crane", "fix-flaky-auth-test")
+    assert delivery_line(key, Choice("Merge now")) == (
+        '[desk] Peter chose "Merge now" on your status update fix-flaky-auth-test.'
+    )
+    assert delivery_line(key, Choice("Something else", send_text="Stop and wait.")) == (
+        '[desk] Peter chose "Something else" on your status update fix-flaky-auth-test. Stop and wait.'
+    )
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "Merge\nrm -rf ~",  # a newline would enter the line early
+        "Merge\r\nnow",
+        "Merge\x1b[2Jnow",  # an escape sequence
+        "Merge\x03now\x04",  # Ctrl+C, Ctrl+D
+        "Merge\tnow\x7f\x08",  # Tab completes in a shell; Delete and Backspace rub out
+        "Merge\u2028now\u2029",  # Unicode's line and paragraph separators
+        "Merge\u202enow\u200b",  # a right-to-left override and a zero-width space
+    ],
+)
+def test_the_line_is_one_line_of_printable_text_whatever_the_agent_wrote(unsafe: str) -> None:
+    key = StatusKey("able-crane", "fix-auth")
+    for line in (delivery_line(key, Choice(unsafe)), delivery_line(key, Choice("Other", send_text=unsafe))):
+        assert line.isprintable()
+        assert line.startswith("[desk] Peter chose ")
+        assert "  " not in line  # what was taken out leaves one space, not a gap
+    assert delivery_line(key, Choice("Merge\x1b[2J\n now")) == (
+        '[desk] Peter chose "Merge [2J now" on your status update fix-auth.'
     )

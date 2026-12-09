@@ -57,7 +57,15 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     `act` sends any of the six, the `actions` counter also counts note saves
     and looks, and `.actions` is a paper's row of buttons.)
   - A **tab** is the herdr tab an agent posted from. Its **tab name** is what
-    Peter called it there (herdr's word for that is the tab's "label").
+    Peter called it there (herdr's word for that is the tab's "label"). A
+    **pane** is the herdr pane an agent's session runs in, inside a tab.
+  - A **desk choice** is the small menu an agent puts on a status update. A
+    **choice** is one of its options, and its **label** is what its button
+    says. Peter **chooses** by pressing one. The choice is **delivered** when
+    its **delivery line** has been typed into the agent's pane and entered; the
+    **delivery** is the collaborator that does that, through herdr. A
+    **choice attempt** is Peter's latest press on one revision, with its
+    **outcome**. Choosing isn't an action: it can't be undone.
   - **Important** and **urgent** are the two flag levels. "Stale" is only for
     a working agent that hasn't posted in time.
 - **Write each word in full** (`revision`, not `rev`), except known terms and

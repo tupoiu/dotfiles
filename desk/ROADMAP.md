@@ -38,6 +38,7 @@ The smallest desk that's useful every day.
   > You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked.
 
   It takes 24 words to say that nothing is needed and that the agent will merge on approval.
+- Written on 9 December 2026: "What to write" in the [README](README.md)'s section for agents. Nothing in the CLI enforces it.
 - The guidelines should also make it clear what has been dealt with and what hasn't. One idea: colour-code the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
 
 ## Stage 2 - Moving papers, and dossiers
@@ -79,7 +80,7 @@ The smallest desk that's useful every day.
 Peter's response to the memo of ideas from Claude and Codex is recorded, in his words, in [UNIMPLEMENTED-INTENT-memo-response.md](UNIMPLEMENTED-INTENT-memo-response.md). What it adds to this roadmap:
 
 - **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in the [README](README.md).
-- **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation.
+- **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation. Built: see "Desk choices" in the [README](README.md).
 - **Papers as an append-only log.** Each paper shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. Built: see "Revisions" in the [README](README.md).
 - **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state. Built: see "Papers stay still" in the [README](README.md).
 - **An action log for undo and redo**, before or with drag and drop.

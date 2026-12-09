@@ -24,7 +24,7 @@ import pytest
 import uvicorn
 
 from desk.app import create_app
-from desk.domain import PullRequest, StatusKey
+from desk.domain import AgentNotWaiting, Delivered, DeliveryOutcome, PullRequest, StatusKey
 from desk.papers import Rules, UrgencyRule
 from desk.service import Desk
 from desk.store import Store
@@ -46,6 +46,30 @@ class FakePrSource:
         return self.prs
 
 
+class FakeDelivery:
+    """Stands in for herdr: it keeps what it was asked to deliver, and answers with `outcome`.
+
+    While `held` is set it doesn't answer, as a delivery that waits on herdr doesn't: a test
+    clears it to let the delivery finish.
+    """
+
+    def __init__(self) -> None:
+        self.outcome: DeliveryOutcome = Delivered()
+        self.asked: list[tuple[str, str]] = []  # the pane id and the line of each delivery asked for
+        self.held = threading.Event()
+        self._released = threading.Event()
+
+    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
+        self.asked.append((pane_id, line))
+        if self.held.is_set():
+            assert self._released.wait(10), "the test never released the delivery it held"
+        return self.outcome
+
+    def release(self) -> None:
+        self.held.clear()
+        self._released.set()
+
+
 @pytest.fixture(scope="module")
 def browser() -> Iterator[sync_api.Browser]:
     with sync_api.sync_playwright() as p:
@@ -63,12 +87,18 @@ def pr_source() -> FakePrSource:
 
 
 @pytest.fixture
-def desk(tmp_path: Path, pr_source: FakePrSource) -> Desk:
+def delivery() -> FakeDelivery:
+    return FakeDelivery()
+
+
+@pytest.fixture
+def desk(tmp_path: Path, pr_source: FakePrSource, delivery: FakeDelivery) -> Desk:
     rule = UrgencyRule(important_after_seconds=DAY, urgent_after_seconds=2 * DAY)
     seconds = itertools.count(1_000_000)  # a clock that's a second later each time it's read
     return Desk(
         store=Store(tmp_path / "desk.db"),
         pr_source=pr_source,
+        delivery=delivery,
         rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None),
         clock=lambda: float(next(seconds)),
     )
@@ -212,7 +242,7 @@ def test_a_poll_leaves_a_new_note_that_is_not_saved_yet_as_it_is(page: sync_api.
 def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: sync_api.Page, desk: Desk, url: str) -> None:
     desk.post_status(
         "---\nagent: able-crane\ntask: fix-auth\nstate: working\n---\n# Tests in progress\n",
-        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name=None,
+        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name=None, pane_id=None,
     )
 
     def as_before_notes(route: sync_api.Route) -> None:
@@ -241,7 +271,7 @@ PAPER_ID = "status:able-crane/fix-auth"
 def post(desk: Desk, headline: str, lead: str, state: str = "working", task: str = "fix-auth") -> None:
     desk.post_status(
         f"---\nagent: able-crane\ntask: {task}\nstate: {state}\n---\n# {headline}\n\n{lead}\n",
-        fragments={}, attachments={}, expected=StatusKey("able-crane", task), tab_name=None,
+        fragments={}, attachments={}, expected=StatusKey("able-crane", task), tab_name=None, pane_id=None,
     )
 
 
@@ -1090,3 +1120,267 @@ def test_undo_and_redo_fit_in_the_corner_with_the_longest_labels(page: sync_api.
     tablet(page, "Its lead.").get_by_role("button", name="Put away").click()
     expect(confirmation(page)).to_be_visible()
     expect_tidy(confirmation(page), *corner)
+
+
+# --- desk choices ---------------------------------------------------------------
+
+PANE_ID = "w7:pF"
+CHOICES = (
+    "choices:\n  - Merge now\n  - Wait for Jon\n"
+    '  - label: Something else\n    send: "Stop and wait; Peter will come to your pane."'
+)
+MERGE_NOW_LINE = '[desk] Peter chose "Merge now" on your status update fix-auth.'
+BUSY = "Not delivered: able-crane is busy. Try again when it's waiting."
+
+
+def post_choices(
+    desk: Desk, headline: str = "Merge the fix?", choices: str = CHOICES, pane_id: str | None = PANE_ID, lead: str = "The fix is ready."
+) -> None:
+    """Post a status update that needs an answer and offers `choices`, with a TODO list and a section under them."""
+    desk.post_status(
+        f"---\nagent: able-crane\ntask: fix-auth\nstate: {NEEDS_AN_ANSWER}\n{choices}\n---\n"
+        f"# {headline}\n\n{lead}\n\n- [x] Fix it\n- [ ] Merge it\n\n## Details\n\nThe detail of it.\n",
+        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name="desk 1", pane_id=pane_id,
+    )
+
+
+def desk_choice(page: sync_api.Page) -> sync_api.Locator:
+    return status_tablet(page).locator(".desk-choice")
+
+
+def choice(page: sync_api.Page, label: str) -> sync_api.Locator:
+    return desk_choice(page).get_by_role("button", name=label, exact=True)
+
+
+def choice_problem(page: sync_api.Page) -> sync_api.Locator:
+    return desk_choice(page).locator(".choice-problem")
+
+
+def choice_outcome(page: sync_api.Page) -> sync_api.Locator:
+    return desk_choice(page).locator(".choice-outcome")
+
+
+def test_pressing_a_choice_delivers_it_and_the_paper_says_what_was_chosen(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    post(desk, "Other work", "Its first lead.", task="other")
+    page.goto(url)
+    expect(status_tablet(page).get_by_role("group", name="Send able-crane one of these: Merge the fix?")).to_be_visible()
+    expect(desk_choice(page).locator(".choice-caption")).to_have_text("Send able-crane one of these")
+    expect(desk_choice(page).get_by_role("button")).to_have_text(["Merge now", "Wait for Jon", "Something else"])
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_enabled()
+    # Each button says what pressing it types into the agent's pane.
+    expect(choice(page, "Merge now")).to_have_attribute("title", MERGE_NOW_LINE)
+    expect(choice(page, "Something else")).to_have_attribute("title", re.compile(r"fix-auth\. Stop and wait; Peter will come"))
+    expect(choice_problem(page)).to_be_hidden()
+    expect(choice_outcome(page)).to_be_hidden()
+
+    post(desk, "Other work, further on", "Its second lead.", task="other")
+    poll(page)
+    expect_held(page, "Show 1 update")
+
+    choice(page, "Merge now").click()
+
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Merge now" \u00b7 delivered \d+s ago$'))
+    assert delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+    # One choice for each revision: the others can't be pressed, and the one chosen is marked.
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_disabled()
+    expect(desk_choice(page).locator('button[aria-pressed="true"]')).to_have_text(["Merge now"])
+    expect(choice_problem(page)).to_be_hidden()
+    expect(desk_choice(page)).to_be_focused()
+    # It's drawn at once on that paper only: the other paper's change is still held.
+    expect(tablet(page, "Other work")).to_contain_text("Its first lead.")
+    expect_held(page, "Show 1 update")
+    # A choice can't be undone, so it isn't confirmed with an "Undo" and undo has nothing to do.
+    expect(confirmation(page)).to_be_hidden()
+    expect_offers_nothing(undo_button(page), "Nothing to undo")
+
+    # The time it tells keeps up, and a reload shows the same.
+    at_first = choice_outcome(page).inner_text()
+    poll(page)
+    expect(choice_outcome(page)).not_to_have_text(at_first)
+    page.reload()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Merge now" \u00b7 delivered \d+s ago$'))
+    expect(choice(page, "Wait for Jon")).to_be_disabled()
+    assert len(delivery.asked) == 1
+
+
+def test_a_choice_that_is_not_delivered_says_why_and_can_be_pressed_again(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    delivery.outcome = AgentNotWaiting("working")
+    page.goto(url)
+
+    choice(page, "Merge now").click()
+
+    expect(choice_problem(page)).to_have_text(BUSY)
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^Tried "Merge now" \d+s ago$'))
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_enabled()
+    expect(desk_choice(page).locator('button[aria-pressed="true"]')).to_have_count(0)
+    expect(choice(page, "Merge now")).to_be_focused()  # ready to be pressed again
+
+    # The same again: the paper says the same, and can still be pressed.
+    choice(page, "Merge now").click()
+    expect(choice(page, "Merge now")).to_be_enabled()
+    expect(choice_problem(page)).to_have_text(BUSY)
+    assert len(delivery.asked) == 2
+
+    delivery.outcome = Delivered()
+    choice(page, "Wait for Jon").click()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Wait for Jon" \u00b7 delivered \d+s ago$'))
+    expect(choice_problem(page)).to_be_hidden()
+    expect(choice(page, "Merge now")).to_be_disabled()
+    assert [line for _, line in delivery.asked][2] == '[desk] Peter chose "Wait for Jon" on your status update fix-auth.'
+
+
+def test_a_choice_works_from_the_keyboard_and_cannot_be_pressed_twice_while_it_is_delivered(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    delivery.held.set()
+    page.goto(url)
+    # The choices come straight after the paper's corner button in the tab order.
+    status_tablet(page).locator(".tablet-control").focus()
+    page.keyboard.press("Tab")
+    expect(choice(page, "Merge now")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(choice(page, "Wait for Jon")).to_be_focused()
+
+    page.keyboard.press("Enter")
+
+    # While herdr is asked, no choice can be pressed.
+    expect(desk_choice(page)).to_have_class(re.compile("is-sending"))
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_disabled()
+    delivery.release()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Wait for Jon"'))
+    expect(desk_choice(page)).not_to_have_class(re.compile("is-sending"))
+    expect(desk_choice(page)).to_be_focused()
+    assert [line for _, line in delivery.asked] == ['[desk] Peter chose "Wait for Jon" on your status update fix-auth.']
+
+
+def test_choices_posted_outside_herdr_are_drawn_disabled_with_the_reason(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post_choices(desk, pane_id=None)
+    page.goto(url)
+    expect(desk_choice(page).get_by_role("button")).to_have_text(["Merge now", "Wait for Jon", "Something else"])
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_disabled()
+    expect(choice_problem(page)).to_have_text(
+        "able-crane posted this outside herdr, so there's no pane to deliver a choice to."
+    )
+
+
+def test_a_choice_pressed_on_a_paper_that_is_behind_is_not_delivered_and_the_paper_shows_its_choices_now(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    page.goto(url)
+    expect(choice(page, "Merge now")).to_be_enabled()
+    post_choices(desk, headline="Delete the branch?", choices="choices: [Delete the branch, Keep it]")
+    poll(page)
+    expect_held(page, "Show 1 update, 1 needs you")
+    expect(choice(page, "Merge now")).to_be_enabled()  # the paper still shows what it showed
+
+    choice(page, "Merge now").click()
+
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Delete the branch?")
+    expect(desk_choice(page).get_by_role("button")).to_have_text(["Delete the branch", "Keep it"])
+    expect(choice_problem(page)).to_have_text(
+        'Not delivered: able-crane posted again after it offered "Merge now". These are its choices now.'
+    )
+    expect_up_to_date(page)
+    assert delivery.asked == []
+    choice(page, "Keep it").click()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Keep it"'))
+    assert delivery.asked == [(PANE_ID, '[desk] Peter chose "Keep it" on your status update fix-auth.')]
+
+
+def test_an_earlier_revision_shows_what_was_chosen_on_it_and_does_not_offer_its_choices(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    post_choices(desk)
+    desk.choose(PAPER_ID, 1, "Merge now")
+    post(desk, "Merged", "All done.", state="done")
+    page.goto(url)
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Merged")
+    expect(desk_choice(page)).to_have_count(0)
+
+    status_tablet(page).get_by_role("button", name="Go back one revision").click()
+
+    expect(revision_label(page)).to_have_text("r1 of 2")
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Merge the fix?")
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Merge now" \u00b7 delivered \d+s ago$'))
+    expect(desk_choice(page).get_by_role("button")).to_have_count(0)
+    expect(desk_choice(page).locator(".choice-caption")).to_have_count(0)
+
+
+def test_with_a_server_from_before_desk_choices_the_page_draws_the_paper_without_them(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    def as_before_desk_choices(route: sync_api.Route) -> None:
+        response = route.fetch()
+        view = response.json()
+        papers = [paper for section in view.get("sections", []) for paper in section["papers"]] if "sections" in view else [view]
+        for paper in papers:
+            paper.pop("desk_choice", None)
+            paper.get("volatile", {}).pop("choice_outcome_label", None)
+        route.fulfill(response=response, json=view)
+
+    page.route("**/api/**", as_before_desk_choices)
+    post_choices(desk)
+    page.goto(url)
+    expect(status_tablet(page)).to_contain_text("The fix is ready.")
+    expect(status_tablet(page).locator(".paper-note")).to_have_text("Needs your answer: Merge now?")
+    expect(page.locator(".desk-choice")).to_have_count(0)
+    # The rest of the paper works as it did.
+    post_choices(desk, headline="Still waiting", choices="choices: [Yes please]")
+    poll(page)
+    expect_held(page, "Show 1 update, 1 needs you")
+    update_button(page).click()
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Still waiting")
+    expect(status_tablet(page).locator(".freshness-text")).to_have_text(re.compile("^asked "))
+    status_tablet(page).get_by_role("button", name="Go back one revision").click()
+    expect(revision_label(page)).to_have_text("r1 of 2")
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Merge the fix?")
+    expect(page.locator(".desk-choice")).to_have_count(0)
+    status_tablet(page).get_by_role("button", name="Show the latest revision").click()
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(status_tablet(page)).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_the_desk_choice_sits_under_the_lead_and_fits_the_paper(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    # The most a desk choice can hold: six choices, each with the longest label.
+    labels = [(f"{n} " + "a long label " * 5)[:59] + "." for n in range(1, 7)]
+    assert all(len(label) == 60 for label in labels)
+    post_choices(desk, choices="choices:" + "".join(f'\n  - "{label}"' for label in labels))
+    delivery.outcome = AgentNotWaiting("working")
+    page.goto(url)
+    expect(desk_choice(page).get_by_role("button")).to_have_count(6)
+    desk_choice(page).get_by_role("button").first.click()
+    expect(choice_problem(page)).to_have_text(BUSY)
+
+    def box(locator: sync_api.Locator) -> dict[str, float]:
+        found = locator.bounding_box()
+        assert found
+        return found
+
+    paper, menu = box(status_tablet(page)), box(desk_choice(page))
+    lead, todos = box(status_tablet(page).locator(".status-lead")), box(status_tablet(page).locator(".disclosure").first)
+    put_away = box(status_tablet(page).get_by_role("button", name="Put away"))
+    # Under the lead, above the TODO list and well above desk's own controls.
+    assert lead["y"] + lead["height"] <= menu["y"]
+    assert menu["y"] + menu["height"] <= todos["y"] <= put_away["y"]
+    for button in desk_choice(page).get_by_role("button").all():
+        found = box(button)
+        assert found["height"] >= put_away["height"]  # as easy to press as desk's own buttons
+        assert paper["x"] <= found["x"] and found["x"] + found["width"] <= paper["x"] + paper["width"]
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")

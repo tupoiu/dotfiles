@@ -2,7 +2,8 @@
 
 It reads the frontmatter to find the files the document names, and sends
 them with it. The server parses the rest, cleans and stores. Run in a herdr
-pane, it also sends the name of the pane's tab, so Peter can find the agent.
+pane, it also sends the name of the pane's tab, so Peter can find the agent,
+and the pane's id, so desk can deliver a choice of his to it.
 """
 
 from __future__ import annotations
@@ -30,10 +31,11 @@ class PostError(Exception):
     """The post didn't go through. The message is for the agent."""
 
 
-def post(path: Path, base_url: str, send: Send, find_tab_name: FindTabName) -> str:
+def post(path: Path, base_url: str, send: Send, find_tab_name: FindTabName, pane_id: str | None) -> str:
     """Post the document at `path`; return the line to print.
 
     The post goes through without a tab name if `find_tab_name` fails.
+    `pane_id` is the herdr pane the post comes from. None: it isn't from one.
     """
     try:
         markdown = path.read_text()
@@ -63,6 +65,8 @@ def post(path: Path, base_url: str, send: Send, find_tab_name: FindTabName) -> s
         tab_name = None
     if tab_name:
         body["tab_name"] = tab_name
+    if pane_id:
+        body["pane_id"] = pane_id
     url = f"{base_url.rstrip('/')}/api/status/{quote(doc.key.agent)}/{quote(doc.key.task)}"
     status, reply = send(url, body)
     if status != 200:
