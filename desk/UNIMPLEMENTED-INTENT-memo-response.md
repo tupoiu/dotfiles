@@ -90,6 +90,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > One paper I write myself is a good idea, I think. Put it on the roadmap.
 
 - Added to the roadmap. Codex's version was a slip at the top of the desk for "what I'm trying to finish today", with room for a sentence and a link.
+- Built on 9 December 2026 as **notes**: papers Peter writes in markdown, in a "My notes" section across the top of the desk. He can have more than one. See "Notes" in the [README](README.md).
 
 ### 9. Slack: attach messages, or make items for the important ones
 

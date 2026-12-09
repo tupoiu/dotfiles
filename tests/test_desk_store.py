@@ -1,0 +1,128 @@
+"""desk: the storage layer's migrations, against databases in a temporary folder."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from desk import store as store_module
+from desk.domain import Note, PaperPrefs, Working
+from desk.store import Store
+
+# The schema desk had before it kept a version: what `CREATE TABLE IF NOT EXISTS` had made by 9 December 2026.
+SCHEMA_BEFORE_MIGRATIONS = """
+CREATE TABLE status_revisions (
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    posted_at REAL NOT NULL,
+    changed_at REAL NOT NULL,
+    state_since REAL NOT NULL,
+    content TEXT NOT NULL,
+    raw_markdown TEXT NOT NULL,
+    tab_name TEXT,
+    PRIMARY KEY (agent, task, revision)
+);
+CREATE TABLE attachments (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    data BLOB NOT NULL
+);
+CREATE TABLE paper_prefs (
+    paper_id TEXT PRIMARY KEY,
+    minimised INTEGER,
+    muted_until REAL,
+    put_away_at REAL
+);
+CREATE TABLE pr_snapshot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    prs TEXT NOT NULL,
+    fetched_at REAL,
+    error TEXT
+);
+"""
+STATUS_CONTENT = {
+    "agent": "able-crane", "task": "fix-auth", "state": {"kind": "working"},
+    "headline": "Tests in progress", "headline_html": "Tests in progress", "lead_html": "<p>Lead.</p>",
+    "todos": [], "blocks": [], "links": [],
+}
+
+
+def user_version(path: Path) -> int:
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def table_names(path: Path) -> set[str]:
+    with closing(sqlite3.connect(path)) as db:
+        return {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA_BEFORE_MIGRATIONS)
+        db.execute(
+            "INSERT INTO status_revisions VALUES ('able-crane', 'fix-auth', 3, 100.0, 90.0, 80.0, ?, '# raw', 'desk 1')",
+            (json.dumps(STATUS_CONTENT),),
+        )
+        db.execute("INSERT INTO paper_prefs VALUES ('status:able-crane/fix-auth', 1, NULL, NULL)")
+    assert user_version(path) == 0
+
+    store = Store(path)
+
+    assert user_version(path) == len(store_module._MIGRATIONS)
+    (update,) = store.latest_statuses()
+    assert (update.key.paper_id, update.revision, update.tab_name) == ("status:able-crane/fix-auth", 3, "desk 1")
+    assert (update.content.state, update.content.headline, update.posted_at) == (Working(), "Tests in progress", 100.0)
+    assert store.all_prefs() == {"status:able-crane/fix-auth": PaperPrefs(minimised=True)}
+    # What migration 2 added works on it.
+    note = Note(id="n1", revision=1, text="# Today", written_at=200.0, created_at=200.0)
+    store.save_note(note)
+    assert store.latest_notes() == [note]
+
+    migrated = path.read_bytes()
+    Store(path)
+    assert path.read_bytes() == migrated  # opening it again writes nothing
+
+
+def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
+    path = tmp_path / "state" / "desk.db"
+    store = Store(path)
+    assert user_version(path) == len(store_module._MIGRATIONS) >= 2
+    assert table_names(path) == {"status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions"}
+    assert store.latest_statuses() == [] and store.latest_notes() == []
+
+
+def test_a_migration_that_fails_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "desk.db"
+    Store(path)
+    before = user_version(path)
+    broken = "CREATE TABLE half_made (id INTEGER); CREATE TABLE note_revisions (id INTEGER);"  # the second exists
+    monkeypatch.setattr(store_module, "_MIGRATIONS", (*store_module._MIGRATIONS, broken))
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        Store(path)
+    assert user_version(path) == before
+    assert "half_made" not in table_names(path)
+
+
+def test_saving_a_note_again_adds_a_revision_and_the_first_is_kept(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    store.save_note(Note(id="n1", revision=1, text="# Today", written_at=100.0, created_at=100.0))
+    store.save_note(Note(id="n1", revision=2, text="# Today\n\nMore.", written_at=160.0, created_at=100.0))
+    store.save_note(Note(id="n2", revision=1, text="Other", written_at=130.0, created_at=130.0))
+
+    assert store.latest_note("n1") == Note(id="n1", revision=2, text="# Today\n\nMore.", written_at=160.0, created_at=100.0)
+    assert store.latest_note("nope") is None
+    assert sorted(note.id for note in store.latest_notes()) == ["n1", "n2"]
+    with closing(sqlite3.connect(path)) as db:
+        rows = db.execute("SELECT revision, text, written_at FROM note_revisions WHERE note_id = 'n1' ORDER BY revision")
+        assert rows.fetchall() == [(1, "# Today", 100.0), (2, "# Today\n\nMore.", 160.0)]
+    with pytest.raises(sqlite3.IntegrityError):  # a revision is never written over
+        store.save_note(Note(id="n1", revision=2, text="Overwrite", written_at=170.0, created_at=100.0))

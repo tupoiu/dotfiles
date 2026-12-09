@@ -19,6 +19,7 @@ from .domain import (
     Link,
     NeedsInput,
     NeedsKind,
+    Note,
     PaperPrefs,
     PrSnapshot,
     PullRequest,
@@ -30,7 +31,13 @@ from .domain import (
     Working,
 )
 
-_SCHEMA = """
+# The database's schema, as the scripts that built it up, oldest first. A database
+# has had the first `PRAGMA user_version` of them. To change the schema, add a
+# script to the end; a script that a database may have had is never edited.
+_MIGRATIONS: tuple[str, ...] = (
+    # 1: the tables desk had before it kept a version. `IF NOT EXISTS`, because
+    # a database from then has them already and is still at version 0.
+    """
 CREATE TABLE IF NOT EXISTS status_revisions (
     agent TEXT NOT NULL,
     task TEXT NOT NULL,
@@ -61,7 +68,18 @@ CREATE TABLE IF NOT EXISTS pr_snapshot (
     fetched_at REAL,
     error TEXT
 );
-"""
+""",
+    # 2: notes. A save adds a row and never changes one.
+    """
+CREATE TABLE note_revisions (
+    note_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    written_at REAL NOT NULL,
+    text TEXT NOT NULL,          -- markdown, as Peter typed it
+    PRIMARY KEY (note_id, revision)
+);
+""",
+)
 
 _LATEST = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name FROM status_revisions r
@@ -69,13 +87,19 @@ JOIN (SELECT agent, task, MAX(revision) AS revision FROM status_revisions GROUP 
   ON r.agent = latest.agent AND r.task = latest.task AND r.revision = latest.revision
 """
 
+_LATEST_NOTES = """
+SELECT r.note_id, r.revision, r.text, r.written_at, first.written_at AS created_at FROM note_revisions r
+JOIN (SELECT note_id, MAX(revision) AS revision FROM note_revisions GROUP BY note_id) latest
+  ON r.note_id = latest.note_id AND r.revision = latest.revision
+JOIN note_revisions first ON first.note_id = r.note_id AND first.revision = 1
+"""
+
 
 class Store:
     def __init__(self, path: Path) -> None:
         self._path = path
         path.parent.mkdir(parents=True, exist_ok=True)
-        with self._db() as db:
-            db.executescript(_SCHEMA)
+        _migrate(path)
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -115,6 +139,25 @@ class Store:
                     raw_markdown,
                     update.tab_name,
                 ),
+            )
+
+    # --- notes ----------------------------------------------------------------
+
+    def latest_notes(self) -> list[Note]:
+        with self._db() as db:
+            return [_note(row) for row in db.execute(_LATEST_NOTES)]
+
+    def latest_note(self, note_id: str) -> Note | None:
+        with self._db() as db:
+            row = db.execute(_LATEST_NOTES + " WHERE r.note_id = ?", (note_id,)).fetchone()
+        return _note(row) if row else None
+
+    def save_note(self, note: Note) -> None:
+        """Add the note's revision. The ones before it stay as they are."""
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO note_revisions (note_id, revision, written_at, text) VALUES (?, ?, ?, ?)",
+                (note.id, note.revision, note.written_at, note.text),
             )
 
     # --- attachments ----------------------------------------------------------
@@ -170,6 +213,27 @@ class Store:
                 "INSERT OR REPLACE INTO pr_snapshot VALUES (1, ?, ?, ?)",
                 (json.dumps([asdict(pr) for pr in snapshot.prs]), snapshot.fetched_at, snapshot.error),
             )
+
+
+def _migrate(path: Path) -> None:
+    """Run the migration scripts the database hasn't had, each in a transaction of its own."""
+    # Autocommit, so the BEGIN and COMMIT in each script are the only ones.
+    db = sqlite3.connect(path, isolation_level=None)
+    try:
+        (version,) = db.execute("PRAGMA user_version").fetchone()
+        for new_version in range(version + 1, len(_MIGRATIONS) + 1):
+            # If a statement fails, the script stops before its COMMIT, and closing
+            # the connection rolls back: the schema and the version are as they were.
+            db.executescript(
+                f"BEGIN;\n{_MIGRATIONS[new_version - 1]}\nPRAGMA user_version = {new_version};\nCOMMIT;"
+            )
+    finally:
+        db.close()
+
+
+def _note(row: tuple[str, int, str, float, float]) -> Note:
+    note_id, revision, text, written_at, created_at = row
+    return Note(id=note_id, revision=revision, text=text, written_at=written_at, created_at=created_at)
 
 
 def _state_to_json(state: AgentState) -> dict[str, Any]:

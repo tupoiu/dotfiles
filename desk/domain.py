@@ -116,6 +116,37 @@ class StatusUpdate:
 
 
 @dataclass(frozen=True)
+class Note:
+    """A paper Peter wrote himself, at its latest revision.
+
+    A note is never overwritten: saving it again adds a revision.
+    """
+
+    id: str
+    revision: int
+    text: str  # markdown, as Peter typed it
+    written_at: float  # when this revision was saved
+    created_at: float  # when the first revision was saved
+
+    @property
+    def paper_id(self) -> str:
+        return note_paper_id(self.id)
+
+
+def note_paper_id(note_id: str) -> str:
+    return f"note:{note_id}"
+
+
+@dataclass(frozen=True)
+class NoteContent:
+    """What a note's text says, parsed and cleaned."""
+
+    title: str  # the first line as written, for labels
+    title_html: str  # one line, already clean
+    body_html: str  # the rest, already clean; may be empty
+
+
+@dataclass(frozen=True)
 class PullRequest:
     repo: str  # owner/name
     number: int

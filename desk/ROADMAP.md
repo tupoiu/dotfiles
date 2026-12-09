@@ -78,7 +78,7 @@ The smallest desk that's useful every day.
 
 Peter's response to the memo of ideas from Claude and Codex is recorded, in his words, in [UNIMPLEMENTED-INTENT-memo-response.md](UNIMPLEMENTED-INTENT-memo-response.md). What it adds to this roadmap:
 
-- **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today.
+- **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in the [README](README.md).
 - **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation.
 - **Papers as an append-only log.** Each paper shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background.
 - **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state.

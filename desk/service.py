@@ -8,14 +8,26 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import secrets
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from . import papers, statusdoc
+from . import notedoc, papers, statusdoc
 from .cleanhtml import ATTACHMENT_PREFIX
-from .domain import AgentState, Attachment, NeedsInput, PaperPrefs, PrSnapshot, PullRequest, StatusKey, StatusUpdate
+from .domain import (
+    AgentState,
+    Attachment,
+    NeedsInput,
+    Note,
+    PaperPrefs,
+    PrSnapshot,
+    PullRequest,
+    StatusKey,
+    StatusUpdate,
+    note_paper_id,
+)
 from .papers import DeskView, PaperPlace, PaperView, Rules
 from .prsource import PrSourceError
 from .store import Store
@@ -50,12 +62,13 @@ class Desk:
         self._pr_source = pr_source
         self._rules = rules
         self._clock = clock
-        # Two posts for one key must not pick the same revision number.
+        # Two posts for one key, or two saves of one note, must not pick the same revision number.
         self._posting = threading.Lock()
 
     def view(self) -> DeskView:
         return papers.build_view(
             self._store.latest_statuses(),
+            [(note, notedoc.parse(note.text)) for note in self._store.latest_notes()],
             self._store.pr_snapshot(),
             self._store.all_prefs(),
             self._rules,
@@ -107,6 +120,26 @@ class Desk:
 
     def attachment(self, attachment_id: str) -> Attachment | None:
         return self._store.attachment(attachment_id)
+
+    # --- notes ----------------------------------------------------------------
+
+    def write_note(self, text: str) -> None:
+        """Put a new note on the desk. Raises NoteError if the text can't be a note."""
+        notedoc.check(text)
+        now = self._clock()
+        self._store.save_note(Note(id=secrets.token_hex(8), revision=1, text=text, written_at=now, created_at=now))
+
+    def rewrite_note(self, note_id: str, text: str) -> None:
+        """Save a note that's on the desk again, as its next revision. The earlier ones are kept."""
+        with self._posting:
+            previous = self._store.latest_note(note_id)
+            if previous is None:
+                raise UnknownPaper(note_paper_id(note_id))
+            self._paper_on_desk(self.view(), previous.paper_id)
+            notedoc.check(text)
+            if text == previous.text:
+                return  # nothing was written, so there's no revision to add
+            self._store.save_note(replace(previous, revision=previous.revision + 1, text=text, written_at=self._clock()))
 
     # --- pull requests --------------------------------------------------------
 

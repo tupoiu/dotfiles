@@ -30,15 +30,19 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
   `..._for` are durations in seconds.
 - **Use one word for one item.** Do not make a second word for an item that
   has a name. desk's vocabulary:
-  - A **paper** is anything on the desk: a pull request or a status update.
-    "Tablet" is only the paper's element on the page.
+  - A **paper** is anything on the desk: a pull request, a status update or a
+    note. "Tablet" is only the paper's element on the page.
+  - A **note** is a paper Peter writes himself. Its **text** is the markdown
+    as he typed it. (`note_html`, `wait_note` and `.paper-note` are older than
+    notes and aren't about them: they're the one line under a paper's title.)
   - A **status update** is what an agent posts. Its **key** (`StatusKey`) is
     the agent and task that name it.
   - A **placeholder** is the name inside `{{...}}` in a status document. The
     document format and its error messages call it a "key"; the code doesn't,
     because `key` already means the `StatusKey`.
   - **Muted** means off the desk until a time. **Put away** means off the desk
-    until the paper changes. **Minimised** means contracted to one line.
+    until the paper changes (a note: until Peter takes it out). **Minimised**
+    means contracted to one line.
   - A paper's **place** is where it is: on the desk, muted or put away.
   - A **tab** is the herdr tab an agent posted from. Its **tab name** is what
     Peter called it there (herdr's word for that is the tab's "label").

@@ -10,6 +10,8 @@ from desk.domain import (
     Failed,
     NeedsInput,
     NeedsKind,
+    Note,
+    NoteContent,
     PaperPrefs,
     PrSnapshot,
     PullRequest,
@@ -20,7 +22,7 @@ from desk.domain import (
     Waiting,
     Working,
 )
-from desk.papers import PaperView, Rules, UrgencyRule, build_view
+from desk.papers import DeskView, EditableNote, PaperView, Rules, UrgencyRule, build_view
 
 NOW = 1_000_000.0
 HOUR = 3600.0
@@ -74,14 +76,29 @@ def pr(number: int = 412, mine: bool = False, ready_ago: float = 3 * HOUR, updat
     )
 
 
-def view(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW):
-    return build_view(list(statuses), PrSnapshot(prs=tuple(prs), fetched_at=NOW), prefs or {}, rules, now)
+def note(
+    note_id: str = "n1", title: str = "Today", written_ago: float = 5 * 60, created_ago: float = HOUR
+) -> tuple[Note, NoteContent]:
+    text = f"# {title}\n\nShip **notes**."
+    return (
+        Note(id=note_id, revision=2, text=text, written_at=NOW - written_ago, created_at=NOW - created_ago),
+        NoteContent(title=title, title_html=title, body_html="<p>Ship <strong>notes</strong>.</p>"),
+    )
 
 
-def only(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW) -> PaperView:
-    papers = [p for s in view(statuses, prs, prefs, rules, now).sections for p in s.papers]
+def view(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> DeskView:
+    return build_view(list(statuses), list(notes), PrSnapshot(prs=tuple(prs), fetched_at=NOW), prefs or {}, rules, now)
+
+
+def only(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> PaperView:
+    papers = [p for s in view(statuses, prs, prefs, rules, now, notes).sections for p in s.papers]
     assert len(papers) == 1
     return papers[0]
+
+
+def papers_in(desk: DeskView, section_id: str) -> tuple[PaperView, ...]:
+    (section,) = [s for s in desk.sections if s.id == section_id]
+    return section.papers
 
 
 MUTE_IDS = [["1h", "2h", "6h", "12h"], ["1d", "2d", "3d", "5d", "7d", "14d"]]
@@ -181,13 +198,13 @@ def test_a_muted_paper_leaves_the_desk_until_the_mute_ends() -> None:
     assert [(m.id, m.label) for m in muted.muted] == [("pr:acme/widgets#412", "back in 52 min")]
     assert muted.count_label == "0 papers on the desk, 1 muted"
     back = view(prs=[pr()], prefs=prefs, now=NOW + 53 * 60)
-    assert len(back.sections[1].papers) == 1 and back.muted == ()
+    assert len(papers_in(back, "reviews")) == 1 and back.muted == ()
 
 
 def test_a_paper_put_away_comes_back_when_it_changes() -> None:
     prefs = {"status:able-crane/t": PaperPrefs(put_away_at=NOW - 10)}
-    assert view(statuses=[status(Done(), posted_ago=40)], prefs=prefs).sections[2].papers == ()
-    assert len(view(statuses=[status(Done(), posted_ago=5)], prefs=prefs).sections[2].papers) == 1
+    assert papers_in(view(statuses=[status(Done(), posted_ago=40)], prefs=prefs), "agents") == ()
+    assert len(papers_in(view(statuses=[status(Done(), posted_ago=5)], prefs=prefs), "agents")) == 1
 
 
 def test_the_fingerprint_ignores_passing_time_but_not_real_changes() -> None:
@@ -205,13 +222,61 @@ def test_urgent_papers_come_first_and_needs_me_is_counted_in_the_tab() -> None:
         statuses=[status(NeedsInput(NeedsKind.QUESTION, "?"), posted_ago=60)],
         prs=[pr(412, ready_ago=3 * DAY), pr(418, ready_ago=DAY + HOUR), pr(420, ready_ago=HOUR)],
     )
-    assert [p.kind_label for p in desk.sections[0].papers] == ["PR #412", "Status update"]
-    assert [p.kind_label for p in desk.sections[1].papers] == ["PR #418", "PR #420"]
+    assert [p.kind_label for p in papers_in(desk, "needs_me")] == ["PR #412", "Status update"]
+    assert [p.kind_label for p in papers_in(desk, "reviews")] == ["PR #418", "PR #420"]
     assert desk.tab_title == "(2) Desk"
 
 
 def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW - 14 * 60, error="gh timed out after 20s")
-    desk = build_view([], snapshot, {}, RULES, NOW)
+    desk = build_view([], [], snapshot, {}, RULES, NOW)
     assert desk.notices == ("GitHub: gh timed out after 20s. PRs were last fetched 14 min ago.",)
-    assert len(desk.sections[1].papers) == 1
+    assert len(papers_in(desk, "reviews")) == 1
+
+
+def test_my_notes_is_the_first_section_and_the_others_are_as_they_were() -> None:
+    assert [(s.id, s.title) for s in view().sections] == [
+        ("my_notes", "My notes"), ("needs_me", "Needs me"), ("reviews", "Reviews"), ("agents", "Agents at work"),
+    ]
+
+
+def test_a_note_is_an_open_paper_by_me_in_my_notes_that_can_be_edited() -> None:
+    paper = only(notes=[note()])
+    assert (paper.id, paper.kind, paper.section) == ("note:n1", "note", "my_notes")
+    assert (paper.kind_label, paper.ownership, paper.ownership_label) == ("Note", "mine", "By me")
+    assert (paper.title, paper.title_html, paper.lead_html) == ("Today", "Today", "<p>Ship <strong>notes</strong>.</p>")
+    assert paper.editable_note == EditableNote(note_id="n1", text="# Today\n\nShip **notes**.")
+    assert (paper.volatile.freshness, paper.volatile.freshness_tone, paper.volatile.age) == ("written 5 min ago", "idle", "5m")
+    assert (paper.source_label, paper.agent_label) == ("", "")  # nobody's name on Peter's own paper
+
+
+def test_a_note_can_be_minimised_and_put_away_but_not_muted_and_is_never_urgent() -> None:
+    paper = only(notes=[note(written_ago=30 * DAY)])
+    assert (paper.minimised, paper.can_minimise, paper.can_put_away, paper.mute_groups) == (False, True, True, ())
+    assert (paper.flag, paper.tone) == (None, "")
+    assert only(notes=[note()], prefs={"note:n1": PaperPrefs(minimised=True)}).minimised is True
+
+
+def test_only_a_note_can_be_edited() -> None:
+    assert only(statuses=[status(Working())]).editable_note is None
+    assert only(prs=[pr(mine=True)]).editable_note is None
+
+
+def test_a_note_put_away_stays_away_until_it_is_taken_out() -> None:
+    away = view(notes=[note(written_ago=40)], prefs={"note:n1": PaperPrefs(put_away_at=NOW - 10)}, now=NOW + 30 * DAY)
+    assert papers_in(away, "my_notes") == ()
+    assert [(p.id, p.title, p.label) for p in away.put_away] == [("note:n1", "Today", "until you take it out")]
+    assert away.count_label == "0 papers on the desk, 1 put away"
+
+
+def test_notes_are_in_the_order_they_were_first_written_newest_first() -> None:
+    older_but_just_edited = note("old", "Old", written_ago=10, created_ago=DAY)
+    newer = note("new", "New", written_ago=HOUR, created_ago=HOUR)
+    assert [p.title for p in papers_in(view(notes=[older_but_just_edited, newer]), "my_notes")] == ["New", "Old"]
+
+
+def test_a_notes_fingerprint_changes_with_its_text() -> None:
+    first, content = note()
+    assert only(notes=[(first, content)]).fingerprint == only(notes=[(first, content)], now=NOW + 60).fingerprint
+    rewritten = replace(first, text="# Today\n\nShip notes and migrations.")
+    assert only(notes=[(rewritten, content)]).fingerprint != only(notes=[(first, content)]).fingerprint

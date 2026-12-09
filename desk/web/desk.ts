@@ -6,9 +6,10 @@ type Flag = { level: "important" | "urgent"; label: string };
 type Volatile = { age: string; wait_note: string; freshness: string; freshness_tone: "live" | "stale" | "idle" };
 type MuteOption = { id: string; label: string; short_label: string };
 type MuteGroup = { label: string; options: MuteOption[]; default_option_id: string };
+type EditableNote = { note_id: string; text: string };
 type Paper = {
   id: string;
-  kind: "pr" | "status";
+  kind: "pr" | "status" | "note";
   section: string;
   ownership: "mine" | "theirs";
   ownership_label: string;
@@ -29,6 +30,8 @@ type Paper = {
   can_minimise: boolean;
   mute_groups: MuteGroup[];
   can_put_away: boolean;
+  // Missing when the server is older than notes.
+  editable_note?: EditableNote | null;
   volatile: Volatile;
   fingerprint: string;
 };
@@ -45,6 +48,9 @@ type DeskView = {
 
 const POLL_MS = 5000;
 const SVG_NS = "http://www.w3.org/2000/svg";
+const KIND_ICON: Record<Paper["kind"], string> = { pr: "pr-icon", status: "status-icon", note: "note-icon" };
+// The section that holds Peter's notes, and so the "Write a note" button.
+const NOTES_SECTION_ID = "my_notes";
 
 // The tablets on the page, so a poll rebuilds only the ones whose fingerprint changed.
 const built = new Map<string, { fingerprint: string; minimised: boolean; el: HTMLElement }>();
@@ -155,6 +161,129 @@ function muteControl(paper: Paper, group: MuteGroup): HTMLElement | null {
   return control;
 }
 
+/**
+ * The form a note is written in: its markdown in a textarea, with "Save" and "Cancel".
+ * Ctrl+Enter (or Cmd+Enter) saves and Escape cancels. `save` answers whether the text was saved.
+ * If it wasn't, the form stays as it is, so nothing typed is lost.
+ */
+function noteEditor(
+  text: string,
+  label: string,
+  save: (text: string) => Promise<boolean>,
+  close: () => void,
+): HTMLElement {
+  const textarea = el("textarea", "note-text");
+  textarea.value = text;
+  textarea.rows = 6;
+  textarea.placeholder = "The first line is the title. Markdown works.";
+  textarea.setAttribute("aria-label", label);
+  const problem = el("p", "note-problem");
+  problem.setAttribute("role", "alert");
+  const saveButton = button("Save", () => void submit());
+  saveButton.className = "primary";
+  const cancelButton = button("Cancel", cancel);
+  let saving = false;
+
+  function updateSaveButton(): void {
+    saveButton.disabled = saving || !textarea.value.trim();
+  }
+
+  async function submit(): Promise<void> {
+    if (saveButton.disabled) return;
+    saving = true;
+    updateSaveButton();
+    const saved = await save(textarea.value);
+    saving = false;
+    updateSaveButton();
+    problem.textContent = saved ? "" : (failure?.message ?? "");
+  }
+
+  function cancel(): void {
+    // Escape is easy to press by habit: ask before throwing away something typed.
+    if (textarea.value !== text && !confirm("Discard what you've typed?")) {
+      textarea.focus();
+      return;
+    }
+    close();
+  }
+
+  textarea.addEventListener("input", updateSaveButton);
+  const editor = el("div", "note-editor");
+  editor.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void submit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+    }
+  });
+  const buttons = el("div", "actions");
+  buttons.append(saveButton, cancelButton, el("span", "note-hint", "Ctrl+Enter saves \u00b7 Esc cancels"));
+  editor.append(textarea, problem, buttons);
+  updateSaveButton();
+  return editor;
+}
+
+/** Swap an open note's text for the form to edit it in. render() leaves the tablet alone until the form closes. */
+function editNote(tablet: HTMLElement, paper: Paper, note: EditableNote): void {
+  const focusEditButton = () => built.get(paper.id)?.el.querySelector<HTMLElement>(".edit-note")?.focus();
+  const close = () => {
+    editor.remove();
+    tablet.classList.remove("is-editing");
+  };
+  const editor = noteEditor(
+    note.text,
+    `Edit: ${paper.title}`,
+    async (text) => {
+      const view = await send("PUT", `/api/notes/${encodeURIComponent(note.note_id)}`, { text });
+      if (!view) return false;
+      close();
+      render(view);
+      focusEditButton();
+      return true;
+    },
+    () => {
+      close();
+      focusEditButton();
+    },
+  );
+  tablet.classList.add("is-editing");
+  tablet.querySelector(":scope > .paper-body")?.prepend(editor);
+  editor.querySelector("textarea")?.focus();
+}
+
+/** A new note that isn't stored yet: a tablet that holds only the form. Saving makes it a paper; cancelling discards it. */
+function buildNewNote(writeButton: HTMLElement): HTMLElement {
+  const tablet = el("article", "tablet new-note is-open is-editing");
+  const summary = el("header", "tablet-summary");
+  const kind = el("span", "kind");
+  kind.append(icon(KIND_ICON.note), el("span", "kind-label", "New note"));
+  summary.append(kind, el("span", "chip mine", "By me"));
+  const body = el("div", "paper-body");
+  body.append(
+    noteEditor(
+      "",
+      "New note",
+      async (text) => {
+        const view = await send("POST", "/api/notes", { text });
+        if (!view) return false;
+        tablet.remove();
+        render(view);
+        writeButton.focus();
+        return true;
+      },
+      () => {
+        tablet.remove();
+        writeButton.focus();
+      },
+    ),
+  );
+  tablet.append(summary, body);
+  return tablet;
+}
+
 function tiltClass(id: string): string {
   let sum = 0;
   for (const char of id) sum = (sum * 31 + char.charCodeAt(0)) % 997;
@@ -170,7 +299,7 @@ function buildPaper(paper: Paper): HTMLElement {
 
   const summary = el("header", "tablet-summary");
   const kind = el("span", "kind");
-  kind.append(icon(paper.kind === "pr" ? "pr-icon" : "status-icon"), el("span", "kind-label", paper.kind_label));
+  kind.append(icon(KIND_ICON[paper.kind]), el("span", "kind-label", paper.kind_label));
   const control = el("button", "tablet-control");
   control.type = "button";
   control.setAttribute("aria-label", open ? `Contract: ${paper.title}` : `Expand: ${paper.title}`);
@@ -223,8 +352,15 @@ function buildPaper(paper: Paper): HTMLElement {
     }
     body.append(links);
   }
-  if (paper.mute_groups.length || paper.can_put_away) {
+  const note = paper.editable_note;
+  if (paper.mute_groups.length || paper.can_put_away || note) {
     const actions = el("div", "actions");
+    if (note) {
+      const edit = button("Edit", () => editNote(tablet, paper, note));
+      edit.className = "edit-note";
+      edit.setAttribute("aria-label", `Edit: ${paper.title}`);
+      actions.append(edit);
+    }
     for (const group of paper.mute_groups) {
       const control = muteControl(paper, group);
       if (control) actions.append(control);
@@ -280,14 +416,38 @@ function offDeskPaper(paper: OffDeskPaper, way: string, action: string): HTMLEle
   return node;
 }
 
+/** Make `nodes` the children of `parent`. A node that's already in place isn't touched, so it keeps its focus and selection. */
+function setChildren(parent: HTMLElement, nodes: Node[]): void {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] ?? null);
+  });
+}
+
+/** The section's element, made on first use. Its first child is its heading; render() fills in the rest. */
 function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
-  const existing = surface.querySelector<HTMLElement>(`[data-section="${section.id}"]`);
+  const existing = surface.querySelector<HTMLElement>(`:scope > [data-section="${section.id}"]`);
   if (existing) return existing;
-  // The agents' section is the wide one, drawn as a desk blotter.
-  const area = el("section", section.id === "agents" ? "area blotter" : "area inlay");
+  // The agents' section is the wide one, drawn as a desk blotter. Notes go across the top of the desk.
+  const look = section.id === "agents" ? "blotter" : section.id === NOTES_SECTION_ID ? "inlay notes-area" : "inlay";
+  const area = el("section", `area ${look}`);
   area.dataset.section = section.id;
-  area.append(el("h2", "area-title", section.title));
-  surface.append(area);
+  const title = el("h2", "area-title", section.title);
+  if (section.id !== NOTES_SECTION_ID) {
+    area.append(title);
+    return area;
+  }
+  const heading = el("header", "area-heading");
+  const write = button("Write a note", () => {
+    // One new note at a time: asking again goes back to the one that's open.
+    const newNote = area.querySelector<HTMLElement>(":scope > .new-note") ?? buildNewNote(write);
+    if (!newNote.isConnected) heading.after(newNote);
+    newNote.querySelector("textarea")?.focus();
+  });
+  write.className = "write-note";
+  heading.append(title, write);
+  area.append(heading);
   return area;
 }
 
@@ -304,12 +464,14 @@ function render(view: DeskView): void {
 
   const surface = byId("surface");
   const seen = new Set<string>();
-  for (const section of view.sections) {
+  const areas = view.sections.map((section) => {
     const area = sectionElement(surface, section);
     const wanted = section.papers.map((paper) => {
       seen.add(paper.id);
       let entry = built.get(paper.id);
-      if (!entry || entry.fingerprint !== paper.fingerprint) {
+      // A tablet that's being edited is left as it is until the editing ends, so nothing typed is lost.
+      const editing = entry !== undefined && entry.el.classList.contains("is-editing");
+      if (!entry || (entry.fingerprint !== paper.fingerprint && !editing)) {
         const tablet = buildPaper(paper);
         // Mark a paper that's new or says something new, but not one Peter just expanded or contracted.
         const toggled = entry !== undefined && entry.minimised !== paper.minimised;
@@ -320,15 +482,24 @@ function render(view: DeskView): void {
       updateVolatile(entry.el, paper.volatile);
       return entry.el;
     });
-    const shown = [...area.querySelectorAll<HTMLElement>(":scope > .tablet")];
-    const unchanged = shown.length === wanted.length && shown.every((node, i) => node === wanted[i]);
-    // Re-inserting a node drops any text selection inside it, so only do it on a real change.
-    if (!unchanged || !area.querySelector(":scope > .tablet, :scope > .empty")) {
-      const title = area.querySelector(":scope > .area-title");
-      area.replaceChildren(...(title ? [title] : []), ...(wanted.length ? wanted : [el("p", "empty", "Nothing here.")]));
-    }
+    // The same goes for a tablet being edited that the view doesn't list: a new note that isn't
+    // saved yet, or a note that was put away in another window while Peter typed in this one.
+    const unlisted = [...area.querySelectorAll<HTMLElement>(":scope > .tablet.is-editing")].filter(
+      (tablet) => !wanted.includes(tablet),
+    );
+    const tablets = [...unlisted, ...wanted];
+    // The notes section has its "Write a note" button, so it doesn't say that it's empty.
+    const empty =
+      section.id === NOTES_SECTION_ID ? [] : [area.querySelector(":scope > .empty") ?? el("p", "empty", "Nothing here.")];
+    const heading = area.firstElementChild;
+    setChildren(area, [...(heading ? [heading] : []), ...(tablets.length ? tablets : empty)]);
+    return area;
+  });
+  // In the view's order, so a section the server starts sending later takes its place among the others.
+  setChildren(surface, areas);
+  for (const [id, entry] of built) {
+    if (!seen.has(id) && !entry.el.classList.contains("is-editing")) built.delete(id);
   }
-  for (const id of built.keys()) if (!seen.has(id)) built.delete(id);
 
   if (firstRender) {
     firstRender = false;
@@ -413,28 +584,35 @@ async function refresh(): Promise<void> {
   if (startedAfter === actions) render(view);
 }
 
-async function act(action: string, body: Record<string, unknown>): Promise<void> {
+/** Send something Peter did. The answer is the desk as it is afterwards, or null if it failed: the page then says why. */
+async function send(method: "POST" | "PUT", url: string, body: Record<string, unknown>): Promise<DeskView | null> {
   actions += 1;
   let response: Response;
   let reply: DeskView | { error?: string };
   try {
-    response = await fetch(`/api/papers/${action}`, {
-      method: "POST",
+    response = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     reply = (await response.json()) as DeskView | { error?: string };
   } catch {
     showFailure("Can't reach desk's server, so that wasn't saved.");
-    return;
+    return null;
   }
   actions += 1;
   if (!response.ok) {
     showFailure(("error" in reply && reply.error) || `That didn't work (HTTP ${response.status}).`);
-    return;
+    return null;
   }
   failure = null;
-  render(reply as DeskView);
+  return reply as DeskView;
+}
+
+/** Do one of the paper actions (mute, minimise, put away...) and draw the desk as it is afterwards. */
+async function act(action: string, body: Record<string, unknown>): Promise<void> {
+  const view = await send("POST", `/api/papers/${action}`, body);
+  if (view) render(view);
 }
 
 // The control sits beside <main>, not in it, so it keeps its own size while the desk's changes.

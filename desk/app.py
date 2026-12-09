@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .cleanhtml import ATTACHMENT_PREFIX
 from .domain import StatusKey
+from .notedoc import NoteError
 from .papers import MuteDuration
 from .service import Desk, NotAllowed, UnknownPaper, UploadedFile
 from .statusdoc import StatusDocError
@@ -57,6 +58,10 @@ class StatusPost(BaseModel):
             return None
         printable = "".join(char if char.isprintable() else " " for char in tab_name)
         return " ".join(printable.split())[:MAX_TAB_NAME_LENGTH].rstrip() or None
+
+
+class NoteRequest(BaseModel):
+    text: str
 
 
 class PaperRequest(BaseModel):
@@ -97,6 +102,10 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     def _bad_status(request: Request, exc: StatusDocError) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
+    @app.exception_handler(NoteError)
+    def _bad_note(request: Request, exc: NoteError) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
     @app.exception_handler(UnknownPaper)
     def _unknown_paper(request: Request, exc: UnknownPaper) -> JSONResponse:
         return JSONResponse({"error": f"desk has no paper {exc}"}, status_code=404)
@@ -128,6 +137,16 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
             "revision": update.revision,
             "url": f"{str(request.base_url).rstrip('/')}/#{update.key.paper_id}",
         }
+
+    @app.post("/api/notes")
+    def api_write_note(body: NoteRequest) -> Any:
+        desk.write_note(body.text)
+        return asdict(desk.view())
+
+    @app.put("/api/notes/{note_id}")
+    def api_rewrite_note(note_id: str, body: NoteRequest) -> Any:
+        desk.rewrite_note(note_id, body.text)
+        return asdict(desk.view())
 
     @app.get(ATTACHMENT_PREFIX + "{attachment_id}")
     def attachment(attachment_id: str) -> Response:

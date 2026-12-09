@@ -7,7 +7,9 @@ here touches the network or waits.
 from __future__ import annotations
 
 import base64
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -53,9 +55,10 @@ class Fixture:
     def __init__(self, tmp_path: Path) -> None:
         self.clock = Clock()
         self.source = FakePrSource()
+        self.db_path = tmp_path / "state" / "desk.db"
         rule = UrgencyRule(important_after_seconds=DAY, urgent_after_seconds=2 * DAY)
         self.desk = Desk(
-            store=Store(tmp_path / "state" / "desk.db"),
+            store=Store(self.db_path),
             pr_source=self.source,
             rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None),
             clock=self.clock,
@@ -68,6 +71,16 @@ class Fixture:
     def papers(self) -> dict[str, dict[str, Any]]:
         view = self.client.get("/api/desk").json()
         return {p["id"]: p for s in view["sections"] for p in s["papers"]}
+
+    def write_note(self, text: str) -> str:
+        """Write a note through the API. The answer is its paper id."""
+        before = set(self.papers())
+        assert self.client.post("/api/notes", json={"text": text}).status_code == 200
+        (paper_id,) = set(self.papers()) - before
+        return paper_id
+
+    def rewrite_note(self, paper_id: str, text: str):
+        return self.client.put(f"/api/notes/{paper_id.removeprefix('note:')}", json={"text": text})
 
     def pr(self, number: int, ready_ago: float) -> PullRequest:
         return PullRequest(
@@ -498,3 +511,130 @@ def test_desk_post_only_sends_files_from_the_documents_folder(fx: Fixture, tmp_p
     status.write_text(doc("state: working\nhtml: {leak: ../secret.html}", "# Headline\n\n{{leak}}\n"))
     with pytest.raises(cli.PostError, match="outside the status document's folder"):
         cli.post(status, "http://testserver", send_to(fx), no_tab_name)
+
+
+NOTE = "# Today\n\nShip **notes**.\n"
+
+
+def test_writing_a_note_puts_it_on_the_desk_in_my_notes(fx: Fixture) -> None:
+    reply = fx.client.post("/api/notes", json={"text": NOTE})
+    assert reply.status_code == 200
+    my_notes = reply.json()["sections"][0]
+    assert (my_notes["id"], my_notes["title"]) == ("my_notes", "My notes")
+    (paper,) = my_notes["papers"]
+    assert paper["id"] == f"note:{paper['editable_note']['note_id']}"
+    assert (paper["kind"], paper["kind_label"], paper["ownership_label"]) == ("note", "Note", "By me")
+    assert (paper["title"], paper["lead_html"]) == ("Today", "<p>Ship <strong>notes</strong>.</p>")
+    assert paper["editable_note"]["text"] == NOTE  # as typed, for the textarea
+    assert paper["volatile"]["freshness"] == "written 0s ago"
+    assert reply.json() == fx.client.get("/api/desk").json()
+    assert reply.json()["count_label"] == "1 paper on the desk"
+
+
+def test_each_note_gets_its_own_id_and_the_newest_is_first(fx: Fixture) -> None:
+    first = fx.write_note("First")
+    fx.clock.now += 60
+    second = fx.write_note("Second")
+    assert first != second
+    assert list(fx.papers()) == [second, first]
+
+
+def test_a_note_with_one_line_has_only_a_title(fx: Fixture) -> None:
+    paper_id = fx.write_note("## Ask Jon about `retry`")
+    paper = fx.papers()[paper_id]
+    assert (paper["title"], paper["title_html"], paper["lead_html"]) == (
+        "Ask Jon about `retry`", "Ask Jon about <code>retry</code>", "",
+    )
+
+
+def test_saving_a_note_again_adds_a_revision_and_keeps_the_earlier_ones(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    fx.clock.now += 5 * 60
+    edited = fx.rewrite_note(paper_id, "# Tomorrow\n\nRest.")
+    assert edited.status_code == 200
+    (paper,) = edited.json()["sections"][0]["papers"]
+    assert (paper["id"], paper["title"], paper["lead_html"]) == (paper_id, "Tomorrow", "<p>Rest.</p>")
+    assert paper["editable_note"]["text"] == "# Tomorrow\n\nRest."
+    assert paper["volatile"]["freshness"] == "written 0s ago"
+
+    fx.clock.now += 5 * 60
+    assert fx.rewrite_note(paper_id, "# Tomorrow\n\nRest.").status_code == 200  # the same text: nothing to add
+    assert fx.papers()[paper_id]["volatile"]["freshness"] == "written 5 min ago"
+
+    with closing(sqlite3.connect(fx.db_path)) as db:
+        revisions = db.execute("SELECT note_id, revision, text, written_at FROM note_revisions ORDER BY revision").fetchall()
+    note_id = paper_id.removeprefix("note:")
+    assert revisions == [(note_id, 1, NOTE, 1_000_000.0), (note_id, 2, "# Tomorrow\n\nRest.", 1_000_300.0)]
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [("", "can't be empty"), (" \n\n", "can't be empty"), ("#", "can't be empty"), ("x" * 20_001, "up to 20 kB")],
+)
+def test_an_empty_or_oversized_note_is_refused_and_nothing_is_saved(fx: Fixture, text: str, problem: str) -> None:
+    new = fx.client.post("/api/notes", json={"text": text})
+    assert new.status_code == 422 and problem in new.json()["error"]
+    assert fx.papers() == {}
+
+    paper_id = fx.write_note(NOTE)
+    edited = fx.rewrite_note(paper_id, text)
+    assert edited.status_code == 422 and problem in edited.json()["error"]
+    assert fx.papers()[paper_id]["editable_note"]["text"] == NOTE
+
+
+def test_a_note_of_exactly_20_kb_is_saved(fx: Fixture) -> None:
+    assert fx.client.post("/api/notes", json={"text": "x" * 20_000}).status_code == 200
+
+
+def test_saving_a_note_that_does_not_exist_is_a_404(fx: Fixture) -> None:
+    fx.write_note(NOTE)
+    reply = fx.client.put("/api/notes/nope", json={"text": "Hello"})
+    assert (reply.status_code, reply.json()) == (404, {"error": "desk has no paper note:nope"})
+
+
+def test_a_note_can_be_minimised_but_not_muted(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    assert fx.papers()[paper_id]["minimised"] is False
+    fx.client.post("/api/papers/minimise", json={"paper_id": paper_id, "minimised": True})
+    assert fx.papers()[paper_id]["minimised"] is True
+    fx.rewrite_note(paper_id, "# Tomorrow")  # saving it doesn't open it again
+    assert fx.papers()[paper_id]["minimised"] is True
+    fx.client.post("/api/papers/minimise", json={"paper_id": paper_id, "minimised": False})
+    assert fx.papers()[paper_id]["minimised"] is False
+
+    muted = fx.client.post("/api/papers/mute", json={"paper_id": paper_id, "duration": "1h"})
+    assert (muted.status_code, muted.json()["error"]) == (409, f"{paper_id} can't be muted for '1h'")
+    assert list(fx.papers()) == [paper_id]
+
+
+def test_a_note_put_away_stays_away_until_it_is_taken_out(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    fx.clock.now += 60
+    away = fx.client.post("/api/papers/put-away", json={"paper_id": paper_id}).json()
+    assert away["put_away"] == [{"id": paper_id, "title": "Today", "label": "until you take it out"}]
+    assert fx.papers() == {}
+
+    # It can't change while it's away, so nothing brings it back but taking it out.
+    edited = fx.rewrite_note(paper_id, "# Tomorrow")
+    assert (edited.status_code, edited.json()["error"]) == (409, f"{paper_id} is put away; take it out first")
+    fx.clock.now += 30 * DAY
+    assert fx.papers() == {}
+
+    back = fx.client.post("/api/papers/take-out", json={"paper_id": paper_id}).json()
+    assert back["put_away"] == []
+    assert fx.papers()[paper_id]["title"] == "Today"
+    assert fx.rewrite_note(paper_id, "# Tomorrow").status_code == 200
+
+
+def test_notes_leave_the_rest_of_the_desk_as_it_was(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    fx.put(doc())
+    view = fx.client.get("/api/desk").json()
+    assert [(s["id"], [p["id"] for p in s["papers"]]) for s in view["sections"]] == [
+        ("my_notes", []),
+        ("needs_me", []),
+        ("reviews", ["pr:acme/widgets#418"]),
+        ("agents", ["status:able-crane/fix-auth"]),
+    ]
+    assert all(p["editable_note"] is None for s in view["sections"] for p in s["papers"])

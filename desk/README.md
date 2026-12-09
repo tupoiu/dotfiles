@@ -1,7 +1,8 @@
 # desk
 
 Paperwork on a desk in the browser: the pull requests that wait for your review,
-your own open pull requests, and status updates that your Claude agents post.
+your own open pull requests, status updates that your Claude agents post, and
+notes you write yourself.
 
 It's a prototype. It's single-user and binds `127.0.0.1`. The plan and the
 decisions behind it are in [ROADMAP.md](ROADMAP.md); the first sketch is
@@ -80,9 +81,20 @@ sources of remote images are removed. Pictures must be attached, not linked.
 
 ## How the desk behaves
 
-- **Sections**: "Needs me" holds status updates that need input or failed, and
-  urgent reviews. "Reviews" holds the other review requests and your own PRs.
-  "Agents at work" holds the other status updates.
+- **Sections**: "My notes", across the top, holds your notes. "Needs me" holds
+  status updates that need input or failed, and urgent reviews. "Reviews"
+  holds the other review requests and your own PRs. "Agents at work" holds the
+  other status updates.
+- **Notes**: "Write a note" in "My notes" opens a new note to type in. It's
+  markdown: the first line is the title (leading `#`s are taken off) and the
+  rest is the body. "Save", or Ctrl+Enter (Cmd+Enter), puts it on the desk;
+  "Cancel", or Escape, discards it, after asking if you've typed anything.
+  "Edit" on an open note brings back the text to change, with the same keys.
+  A note that's being edited stays as it is while the page refreshes. Every
+  save is kept as a revision, and nothing is overwritten; the page shows the
+  latest. A note is up to 20 kB, can't be empty, can be contracted and put
+  away, can't be muted and is never flagged. There's no delete. The newest
+  note comes first, and editing a note doesn't move it.
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
@@ -97,7 +109,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
 - **Put away**: takes a status update or one of your own PRs off the desk
   until the agent posts something different or the PR is updated. Posting the
   same content again doesn't bring it back. Put-away papers are listed under
-  the heading too, with "Take out".
+  the heading too, with "Take out". A note that's put away stays away until
+  you take it out.
 - **Corner button**: expands or contracts a paper to one line. A contracted
   status update opens again when its agent asks for something else or changes
   state.
@@ -140,18 +153,28 @@ The backend holds the logic; the page draws what it's given.
 | Layer | Files | Job |
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post`, loading config and wiring |
-| Business logic | `service.py`, `papers.py`, `statusdoc.py` | What a post does, where each paper sits and how it reads, parsing status documents |
+| Business logic | `service.py`, `papers.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, parsing status documents and notes |
 | Storage and sources | `store.py`, `prsource.py` | One SQLite file; pull requests through diffweb's `gh` runner |
-| Shared | `domain.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the HTML cleaner |
+| Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws `GET /api/desk` every 5 seconds and sends actions |
 
 desk imports diffweb (its GitHub runner and config). diffweb doesn't import desk.
+
+The database's schema is the list of migration scripts in `store.py`
+(`_MIGRATIONS`), and SQLite's `PRAGMA user_version` says how many of them a
+database has had. Starting desk runs the ones it hasn't had, each in one
+transaction. To change the schema, add a script to the end of the list and
+never edit one that's already there: a database that has had it won't run it
+again.
 
 The API:
 
 - `GET /api/desk`: the whole desk, ready to draw.
 - `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from. A tab name is cut to one line of 64 characters, never refused.
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404.
+- `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
+- `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
+- Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id, except that a note can't be muted (409).
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it
@@ -160,3 +183,6 @@ The API:
 $ bun install --cwd diffweb   # one-off: the type checker is diffweb's
 $ poe desk-test               # builds, type-checks, runs pytest
 ```
+
+The tests of the page itself (`tests/test_desk_browser.py`) drive Chromium, and
+skip without it: `uv run playwright install chromium` installs it.

@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import yaml
-from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .cleanhtml import clean
@@ -39,6 +38,7 @@ from .domain import (
     Waiting,
     Working,
 )
+from .markdownhtml import inline_html, unclean_block_html
 
 _NAME_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 _PLACEHOLDER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -60,8 +60,6 @@ _PROBLEMS = {
 _TODO_PATTERN = re.compile(r"^\s*[-*] \[([ xX])\] (.+)$")
 _FENCE_PATTERN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _PLACEHOLDER_PARAGRAPH_PATTERN = re.compile(r"<p>\{\{\s*([A-Za-z0-9_-]+)\s*\}\}</p>")
-
-_markdown = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
 
 
 class StatusDocError(ValueError):
@@ -132,9 +130,9 @@ def parse(markdown: str, fragments: Mapping[str, str], attachment_urls: Mapping[
         key=StatusKey(agent=front.agent, task=front.task),
         state=_state(front),
         headline=headline,
-        headline_html=clean(_markdown.renderInline(headline)),
+        headline_html=inline_html(headline),
         lead_html=_render(lead, html_by_placeholder),
-        todos=tuple(Todo(html=clean(_markdown.renderInline(text)), done=done) for text, done in todos),
+        todos=tuple(Todo(html=inline_html(text), done=done) for text, done in todos),
         blocks=tuple(Block(title=title, html=_render(text, html_by_placeholder)) for title, text in sections),
         links=tuple(_link(raw) for raw in front.links),
     )
@@ -176,7 +174,7 @@ def _state(front: _Frontmatter) -> AgentState:
                     '`state: needs_input` needs a `needs:` mapping with `kind: question|approval|auth` '
                     'and `what: "what Peter should do"`'
                 )
-            return NeedsInput(kind=front.needs.kind, what_html=clean(_markdown.renderInline(front.needs.what)))
+            return NeedsInput(kind=front.needs.kind, what_html=inline_html(front.needs.what))
         case "waiting":
             return Waiting(on=front.waiting_on or "")
         case "done":
@@ -251,7 +249,7 @@ def _fence_after(line: str, fence: str) -> str:
 
 
 def _render(markdown: str, html_by_placeholder: Mapping[str, str]) -> str:
-    rendered = _markdown.render(markdown)
+    rendered = unclean_block_html(markdown)
 
     def block_insert(match: re.Match[str]) -> str:
         placeholder = match.group(1)

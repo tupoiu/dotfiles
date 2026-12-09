@@ -19,6 +19,8 @@ from .domain import (
     Failed,
     Link,
     NeedsInput,
+    Note,
+    NoteContent,
     PaperPrefs,
     PrSnapshot,
     PullRequest,
@@ -28,10 +30,11 @@ from .domain import (
     Working,
 )
 
-SectionId = Literal["needs_me", "reviews", "agents"]
+SectionId = Literal["my_notes", "needs_me", "reviews", "agents"]
 # Where a paper is: drawn on the desk, or listed under the heading as muted or put away.
 PaperPlace = Literal["on_desk", "muted", "put_away"]
 SECTIONS: tuple[tuple[SectionId, str], ...] = (
+    ("my_notes", "My notes"),
     ("needs_me", "Needs me"),
     ("reviews", "Reviews"),
     ("agents", "Agents at work"),
@@ -103,9 +106,17 @@ class Volatile:
 
 
 @dataclass(frozen=True)
+class EditableNote:
+    """What the page needs to let Peter edit a note."""
+
+    note_id: str  # names the note to the API: PUT /api/notes/{note_id}
+    text: str  # markdown, as Peter typed it
+
+
+@dataclass(frozen=True)
 class PaperView:
     id: str
-    kind: Literal["pr", "status"]
+    kind: Literal["pr", "status", "note"]
     section: SectionId
     ownership: Literal["mine", "theirs"]
     ownership_label: str
@@ -120,7 +131,7 @@ class PaperView:
     links: tuple[Link, ...]
     source_label: str
     # Who posted a status update, and the herdr tab it came from when that's known:
-    # "vivid-ibis · desk 1", or "vivid-ibis". "" on a pull request.
+    # "vivid-ibis · desk 1", or "vivid-ibis". "" on a pull request or a note.
     agent_label: str
     flag: Flag | None
     tone: Literal["", "urgent", "done", "failed"]
@@ -128,6 +139,7 @@ class PaperView:
     can_minimise: bool
     mute_groups: tuple[MuteGroup, ...]
     can_put_away: bool
+    editable_note: EditableNote | None  # None: not a note, so Peter can't edit it
     volatile: Volatile
     # Changes exactly when something other than `volatile` changes.
     fingerprint: str = ""
@@ -161,6 +173,7 @@ class DeskView:
 
 def build_view(
     statuses: Sequence[StatusUpdate],
+    notes: Sequence[tuple[Note, NoteContent]],
     snapshot: PrSnapshot,
     prefs: Mapping[str, PaperPrefs],
     rules: Rules,
@@ -171,11 +184,14 @@ def build_view(
     put_away: list[OffDeskPaperView] = []
     for paper, changed_at, rank in [
         *(_status_paper(s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now) for s in statuses),
+        *(_note_paper(note, content, prefs.get(note.paper_id, PaperPrefs()), now) for note, content in notes),
         *(_pr_paper(pr, prefs.get(pr.paper_id, PaperPrefs()), rules, now) for pr in snapshot.prs),
     ]:
         paper_prefs = prefs.get(paper.id, PaperPrefs())
         if paper_prefs.put_away_at is not None and paper_prefs.put_away_at >= changed_at:
-            put_away.append(OffDeskPaperView(paper.id, paper.title, "until it changes"))
+            # A note can't change while it's away, so only Peter brings it back.
+            label = "until you take it out" if paper.kind == "note" else "until it changes"
+            put_away.append(OffDeskPaperView(paper.id, paper.title, label))
             continue
         if paper_prefs.muted_until is not None and paper_prefs.muted_until > now:
             muted.append(
@@ -283,6 +299,7 @@ def _status_paper(
         can_minimise=tone != "urgent",
         mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
         can_put_away=True,
+        editable_note=None,
         volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
     )
     return paper, update.changed_at, rank
@@ -333,9 +350,53 @@ def _pr_paper(pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float) -> t
         can_minimise=not urgent,
         mute_groups=() if pr.mine else _MUTE_GROUPS,
         can_put_away=pr.mine,
+        editable_note=None,
         volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
     )
     return paper, pr.updated_at, rank
+
+
+# --- notes --------------------------------------------------------------------
+
+
+def _note_paper(
+    note: Note, content: NoteContent, prefs: PaperPrefs, now: float
+) -> tuple[PaperView, float, tuple[float, ...]]:
+    written_ago = now - note.written_at
+    paper = PaperView(
+        id=note.paper_id,
+        kind="note",
+        section="my_notes",
+        ownership="mine",
+        ownership_label="By me",
+        kind_label="Note",
+        title=content.title,
+        title_html=content.title_html,
+        note_html="",
+        lead_html=content.body_html,
+        todos=(),
+        todo_summary="",
+        blocks=(),
+        links=(),
+        source_label="",
+        agent_label="",
+        flag=None,
+        tone="",
+        minimised=_minimised(prefs, default=False, urgent=False),
+        can_minimise=True,
+        mute_groups=(),
+        can_put_away=True,
+        editable_note=EditableNote(note_id=note.id, text=note.text),
+        volatile=Volatile(
+            age=_duration_short(written_ago),
+            wait_note="",
+            freshness=f"written {_duration_words(written_ago)} ago",
+            freshness_tone="idle",
+        ),
+    )
+    # The newest note first. A note keeps its position when it's edited, so it
+    # doesn't move under Peter as he saves it.
+    return paper, note.written_at, (-note.created_at,)
 
 
 # --- shared rules -------------------------------------------------------------
