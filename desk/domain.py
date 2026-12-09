@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Literal
 
 
 class NeedsKind(StrEnum):
@@ -189,6 +190,47 @@ class PaperPrefs:
     muted_until: float | None = None
     # A paper put away stays off the desk until it changes after this time.
     put_away_at: float | None = None
+
+
+PrefsField = Literal["minimised", "muted_until", "put_away_at"]
+ActionKind = Literal["mute", "unmute", "contract", "expand", "put_away", "take_out"]
+
+
+@dataclass(frozen=True)
+class PrefsChange:
+    """One field of a paper's `PaperPrefs`, as an action found it and as it left it."""
+
+    field: PrefsField
+    before: bool | float | None
+    after: bool | float | None
+
+
+@dataclass(frozen=True)
+class Action:
+    """Something Peter did to one paper, with what it changed, so that it can be undone and redone.
+
+    Only the fields the action touched are kept: undoing it puts those back and
+    leaves the paper's other prefs as they are.
+    """
+
+    kind: ActionKind
+    paper_id: str
+    paper_title: str  # as it was when the action was done, for labels
+    done_at: float
+    changes: tuple[PrefsChange, ...]
+
+
+@dataclass(frozen=True)
+class ActionLog:
+    """The action log: Peter's actions, each list in the order he did them.
+
+    Undo reverses the last of `done` and moves it to the front of `undone`; redo
+    does the first of `undone` again and moves it back. A new action goes on the
+    end of `done` and empties `undone`.
+    """
+
+    done: tuple[Action, ...] = ()
+    undone: tuple[Action, ...] = ()
 
 
 @dataclass(frozen=True)

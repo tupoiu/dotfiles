@@ -189,6 +189,16 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         desk.take_out(body.paper_id)
         return asdict(desk.view())
 
+    @app.post("/api/undo")
+    def api_undo() -> Any:
+        desk.undo()
+        return asdict(desk.view())
+
+    @app.post("/api/redo")
+    def api_redo() -> Any:
+        desk.redo()
+        return asdict(desk.view())
+
     # A paper id has "/" and ":" in it, so these two take it as a query parameter.
 
     @app.get("/api/papers/revisions")

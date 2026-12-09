@@ -17,11 +17,16 @@ from typing import Protocol
 from . import notedoc, papers, statusdoc
 from .cleanhtml import ATTACHMENT_PREFIX
 from .domain import (
+    Action,
+    ActionKind,
+    ActionLog,
     AgentState,
     Attachment,
     NeedsInput,
     Note,
     PaperPrefs,
+    PrefsChange,
+    PrefsField,
     PrSnapshot,
     PullRequest,
     StatusKey,
@@ -33,6 +38,8 @@ from .prsource import PrSourceError
 from .store import Store
 
 MAX_ATTACHMENT_BYTES = 5_000_000
+# The action log keeps this many of Peter's actions, the most recent ones. Older ones can't be undone.
+MAX_LOGGED_ACTION_COUNT = 200
 _PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"}
 
 
@@ -68,7 +75,8 @@ class Desk:
         self._clock = clock
         # Two posts for one key, or two saves of one note, must not pick the same revision number.
         # And a post or a fetch of pull requests must fall wholly before or after a look, so that
-        # what the look didn't show is marked at the next one.
+        # what the look didn't show is marked at the next one. Each thing Peter does to a paper
+        # reads its prefs and the action log and then writes both, so those take turns too.
         self._writing = threading.Lock()
 
     def view(self) -> DeskView:
@@ -96,6 +104,7 @@ class Desk:
             self._rules,
             now,
             looked_at,
+            self._store.action_log(),
         )
 
     # --- agents ---------------------------------------------------------------
@@ -138,7 +147,9 @@ class Desk:
             self._store.save_status(update, markdown)
             if previous and not continues:
                 # Muting and minimising were for the old request. A failure or a new question must show.
-                self._change(content.key.paper_id, muted_until=None, minimised=None)
+                # It's the agent's doing, not Peter's, so it isn't in the action log.
+                paper_id = content.key.paper_id
+                self._store.save_prefs(paper_id, replace(self._prefs(paper_id), muted_until=None, minimised=None))
         return update
 
     def attachment(self, attachment_id: str) -> Attachment | None:
@@ -247,38 +258,115 @@ class Desk:
     # The page can be a few seconds behind, and a double click asks twice. So
     # asking for what a paper already is (muting a muted paper, taking out one
     # that's on the desk) changes nothing and isn't an error.
+    #
+    # Each of these that does change something is an action, and goes in the
+    # action log. One that changes nothing doesn't: there'd be nothing to undo.
 
     def mute(self, paper_id: str, option: str) -> None:
-        view = self.view()
-        if self._place(view, paper_id) == "muted":
-            return  # the mute it already has stays as it is
-        paper = self._paper_on_desk(view, paper_id)
-        if option not in {o.id for group in paper.mute_groups for o in group.options}:
-            raise NotAllowed(f"{paper_id} can't be muted for {option!r}")
-        self._change(paper_id, muted_until=self._clock() + papers.MUTE_SECONDS[option])
+        with self._writing:
+            view = self.view()
+            if self._place(view, paper_id) == "muted":
+                return  # the mute it already has stays as it is
+            paper = self._paper_on_desk(view, paper_id)
+            if option not in {o.id for group in paper.mute_groups for o in group.options}:
+                raise NotAllowed(f"{paper_id} can't be muted for {option!r}")
+            now = self._clock()
+            self._do("mute", view, paper_id, now, {"muted_until": now + papers.MUTE_SECONDS[option]})
 
     def unmute(self, paper_id: str) -> None:
-        if self._place(self.view(), paper_id) == "muted":
-            self._change(paper_id, muted_until=None)
+        with self._writing:
+            view = self.view()
+            if self._place(view, paper_id) == "muted":
+                self._do("unmute", view, paper_id, self._clock(), {"muted_until": None})
 
     def set_minimised(self, paper_id: str, minimised: bool) -> None:
-        paper = self._paper_on_desk(self.view(), paper_id)
-        if minimised and not paper.can_minimise:
-            raise NotAllowed(f"{paper_id} is urgent, so it can't be minimised")
-        self._change(paper_id, minimised=minimised)
+        with self._writing:
+            view = self.view()
+            paper = self._paper_on_desk(view, paper_id)
+            if paper.minimised == minimised:
+                return
+            if minimised and not paper.can_minimise:
+                raise NotAllowed(f"{paper_id} is urgent, so it can't be minimised")
+            self._do("contract" if minimised else "expand", view, paper_id, self._clock(), {"minimised": minimised})
 
     def put_away(self, paper_id: str) -> None:
-        view = self.view()
-        if self._place(view, paper_id) == "put_away":
-            return
-        if not self._paper_on_desk(view, paper_id).can_put_away:
-            raise NotAllowed(f"{paper_id} can't be put away; mute it instead")
-        self._change(paper_id, put_away_at=self._clock())
+        with self._writing:
+            view = self.view()
+            if self._place(view, paper_id) == "put_away":
+                return
+            if not self._paper_on_desk(view, paper_id).can_put_away:
+                raise NotAllowed(f"{paper_id} can't be put away; mute it instead")
+            now = self._clock()
+            self._do("put_away", view, paper_id, now, {"put_away_at": now})
 
     def take_out(self, paper_id: str) -> None:
         """Put a paper that was put away back on the desk."""
-        if self._place(self.view(), paper_id) == "put_away":
-            self._change(paper_id, put_away_at=None)
+        with self._writing:
+            view = self.view()
+            if self._place(view, paper_id) == "put_away":
+                self._do("take_out", view, paper_id, self._clock(), {"put_away_at": None})
+
+    def undo(self) -> None:
+        """Reverse Peter's most recent action that isn't undone. With nothing to undo, nothing changes.
+
+        Only the prefs that the action changed go back to what they were before it. The paper may
+        have changed since, or left the desk for good: its prefs are put back all the same, and
+        how the paper then reads is decided as it always is.
+        """
+        with self._writing:
+            log = self._store.action_log()
+            if not log.done:
+                return
+            action = log.done[-1]
+            prefs = replace(self._prefs(action.paper_id), **{change.field: change.before for change in action.changes})
+            self._store.save_prefs_and_action_log(
+                action.paper_id, prefs, ActionLog(done=log.done[:-1], undone=(action, *log.undone))
+            )
+
+    def redo(self) -> None:
+        """Do again the action that Peter undid most recently. With nothing to redo, nothing changes.
+
+        The prefs that the action changed go back to what it left them as: a mute ends when it
+        would have ended, not a whole duration from now.
+        """
+        with self._writing:
+            log = self._store.action_log()
+            if not log.undone:
+                return
+            action = log.undone[0]
+            prefs = replace(self._prefs(action.paper_id), **{change.field: change.after for change in action.changes})
+            self._store.save_prefs_and_action_log(
+                action.paper_id, prefs, ActionLog(done=(*log.done, action), undone=log.undone[1:])
+            )
+
+    def _do(
+        self,
+        kind: ActionKind,
+        view: DeskView,
+        paper_id: str,
+        now: float,
+        changes: Mapping[PrefsField, bool | float | None],
+    ) -> None:
+        """Do an action of Peter's to a paper that `view` has: change its prefs, and log the action
+        with what those prefs were.
+
+        What he had undone can't be redone after it, and the log keeps only its most recent actions.
+        """
+        paper_title = papers.find_title(view, paper_id)
+        assert paper_title is not None  # the caller found the paper in `view`
+        prefs = self._prefs(paper_id)
+        action = Action(
+            kind=kind,
+            paper_id=paper_id,
+            paper_title=paper_title,
+            done_at=now,
+            changes=tuple(PrefsChange(field, getattr(prefs, field), after) for field, after in changes.items()),
+        )
+        done = (*self._store.action_log().done, action)[-MAX_LOGGED_ACTION_COUNT:]
+        self._store.save_prefs_and_action_log(paper_id, replace(prefs, **changes), ActionLog(done=done, undone=()))
+
+    def _prefs(self, paper_id: str) -> PaperPrefs:
+        return self._store.all_prefs().get(paper_id, PaperPrefs())
 
     def _place(self, view: DeskView, paper_id: str) -> PaperPlace:
         place = papers.find_place(view, paper_id)
@@ -293,10 +381,6 @@ class Desk:
         if paper is None:
             raise NotAllowed(f"{paper_id} {_WAY_BACK[place]}")
         return paper
-
-    def _change(self, paper_id: str, **changes: object) -> None:
-        current = self._store.all_prefs().get(paper_id, PaperPrefs())
-        self._store.save_prefs(paper_id, replace(current, **changes))
 
 
 _WAY_BACK = {"muted": "is muted; unmute it first", "put_away": "is put away; take it out first"}

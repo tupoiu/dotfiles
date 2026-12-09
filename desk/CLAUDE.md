@@ -49,6 +49,13 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     until the paper changes (a note: until Peter takes it out). **Minimised**
     means contracted to one line.
   - A paper's **place** is where it is: on the desk, muted or put away.
+  - An **action** is something Peter did to one paper that changed it: mute,
+    unmute, contract, expand, put away or take out. The **action log** is the
+    record of his actions, which undo and redo work through. Saving a note,
+    choosing a revision, looking and what an agent's post does to a paper
+    aren't actions. (Three names in the page are older than this and looser:
+    `act` sends any of the six, the `actions` counter also counts note saves
+    and looks, and `.actions` is a paper's row of buttons.)
   - A **tab** is the herdr tab an agent posted from. Its **tab name** is what
     Peter called it there (herdr's word for that is the tab's "label").
   - **Important** and **urgent** are the two flag levels. "Stale" is only for

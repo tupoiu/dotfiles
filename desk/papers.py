@@ -14,6 +14,9 @@ from dataclasses import asdict, dataclass, replace
 from typing import Literal, get_args
 
 from .domain import (
+    Action,
+    ActionKind,
+    ActionLog,
     Block,
     Done,
     Failed,
@@ -187,6 +190,15 @@ class OffDeskPaperView:
 
 
 @dataclass(frozen=True)
+class ActionView:
+    """An action from the action log, as the undo button or the redo button offers it."""
+
+    paper_id: str  # the paper it was done to: the one that undoing or redoing it changes
+    label: str  # what the button would do: "Undo: put away 'Flame map legend'"
+    done_label: str  # the action, said as done, for the page to confirm it with: "Put away 'Flame map legend'"
+
+
+@dataclass(frozen=True)
 class DeskView:
     sections: tuple[SectionView, ...]
     muted: tuple[OffDeskPaperView, ...]
@@ -194,6 +206,8 @@ class DeskView:
     notices: tuple[str, ...]
     count_label: str
     tab_title: str  # the browser tab: "(2) Desk" when two papers need Peter
+    undo: ActionView | None  # the action that undo would reverse. None: there's nothing to undo
+    redo: ActionView | None  # the action that redo would do again. None: there's nothing to redo
 
 
 def build_view(
@@ -204,6 +218,7 @@ def build_view(
     rules: Rules,
     now: float,
     looked_at: float | None,
+    action_log: ActionLog,
 ) -> DeskView:
     """`looked_at` is when Peter last looked at the desk, for marking what changed since. None: he never has."""
     ranked: list[tuple[tuple[float, ...], PaperView]] = []
@@ -249,6 +264,8 @@ def build_view(
         + (f", {len(muted)} muted" if muted else "")
         + (f", {len(put_away)} put away" if put_away else ""),
         tab_title=f"({needs_me_count}) Desk" if needs_me_count else "Desk",
+        undo=_action_view(action_log.done[-1], "Undo") if action_log.done else None,
+        redo=_action_view(action_log.undone[0], "Redo") if action_log.undone else None,
     )
 
 
@@ -265,6 +282,12 @@ def find_place(view: DeskView, paper_id: str) -> PaperPlace | None:
     if any(paper.id == paper_id for paper in view.put_away):
         return "put_away"
     return None
+
+
+def find_title(view: DeskView, paper_id: str) -> str | None:
+    """The paper's title, wherever the paper is. None: there's no such paper."""
+    on_desk = (paper for section in view.sections for paper in section.papers)
+    return next((paper.title for paper in (*on_desk, *view.muted, *view.put_away) if paper.id == paper_id), None)
 
 
 # --- status updates -----------------------------------------------------------
@@ -559,6 +582,36 @@ def _mute_group(unit: str, durations: Sequence[str]) -> MuteGroup:
 
 
 _MUTE_GROUPS = (_mute_group("hour", get_args(MuteHours)), _mute_group("day", get_args(MuteDays)))
+
+
+# How each kind of action reads: as something to do ("Undo: put away ...") and as something done.
+_ACTION_WORDS: dict[ActionKind, tuple[str, str]] = {
+    "mute": ("mute", "Muted"),
+    "unmute": ("unmute", "Unmuted"),
+    "contract": ("contract", "Contracted"),
+    "expand": ("expand", "Expanded"),
+    "put_away": ("put away", "Put away"),
+    "take_out": ("take out", "Took out"),
+}
+_MUTE_LABEL_BY_SECONDS = {MUTE_SECONDS[option.id]: option.label for group in _MUTE_GROUPS for option in group.options}
+
+
+def _action_view(action: Action, button_label: str) -> ActionView:
+    """`action` as the "Undo" or the "Redo" button offers it. It reads as it was done, whatever the paper is now."""
+    to_do, done = _ACTION_WORDS[action.kind]
+    paper = f"'{action.paper_title}'"
+    if action.kind == "mute":
+        paper += f" for {_muted_for_label(action)}"
+    return ActionView(paper_id=action.paper_id, label=f"{button_label}: {to_do} {paper}", done_label=f"{done} {paper}")
+
+
+def _muted_for_label(action: Action) -> str:
+    """How long a mute action muted its paper for: "1 hour", "14 days"."""
+    muted_until = next(change.after for change in action.changes if change.field == "muted_until")
+    assert muted_until is not None  # a mute sets the time it ends
+    # Rounded, because the end time was made by adding the duration to a time: the sum isn't exact.
+    muted_for = round(muted_until - action.done_at)
+    return _MUTE_LABEL_BY_SECONDS.get(muted_for, _duration_words(muted_for))
 
 
 def _flag(rule: UrgencyRule, ignored_for: float) -> Flag | None:

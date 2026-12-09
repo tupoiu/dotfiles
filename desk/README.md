@@ -90,12 +90,13 @@ sources of remote images are removed. Pictures must be attached, not linked.
   me", or newly flagged). Pressing it draws the desk as it is now. With
   nothing held it reads "Up to date" and can't be pressed. Papers that only
   changed their order within a section aren't counted, and move at the next
-  update. Four things keep up without the button: the text that tells the time
+  update. Five things keep up without the button: the text that tells the time
   ("updated 40s ago", "back in 52 min") on a paper with no held change, the
-  browser tab's title, the count in the heading, and the notices. What you do
+  browser tab's title, the count in the heading, the notices, and what the
+  undo and redo buttons would do. What you do
   to a paper yourself (mute, put away, take out, contract, expand, save a
-  note, choose a revision) is drawn at once, on that paper only: it's drawn as
-  it is now, and whatever else is held stays held.
+  note, choose a revision, undo, redo) is drawn at once, on that paper only:
+  it's drawn as it is now, and whatever else is held stays held.
 - **Since you last looked**: a status update that's new, or says something new,
   since the look before your last one has a brass outline in place of the dark
   one, and so does a pull request that desk fetched for the first time since
@@ -154,6 +155,30 @@ sources of remote images are removed. Pictures must be attached, not linked.
 - **Corner button**: expands or contracts a paper to one line. A contracted
   status update opens again when its agent asks for something else or changes
   state.
+- **Undo and redo**: muting, unmuting, contracting, expanding, putting away
+  and taking out are **actions**, and desk keeps the last 200 of them in its
+  action log. The two arrows in the bottom right corner, left of the update
+  button, undo your last action and redo the one you undid last. Each says
+  what it would do ("Undo: put away 'Flame map legend'"), cut short where the
+  window is narrow and whole in its tooltip; an arrow with nothing to do is
+  greyed out. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd+Z and
+  Cmd+Shift+Z on a Mac), except in a note's text, where those keys undo and
+  redo your typing. After an action, a line above the corner confirms it for
+  8 seconds, with an "Undo" of its own: "Put away 'Flame map legend' · Undo".
+  - Undo puts back only what the action changed: a paper you contracted and
+    then muted comes back contracted. A new action discards what could have
+    been redone.
+  - The server keeps the log, so it's the same in every window and it's still
+    there after a reload or a restart.
+  - Only those six are actions. Saving a note, choosing a revision, zooming
+    and looking aren't, and neither is what an agent's post does to a paper
+    (ending a mute, opening a contracted paper). Asking for what a paper
+    already is isn't one either.
+  - An action names its paper by the title it had then, and it can always be
+    undone. That may change nothing you can see: a mute that has already run
+    out, a put-away paper that has since changed and come back, a pull request
+    that has left the desk. Redoing a mute puts back the time it would have
+    ended, not a whole duration from now.
 - **Agent's name**: an open status update has its agent's name printed
   sideways down its right edge, and the name stays in the window while you
   scroll through the paper. It's hidden on a contracted paper and in a window
@@ -162,7 +187,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   ("vivid-ibis · desk 1"), when `desk post` could find it. The tab name is
   as it was at the last post.
 - **Zoom**: the control in the bottom right corner, beside the update button
-  (below it in a narrow window), makes everything on the
+  (below it in a narrow window, beside undo and redo), makes everything on the
   desk smaller or larger, in steps of 5% from 70% to 130%. Its middle button
   shows the size and goes back to 95%, the default. The browser remembers the
   choice.
@@ -214,6 +239,7 @@ The API:
 - `POST /api/look`: Peter looks at the desk. It takes no body and answers with the whole desk, as `GET /api/desk` would have at that moment, so `changed_since_look` marks what changed since the look before this one. It then records the time of this look, which is the one value desk keeps about looks. The page calls it when it loads and when the update button is pressed.
 - `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from. A tab name is cut to one line of 64 characters, never refused.
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404.
+- `POST /api/undo`, `POST /api/redo`: reverse Peter's most recent action that isn't undone, or do again the one he undid most recently. Neither takes a body, and both answer with the whole desk, like the paper actions. With nothing to undo or redo they change nothing and answer the same way, because the page can be behind and a key can be pressed twice. The actions are the paper actions above that changed something; each is kept in the action log with its paper's id and title, the time, and the before and after of each of the paper's settings it changed. The log keeps the 200 most recent.
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
 - Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id, except that a note can't be muted (409).
@@ -221,6 +247,7 @@ The API:
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision and nothing else.
+- In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

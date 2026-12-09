@@ -737,3 +737,356 @@ def test_the_update_button_and_the_zoom_control_share_the_corner(page: sync_api.
     # The corner stays in the window's corner when the page is scrolled.
     page.evaluate("scrollTo(0, document.body.scrollHeight)")
     assert update_button(page).bounding_box() == button
+
+
+# --- the action log: undo and redo ----------------------------------------------
+
+CONFIRMATION_MS = 8_000  # how long the page keeps a confirmation (desk.ts)
+
+
+def undo_button(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator(".undo-control .undo")
+
+
+def redo_button(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator(".undo-control .redo")
+
+
+def confirmation(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator(".confirmation")
+
+
+def expect_offers(button: sync_api.Locator, label: str) -> None:
+    """Wait for the undo or the redo button to say what it would do, in its text and in its name."""
+    expect(button).to_have_accessible_name(label)
+    expect(button).to_have_text(label)
+    expect(button).to_be_enabled()
+
+
+def expect_offers_nothing(button: sync_api.Locator, name: str) -> None:
+    expect(button).to_have_accessible_name(name)
+    expect(button).to_have_text("")
+    expect(button).to_be_disabled()
+
+
+def test_the_undo_and_redo_buttons_say_what_they_would_do_and_do_it(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Flame map legend", "The legend is drawn.", state="done")
+    page.goto(url)
+    expect(status_tablet(page)).to_be_visible()
+    expect_offers_nothing(undo_button(page), "Nothing to undo")
+    expect_offers_nothing(redo_button(page), "Nothing to redo")
+
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(status_tablet(page)).to_have_count(0)
+    expect_offers(undo_button(page), "Undo: put away 'Flame map legend'")
+    expect_offers_nothing(redo_button(page), "Nothing to redo")
+
+    undo_button(page).click()
+    expect(status_tablet(page)).to_be_visible()
+    expect(page.locator(".muted-paper")).to_have_count(0)
+    expect_offers_nothing(undo_button(page), "Nothing to undo")
+    expect_offers(redo_button(page), "Redo: put away 'Flame map legend'")
+
+    # The buttons work from the keyboard.
+    redo_button(page).focus()
+    page.keyboard.press("Enter")
+    expect(status_tablet(page)).to_have_count(0)
+    expect(page.locator(".muted-paper")).to_contain_text("Flame map legend")
+    expect_offers(undo_button(page), "Undo: put away 'Flame map legend'")
+
+    # The log is the server's, so undo still works after a reload.
+    page.reload()
+    expect_offers(undo_button(page), "Undo: put away 'Flame map legend'")
+    undo_button(page).click()
+    expect(status_tablet(page)).to_be_visible()
+
+
+def test_ctrl_z_undoes_and_ctrl_shift_z_or_ctrl_y_redoes(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Stuck on a question", "Which way?", state=NEEDS_AN_ANSWER, task="ask")
+    post(desk, "Reading the code", "First lead.")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    question, today = tablet(page, "Stuck on a question"), tablet(page, "Today")
+    question.get_by_role("button", name="Mute for 1 day").click()
+    today.get_by_role("button", name="Contract: Today").click()
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect_offers(undo_button(page), "Undo: put away 'Reading the code'")
+    expect(page.locator(".tablet")).to_have_count(1)
+
+    # Three presses, one after the other without a wait, undo the three actions.
+    for _ in range(3):
+        page.keyboard.press("Control+z")
+    expect(status_tablet(page)).to_be_visible()
+    expect(question).to_be_visible()
+    expect(today.get_by_role("button", name="Contract: Today")).to_be_visible()
+    expect(page.locator(".muted-paper")).to_have_count(0)
+    expect_offers_nothing(undo_button(page), "Nothing to undo")
+    expect_offers(redo_button(page), "Redo: mute 'Stuck on a question' for 1 day")
+    page.keyboard.press("Control+z")  # with nothing to undo it does nothing
+    expect_offers(redo_button(page), "Redo: mute 'Stuck on a question' for 1 day")
+
+    page.keyboard.press("Control+Shift+z")
+    expect(page.locator(".muted-paper")).to_contain_text("Stuck on a question")
+    page.keyboard.press("Control+y")
+    expect(today.get_by_role("button", name="Expand: Today")).to_be_visible()
+    expect_offers(undo_button(page), "Undo: contract 'Today'")
+    expect_offers(redo_button(page), "Redo: put away 'Reading the code'")
+
+    # Cmd does the same, as on a Mac.
+    page.keyboard.press("Meta+z")
+    expect(today.get_by_role("button", name="Contract: Today")).to_be_visible()
+    page.keyboard.press("Meta+Shift+z")
+    expect(today.get_by_role("button", name="Expand: Today")).to_be_visible()
+
+    # A new action discards what could have been redone.
+    today.get_by_role("button", name="Expand: Today").click()
+    expect_offers(undo_button(page), "Undo: expand 'Today'")
+    expect_offers_nothing(redo_button(page), "Nothing to redo")
+    page.keyboard.press("Control+y")
+    expect(status_tablet(page)).to_be_visible()  # still on the desk: the put away wasn't redone
+    assert [p.title for s in desk.view().sections for p in s.papers] == ["Today", "Reading the code"]
+
+
+def test_ctrl_z_in_a_notes_text_undoes_the_typing_and_not_a_desk_action(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Reading the code", "First lead.")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect_offers(undo_button(page), "Undo: put away 'Reading the code'")
+    undos_and_redos: list[str] = []
+    page.on("request", lambda request: undos_and_redos.append(request.url) if request.url.endswith(("/api/undo", "/api/redo")) else None)
+
+    tablet(page, "Today").get_by_role("button", name="Edit: Today").click()
+    textarea = page.locator("textarea")
+    expect(textarea).to_be_focused()
+    textarea.press_sequentially(" More.")
+    expect(textarea).to_have_value("# Today\n\nShip notes. More.")
+    textarea.press("Control+z")
+    expect(textarea).to_have_value("# Today\n\nShip notes.")  # the typing is what's undone
+    textarea.press("Control+Shift+z")
+    expect(textarea).to_have_value("# Today\n\nShip notes. More.")
+    textarea.press("Control+z")
+    textarea.press("Control+y")
+    expect(textarea).to_have_value("# Today\n\nShip notes. More.")
+
+    # The desk's own action is as it was: the paper is still put away, and the server wasn't asked.
+    poll(page)
+    expect(status_tablet(page)).to_have_count(0)
+    expect_offers(undo_button(page), "Undo: put away 'Reading the code'")
+    assert undos_and_redos == []
+
+    # The same goes for a new note's text.
+    textarea.press("Control+Enter")
+    expect(page.locator("textarea")).to_have_count(0)
+    page.get_by_role("button", name="Write a note").click()
+    page.locator("textarea").press_sequentially("Tomorrow")
+    page.locator("textarea").press("Control+z")
+    expect(page.locator("textarea")).to_have_value("")
+    assert undos_and_redos == []
+
+    # Out of the text box, the same key undoes the desk's last action.
+    page.locator("textarea").press("Escape")
+    expect(page.locator("textarea")).to_have_count(0)
+    page.keyboard.press("Control+z")
+    expect(status_tablet(page)).to_be_visible()
+    assert [url.rsplit("/", 1)[1] for url in undos_and_redos] == ["undo"]
+
+
+def test_an_action_is_confirmed_with_an_undo_and_the_confirmation_goes_away_by_itself(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    page.clock.install()  # the test moves the page's clock on, and waits for nothing
+    post(desk, "Flame map legend", "The legend is drawn.", state="done")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    expect(status_tablet(page)).to_be_visible()
+    expect(confirmation(page)).to_be_hidden()
+
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(confirmation(page).locator(".confirmation-text")).to_have_text("Put away 'Flame map legend'")
+    expect(confirmation(page)).to_have_role("status")
+    undo_in_confirmation = confirmation(page).get_by_role("button")
+    expect(undo_in_confirmation).to_have_text("Undo")
+    expect(undo_in_confirmation).to_have_accessible_name("Undo: put away 'Flame map legend'")
+
+    # It's one Shift+Tab from the undo button, and Enter presses it.
+    undo_button(page).focus()
+    page.keyboard.press("Shift+Tab")
+    expect(undo_in_confirmation).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(status_tablet(page)).to_be_visible()
+    expect(confirmation(page)).to_be_hidden()
+    expect_offers(redo_button(page), "Redo: put away 'Flame map legend'")
+
+    # Each action's confirmation takes the place of the one before, and undo or redo takes it away.
+    tablet(page, "Today").get_by_role("button", name="Contract: Today").click()
+    expect(confirmation(page).locator(".confirmation-text")).to_have_text("Contracted 'Today'")
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(confirmation(page).locator(".confirmation-text")).to_have_text("Put away 'Flame map legend'")
+    expect(confirmation(page).get_by_role("button")).to_have_count(1)
+    page.keyboard.press("Control+z")
+    expect(status_tablet(page)).to_be_visible()
+    expect(confirmation(page)).to_be_hidden()
+
+    # It stays while the keyboard is on it, and goes once it has been left alone for a while.
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(confirmation(page)).to_be_visible()
+    page.mouse.move(0, 0)
+    page.clock.fast_forward(CONFIRMATION_MS - 1000)
+    expect(confirmation(page)).to_be_visible()
+    undo_in_confirmation.focus()
+    page.clock.fast_forward(CONFIRMATION_MS)
+    expect(confirmation(page)).to_be_visible()
+    undo_in_confirmation.blur()
+    page.clock.fast_forward(CONFIRMATION_MS)
+    expect(confirmation(page)).to_be_hidden()
+    # The undo button still offers it.
+    expect_offers(undo_button(page), "Undo: put away 'Flame map legend'")
+
+
+def test_an_action_that_changes_nothing_is_confirmed_only_if_undo_is_about_that_paper(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    post(desk, "Flame map legend", "The legend is drawn.", state="done")
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    # The note is contracted in another window, and this one hasn't heard.
+    desk.set_minimised(f"note:{note_id(desk, 'Today')}", True)
+    # This window puts the legend away twice, as a double click would: the second changes nothing.
+    put_away = status_tablet(page).get_by_role("button", name="Put away")
+    put_away.dblclick()
+    expect(status_tablet(page)).to_have_count(0)
+    expect(confirmation(page).locator(".confirmation-text")).to_have_text("Put away 'Flame map legend'")
+    page.keyboard.press("Control+z")
+    expect(status_tablet(page)).to_be_visible()
+    expect(confirmation(page)).to_be_hidden()
+
+    # Contracting the note here changes nothing, and what undo would reverse is about another
+    # paper: there's nothing to confirm.
+    desk.put_away(PAPER_ID)
+    with page.expect_response("**/api/papers/minimise"):
+        tablet(page, "Today").get_by_role("button", name="Contract: Today").click()
+    expect(tablet(page, "Today").get_by_role("button", name="Expand: Today")).to_be_visible()
+    expect(confirmation(page)).to_be_hidden()
+    expect_offers(undo_button(page), "Undo: put away 'Flame map legend'")
+
+
+def test_undo_and_redo_are_drawn_at_once_and_held_changes_stay_held(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "Reading the code", "First lead.")
+    post(desk, "Other work", "Its lead.", task="other")
+    page.goto(url)
+    other = tablet(page, "Other work")
+    other.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(status_tablet(page)).to_have_count(0)
+
+    post(desk, "Other work, further on", "Second lead.", task="other")
+    post(desk, "Brand new", "Its lead.", task="new")
+    poll(page)
+    expect_held(page, "Show 2 updates")
+
+    # Undoing brings the paper back onto the desk at once. The two held changes stay held.
+    page.keyboard.press("Control+z")
+    expect(status_tablet(page)).to_be_visible()
+    expect(page.locator(".muted-paper")).to_have_count(0)
+    expect(page.locator(".tablet-title")).to_have_text(["Other work", "Reading the code"])
+    expect(other).to_have_attribute("data-mark", "not rebuilt")
+    expect_held(page, "Show 2 updates")
+
+    # So does redoing.
+    redo_button(page).click()
+    expect(status_tablet(page)).to_have_count(0)
+    expect(page.locator(".muted-paper")).to_contain_text("Reading the code")
+    expect(page.locator(".tablet-title")).to_have_text(["Other work"])
+    expect(other).to_have_attribute("data-mark", "not rebuilt")
+    expect_held(page, "Show 2 updates")
+
+    # An action in another window shows on the buttons at the next poll, without moving a paper.
+    desk.undo()
+    poll(page)
+    expect_offers(redo_button(page), "Redo: put away 'Reading the code'")
+    expect_offers_nothing(undo_button(page), "Nothing to undo")
+    expect(status_tablet(page)).to_have_count(0)
+    expect_held(page, "Show 3 updates")
+    update_button(page).click()
+    expect(page.locator(".tablet-title")).to_have_text(["Brand new", "Other work, further on", "Reading the code"])
+    expect_up_to_date(page)
+
+
+def test_with_a_server_from_before_the_action_log_the_page_has_no_undo(page: sync_api.Page, desk: Desk, url: str) -> None:
+    def as_before_the_action_log(route: sync_api.Route) -> None:
+        response = route.fetch()
+        view = response.json()
+        if isinstance(view, dict):
+            view.pop("undo", None)
+            view.pop("redo", None)
+        route.fulfill(response=response, json=view)
+
+    page.route("**/api/**", as_before_the_action_log)
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url.rsplit("/", 1)[1]))
+    post(desk, "Flame map legend", "The legend is drawn.", state="done")
+    page.goto(url)
+    expect(status_tablet(page)).to_be_visible()
+    expect(page.locator(".undo-control")).to_be_hidden()
+    expect_up_to_date(page)
+    expect(page.locator(".zoom-control")).to_be_visible()
+
+    # The actions work as they did, with no confirmation, and the keys ask the server for nothing.
+    status_tablet(page).get_by_role("button", name="Put away").click()
+    expect(status_tablet(page)).to_have_count(0)
+    expect(confirmation(page)).to_be_hidden()
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+Shift+z")
+    page.keyboard.press("Control+y")
+    poll(page)
+    expect(status_tablet(page)).to_have_count(0)
+    expect(page.locator(".undo-control")).to_be_hidden()
+    assert "undo" not in requests and "redo" not in requests
+
+
+def overlap(a: dict[str, float], b: dict[str, float]) -> bool:
+    """Whether two boxes on the page share any area."""
+    return (
+        a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"]
+        and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]
+    )
+
+
+@pytest.mark.parametrize("width", [390, 700, 1440])
+def test_undo_and_redo_fit_in_the_corner_with_the_longest_labels(page: sync_api.Page, desk: Desk, url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    long_headline = "A headline that takes all of the hundred and sixty characters a status update may have " * 2
+    post(desk, long_headline[:160].strip(), "First lead.")
+    post(desk, long_headline[:150].strip(), "Its lead.", task="other")
+    page.goto(url)
+    for paper in (status_tablet(page), tablet(page, "Its lead.")):
+        paper.get_by_role("button", name="Put away").click()
+        expect(paper).to_have_count(0)
+    page.keyboard.press("Control+z")
+    for task in ("one", "two"):
+        post(desk, f"Stuck on question {task}", "Which way?", state=NEEDS_AN_ANSWER, task=task)
+    poll(page)
+    expect_held(page, "Show 2 updates, 2 need you")
+    # Both buttons have a label that's cut short on the page, and whole in the button's name and tooltip.
+    expect(undo_button(page)).to_have_accessible_name(f"Undo: put away '{long_headline[:160].strip()}'")
+    expect(redo_button(page)).to_have_attribute("title", f"Redo: put away '{long_headline[:150].strip()}'")
+
+    def expect_tidy(*controls: sync_api.Locator) -> None:
+        boxes = [control.bounding_box() for control in controls]
+        for box in boxes:
+            assert box and box["x"] >= 8 and box["x"] + box["width"] <= width - 8, box
+            assert box["y"] + box["height"] <= 800 - 8, box
+        for position, box in enumerate(boxes):
+            assert not any(overlap(box, other) for other in boxes[position + 1 :]), boxes
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+    corner = (undo_button(page), redo_button(page), update_button(page), page.locator(".zoom-control"))
+    expect_tidy(*corner)
+    for button in (undo_button(page), redo_button(page)):
+        assert (button.bounding_box() or {})["width"] >= 32  # still big enough to press
+
+    # The confirmation of a long title sits above them, inside the window.
+    tablet(page, "Its lead.").get_by_role("button", name="Put away").click()
+    expect(confirmation(page)).to_be_visible()
+    expect_tidy(confirmation(page), *corner)

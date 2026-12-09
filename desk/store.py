@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from .domain import (
+    Action,
+    ActionLog,
     AgentState,
     Attachment,
     Block,
@@ -21,6 +23,7 @@ from .domain import (
     NeedsKind,
     Note,
     PaperPrefs,
+    PrefsChange,
     PrSnapshot,
     PullRequest,
     StatusContent,
@@ -87,6 +90,18 @@ CREATE TABLE last_look (
     looked_at REAL NOT NULL
 );
 ALTER TABLE pr_snapshot ADD COLUMN first_fetched_at TEXT NOT NULL DEFAULT '{}';  -- JSON: paper id -> time
+""",
+    # 4: the action log, for undo and redo. One row for each of Peter's actions.
+    """
+CREATE TABLE action_log (
+    position INTEGER PRIMARY KEY,  -- the order Peter did them in, from 1
+    undone INTEGER NOT NULL,       -- 1: he undid it, so it can be redone. Those are the last rows.
+    kind TEXT NOT NULL,
+    paper_id TEXT NOT NULL,
+    paper_title TEXT NOT NULL,     -- as it was when the action was done
+    done_at REAL NOT NULL,
+    changes TEXT NOT NULL          -- JSON: each field of paper_prefs it touched, before and after
+);
 """,
 )
 
@@ -234,9 +249,51 @@ class Store:
 
     def save_prefs(self, paper_id: str, prefs: PaperPrefs) -> None:
         with self._db() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO paper_prefs VALUES (?, ?, ?, ?)",
-                (paper_id, prefs.minimised, prefs.muted_until, prefs.put_away_at),
+            _save_prefs(db, paper_id, prefs)
+
+    # --- the action log -------------------------------------------------------
+
+    def action_log(self) -> ActionLog:
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT undone, kind, paper_id, paper_title, done_at, changes FROM action_log ORDER BY position"
+            ).fetchall()
+        done: list[Action] = []
+        undone: list[Action] = []
+        for is_undone, kind, paper_id, paper_title, done_at, changes in rows:
+            action = Action(
+                kind=kind,
+                paper_id=paper_id,
+                paper_title=paper_title,
+                done_at=done_at,
+                changes=tuple(PrefsChange(**change) for change in json.loads(changes)),
+            )
+            (undone if is_undone else done).append(action)
+        return ActionLog(done=tuple(done), undone=tuple(undone))
+
+    def save_prefs_and_action_log(self, paper_id: str, prefs: PaperPrefs, log: ActionLog) -> None:
+        """Save what an action, an undo or a redo did: the paper's prefs and the whole log as it is afterwards.
+
+        Both are saved or neither is, so the log never disagrees with what it says was done.
+        """
+        with self._db() as db:
+            _save_prefs(db, paper_id, prefs)
+            db.execute("DELETE FROM action_log")
+            db.executemany(
+                "INSERT INTO action_log (position, undone, kind, paper_id, paper_title, done_at, changes)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        position,
+                        position > len(log.done),  # the undone actions are the last rows
+                        action.kind,
+                        action.paper_id,
+                        action.paper_title,
+                        action.done_at,
+                        json.dumps([asdict(change) for change in action.changes]),
+                    )
+                    for position, action in enumerate((*log.done, *log.undone), start=1)
+                ],
             )
 
     # --- pull requests --------------------------------------------------------
@@ -293,6 +350,13 @@ def _migrate(path: Path) -> None:
             )
     finally:
         db.close()
+
+
+def _save_prefs(db: sqlite3.Connection, paper_id: str, prefs: PaperPrefs) -> None:
+    db.execute(
+        "INSERT OR REPLACE INTO paper_prefs VALUES (?, ?, ?, ?)",
+        (paper_id, prefs.minimised, prefs.muted_until, prefs.put_away_at),
+    )
 
 
 def _note(row: tuple[str, int, str, float, float]) -> Note:

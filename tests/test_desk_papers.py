@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 from desk.domain import (
+    Action,
+    ActionLog,
     AgentState,
     Done,
     Failed,
@@ -13,6 +15,7 @@ from desk.domain import (
     Note,
     NoteContent,
     PaperPrefs,
+    PrefsChange,
     PrSnapshot,
     PullRequest,
     StatusContent,
@@ -23,6 +26,7 @@ from desk.domain import (
     Working,
 )
 from desk.papers import (
+    ActionView,
     DeskView,
     EditableNote,
     PaperView,
@@ -101,7 +105,7 @@ def note(
 
 def view(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> DeskView:
     snapshot = PrSnapshot(prs=tuple(prs), fetched_at=NOW)
-    return build_view(list(statuses), list(notes), snapshot, prefs or {}, rules, now, looked_at=None)
+    return build_view(list(statuses), list(notes), snapshot, prefs or {}, rules, now, looked_at=None, action_log=ActionLog())
 
 
 def only(statuses=(), prs=(), prefs=None, rules: Rules = RULES, now: float = NOW, notes=()) -> PaperView:
@@ -243,7 +247,7 @@ def test_urgent_papers_come_first_and_needs_me_is_counted_in_the_tab() -> None:
 
 def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW - 14 * 60, error="gh timed out after 20s")
-    desk = build_view([], [], snapshot, {}, RULES, NOW, looked_at=None)
+    desk = build_view([], [], snapshot, {}, RULES, NOW, looked_at=None, action_log=ActionLog())
     assert desk.notices == ("GitHub: gh timed out after 20s. PRs were last fetched 14 min ago.",)
     assert len(papers_in(desk, "reviews")) == 1
 
@@ -396,7 +400,7 @@ def test_a_paper_is_marked_when_it_changed_or_arrived_after_the_last_look() -> N
     )
     written_after = note(written_ago=60, created_ago=60)
 
-    desk = build_view([changed_before, changed_after, reposted], [written_after], snapshot, {}, RULES, NOW, looked_at)
+    desk = build_view([changed_before, changed_after, reposted], [written_after], snapshot, {}, RULES, NOW, looked_at, ActionLog())
 
     assert changed_since_look(desk) == {
         "status:able-crane/before": False,
@@ -411,15 +415,15 @@ def test_a_paper_is_marked_when_it_changed_or_arrived_after_the_last_look() -> N
 
 def test_nothing_is_marked_on_a_desk_peter_has_never_looked_at() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW, first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 60})
-    desk = build_view([status(Working())], [], snapshot, {}, RULES, NOW, looked_at=None)
+    desk = build_view([status(Working())], [], snapshot, {}, RULES, NOW, looked_at=None, action_log=ActionLog())
     assert set(changed_since_look(desk).values()) == {False}
 
 
 def test_the_mark_is_not_part_of_the_fingerprint() -> None:
     update = status(Working(), posted_ago=5 * 60)
     snapshot = PrSnapshot(prs=(), fetched_at=NOW)
-    marked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60).sections[3].papers[0]
-    unmarked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 60).sections[3].papers[0]
+    marked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()).sections[3].papers[0]
+    unmarked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 60, action_log=ActionLog()).sections[3].papers[0]
     assert (marked.changed_since_look, unmarked.changed_since_look) == (True, False)
     assert marked.fingerprint == unmarked.fingerprint
 
@@ -427,6 +431,68 @@ def test_the_mark_is_not_part_of_the_fingerprint() -> None:
 def test_an_earlier_revision_is_marked_when_its_paper_is() -> None:
     update = status(Working(), posted_ago=5 * 60)
     snapshot = PrSnapshot(prs=(), fetched_at=NOW)
-    latest = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60).sections[3].papers[0]
+    latest = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()).sections[3].papers[0]
     earlier = status_at_revision(latest, 2, replace(update, posted_at=NOW - HOUR), NOW)
     assert earlier.changed_since_look is True
+
+
+# --- the action log -----------------------------------------------------------
+
+
+def view_with(action_log: ActionLog, statuses=()) -> DeskView:
+    return build_view(list(statuses), [], PrSnapshot(prs=(), fetched_at=NOW), {}, RULES, NOW, looked_at=None, action_log=action_log)
+
+
+def mute_action(muted_for: float, title: str = "Flame map legend", done_ago: float = HOUR) -> Action:
+    done_at = NOW - done_ago
+    change = PrefsChange("muted_until", before=None, after=done_at + muted_for)
+    return Action(kind="mute", paper_id="status:able-crane/t", paper_title=title, done_at=done_at, changes=(change,))
+
+
+def put_away_action(title: str, paper_id: str = "note:n1") -> Action:
+    change = PrefsChange("put_away_at", before=None, after=NOW - HOUR)
+    return Action(kind="put_away", paper_id=paper_id, paper_title=title, done_at=NOW - HOUR, changes=(change,))
+
+
+def test_with_an_empty_action_log_there_is_nothing_to_undo_or_redo() -> None:
+    desk = view_with(ActionLog())
+    assert (desk.undo, desk.redo) == (None, None)
+
+
+def test_undo_offers_the_last_action_done_and_redo_the_first_one_undone() -> None:
+    log = ActionLog(
+        done=(put_away_action("First"), put_away_action("Second", paper_id="note:n2")),
+        undone=(put_away_action("Third", paper_id="note:n3"), put_away_action("Fourth")),
+    )
+    desk = view_with(log)
+    assert desk.undo == ActionView(paper_id="note:n2", label="Undo: put away 'Second'", done_label="Put away 'Second'")
+    assert desk.redo == ActionView(paper_id="note:n3", label="Redo: put away 'Third'", done_label="Put away 'Third'")
+
+
+def test_a_mute_says_how_long_it_was_for() -> None:
+    def undo_label(muted_for: float) -> str:
+        undo = view_with(ActionLog(done=(mute_action(muted_for),))).undo
+        assert undo is not None
+        return undo.label
+
+    assert undo_label(HOUR) == "Undo: mute 'Flame map legend' for 1 hour"
+    assert undo_label(12 * HOUR) == "Undo: mute 'Flame map legend' for 12 hours"
+    assert undo_label(14 * DAY) == "Undo: mute 'Flame map legend' for 14 days"
+    # A time that's a duration after another isn't exact: the label is for the nearest second.
+    assert undo_label(DAY + 2e-7) == "Undo: mute 'Flame map legend' for 1 day"
+    # A duration that desk doesn't offer, as an older desk's log might have, still reads.
+    assert undo_label(3 * HOUR) == "Undo: mute 'Flame map legend' for 3 hours"
+    done = view_with(ActionLog(done=(mute_action(2 * DAY),))).undo
+    assert done is not None and done.done_label == "Muted 'Flame map legend' for 2 days"
+
+
+def test_an_action_reads_as_it_was_done_whatever_the_paper_is_now() -> None:
+    # The status update has another headline now, and the mute ran out long ago.
+    update = replace(status(Working()), content=replace(status(Working()).content, headline="Something else"))
+    desk = view_with(ActionLog(done=(mute_action(HOUR, title="Tests in progress", done_ago=3 * DAY),)), statuses=[update])
+    assert desk.sections[3].papers[0].title == "Something else"
+    assert desk.undo == ActionView(
+        paper_id="status:able-crane/t",
+        label="Undo: mute 'Tests in progress' for 1 hour",
+        done_label="Muted 'Tests in progress' for 1 hour",
+    )

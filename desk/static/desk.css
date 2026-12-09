@@ -700,12 +700,12 @@ td { font-variant-numeric: tabular-nums; }
   .agent-edge { display: none; }
 }
 
-/* --- the page's corner: the update button and the zoom control -------------- */
+/* --- the page's corner: undo and redo, the update button and the zoom control -- */
 
 /* Room to scroll the last paper clear of the corner, whatever the zoom. */
 body { padding-block-end: 44px; }
 
-/* Fixed in the window's bottom right, however far the page is scrolled. The two
+/* Fixed in the window's bottom right, however far the page is scrolled. The three
    are the same height and share one look. */
 .desk-corner {
   position: fixed;
@@ -715,11 +715,103 @@ body { padding-block-end: 44px; }
   display: flex;
   align-items: stretch;
   gap: 6px;
+  max-width: calc(100% - 16px);
+  /* Only its controls take clicks, not the gaps between them: a paper shows through those. */
+  pointer-events: none;
 }
+
+.desk-corner > * { pointer-events: auto; }
+
+/* Undo and redo: one control in two parts, like the zoom control. A button that
+   has something to do says what beside its arrow, cut short where the window is
+   narrow; one with nothing to do is only its arrow. */
+.undo-control {
+  flex: 0 1 auto;
+  display: flex;
+  min-width: 0;
+  border: 1px solid #a59b85;
+  border-radius: 3px;
+  background: #f6f0e4;
+  box-shadow: 0 2px 4px #49341e26;
+}
+
+.undo-control button {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 .8rem/1 "DM Sans", system-ui, sans-serif;
+}
+
+.undo-control button + button { border-inline-start: 1px solid var(--rule); }
+.undo-control .icon { width: 14px; height: 14px; }
+/* The redo arrow is the undo arrow, turned to point the other way. */
+.undo-control .redo .icon { transform: scaleX(-1); }
+.undo-label { min-width: 0; max-width: 17rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-label:empty { display: none; }
+.undo-control button:hover:not(:disabled) { background: #ece3d0; }
+.undo-control button:disabled { cursor: default; color: #8a8d82; }
+.undo-control button:focus-visible { outline-offset: -3px; }
+
+/* The confirmation of an action, just above the corner: quiet, where a notice of
+   something wrong is loud. */
+.confirmation {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: min(100%, 30rem);
+  padding: 2px 3px 2px 10px;
+  border: 1px solid #a59b85;
+  border-radius: 3px;
+  background: #fffcf4f2;
+  color: var(--quiet);
+  font: 500 .78rem/1.35 "DM Sans", system-ui, sans-serif;
+  box-shadow: 0 2px 4px #49341e26;
+}
+
+.confirmation:empty { display: none; }
+
+/* A long title takes a second line, then is cut. */
+.confirmation-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-text::after { content: " \00b7"; }
+
+.confirmation button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--mine);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.confirmation button:hover { background: #ece3d0; }
 
 /* With nothing held it's a quiet label. With updates held it's the one filled
    button on the page. */
 .update-desk {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -738,14 +830,18 @@ body { padding-block-end: 44px; }
 .update-desk:disabled { border-color: #a59b85; background: #f6f0e4; color: var(--quiet); cursor: default; }
 .update-desk .needs-me { padding: 4px 6px; border-radius: 2px; background: var(--important); color: #543719; }
 
-/* In a narrow window the button sits above the zoom control, so its longest
-   label fits. */
+/* In a narrow window the update button sits above the other two, so its longest
+   label fits. Undo and redo are beside the zoom control, in the room it leaves. */
 @media (max-width: 480px) {
   body { padding-block-end: 84px; }
-  .desk-corner { flex-direction: column; align-items: flex-end; }
+  .desk-corner { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .update-desk { grid-area: 1 / 1 / auto / -1; justify-self: end; }
+  .undo-control { grid-area: 2 / 1; justify-self: end; max-width: 100%; }
+  .zoom-control { grid-area: 2 / 2; }
 }
 
 .zoom-control {
+  flex: none;
   display: grid;
   grid-template-columns: 32px 48px 32px;
   border: 1px solid #a59b85;

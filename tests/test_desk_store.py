@@ -10,7 +10,19 @@ from pathlib import Path
 import pytest
 
 from desk import store as store_module
-from desk.domain import Note, PaperPrefs, PrSnapshot, PullRequest, StatusContent, StatusKey, StatusUpdate, Working
+from desk.domain import (
+    Action,
+    ActionLog,
+    Note,
+    PaperPrefs,
+    PrefsChange,
+    PrSnapshot,
+    PullRequest,
+    StatusContent,
+    StatusKey,
+    StatusUpdate,
+    Working,
+)
 from desk.store import Store
 
 # The schema desk had before it kept a version: what `CREATE TABLE IF NOT EXISTS` had made by 9 December 2026.
@@ -95,6 +107,8 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
     # Migration 3: the pull requests it had are kept, with no time of first fetch, and Peter has never looked.
     assert store.pr_snapshot() == PrSnapshot(prs=(PullRequest(**PR_ROW),), fetched_at=150.0)
     assert store.last_looked_at() is None
+    # Migration 4: an empty action log, so there's nothing to undo.
+    assert store.action_log() == ActionLog()
 
     migrated = path.read_bytes()
     Store(path)
@@ -104,12 +118,13 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
 def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     path = tmp_path / "state" / "desk.db"
     store = Store(path)
-    assert user_version(path) == len(store_module._MIGRATIONS) >= 3
+    assert user_version(path) == len(store_module._MIGRATIONS) >= 4
     assert table_names(path) == {
-        "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look",
+        "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look", "action_log",
     }
     assert store.latest_statuses() == [] and store.latest_notes() == []
     assert store.last_looked_at() is None
+    assert store.action_log() == ActionLog()
 
 
 def test_a_migration_that_fails_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,3 +206,60 @@ def test_the_pull_requests_are_read_back_with_when_each_was_first_fetched(tmp_pa
     )
     store.save_pr_snapshot(snapshot)
     assert store.pr_snapshot() == snapshot
+
+
+def action(kind: str, paper_id: str, done_at: float, *changes: PrefsChange) -> Action:
+    return Action(kind=kind, paper_id=paper_id, paper_title=f"Title of {paper_id}", done_at=done_at, changes=changes)
+
+
+def test_the_action_log_is_read_back_as_it_was_saved_with_the_prefs_it_left(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    log = ActionLog(
+        done=(
+            action("contract", "note:n1", 100.0, PrefsChange("minimised", before=None, after=True)),
+            action("mute", "pr:acme/widgets#412", 110.0, PrefsChange("muted_until", before=None, after=3710.0)),
+            action("expand", "note:n1", 120.0, PrefsChange("minimised", before=True, after=False)),
+        ),
+        undone=(
+            action("put_away", "note:n1", 130.0, PrefsChange("put_away_at", before=90.5, after=130.0)),
+            # No action touches two fields yet. One that does is kept whole.
+            action(
+                "take_out", "note:n2", 140.0,
+                PrefsChange("put_away_at", before=135.0, after=None), PrefsChange("minimised", before=False, after=None),
+            ),
+        ),
+    )
+    store.save_prefs_and_action_log("note:n1", PaperPrefs(minimised=False), log)
+
+    assert Store(path).action_log() == log  # a store opened later reads it back, in the same order
+    assert store.all_prefs() == {"note:n1": PaperPrefs(minimised=False)}
+
+    # Saving again replaces the whole log, and only that paper's prefs.
+    shorter = ActionLog(done=log.done[:1], undone=log.done[1:2])
+    store.save_prefs_and_action_log("pr:acme/widgets#412", PaperPrefs(muted_until=3710.0), shorter)
+    assert store.action_log() == shorter
+    assert store.all_prefs() == {"note:n1": PaperPrefs(minimised=False), "pr:acme/widgets#412": PaperPrefs(muted_until=3710.0)}
+    with closing(sqlite3.connect(path)) as db:
+        rows = db.execute("SELECT position, undone, kind, paper_id, paper_title, done_at, changes FROM action_log")
+        assert rows.fetchall() == [
+            (1, 0, "contract", "note:n1", "Title of note:n1", 100.0, '[{"field": "minimised", "before": null, "after": true}]'),
+            (
+                2, 1, "mute", "pr:acme/widgets#412", "Title of pr:acme/widgets#412", 110.0,
+                '[{"field": "muted_until", "before": null, "after": 3710.0}]',
+            ),
+        ]
+
+
+def test_prefs_and_the_action_log_are_saved_together_or_not_at_all(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    log = ActionLog(done=(action("contract", "note:n1", 100.0, PrefsChange("minimised", before=None, after=True)),))
+    store.save_prefs_and_action_log("note:n1", PaperPrefs(minimised=True), log)
+
+    not_json = object()  # the log can't be written with this in it
+    broken = ActionLog(done=(action("expand", "note:n1", 110.0, PrefsChange("minimised", before=True, after=not_json)),))  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        store.save_prefs_and_action_log("note:n1", PaperPrefs(minimised=False), broken)
+
+    assert store.all_prefs() == {"note:n1": PaperPrefs(minimised=True)}
+    assert store.action_log() == log

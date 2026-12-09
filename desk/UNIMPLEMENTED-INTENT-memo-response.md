@@ -109,6 +109,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 
 - What Peter does on the desk (moving, stacking, putting away, muting) is recorded, so each action can be undone and redone.
 - This comes before or with drag and drop (roadmap stage 2), because a misdrop is the case it protects against.
+- Built on 9 December 2026, before drag and drop, for the actions that exist: mute, unmute, contract, expand, put away and take out. The server keeps the log, and the page has an undo and a redo button in its bottom right corner, Ctrl+Z, and a confirmation with "Undo" after each action. See "Undo and redo" in the [README](README.md).
 
 ### 11. The herdr tab's name beside the agent's name
 

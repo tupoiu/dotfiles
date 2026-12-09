@@ -12,13 +12,14 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
 
-from desk import cli
+from desk import cli, service
 from desk.app import create_app
-from desk.domain import PullRequest
+from desk.domain import ActionLog, PrefsChange, PullRequest
 from desk.papers import Rules, UrgencyRule
 from desk.prsource import PrSourceError
 from desk.service import Desk
@@ -904,3 +905,328 @@ def test_an_earlier_revision_is_marked_as_its_paper_is(fx: Fixture) -> None:
     look(fx)
     look(fx)
     assert at_revision(fx, STATUS_PAPER_ID, 1).json()["changed_since_look"] is False
+
+
+# --- the action log: undo and redo ----------------------------------------------
+
+NEEDS_AN_ANSWER = 'state: needs_input\nneeds: {kind: question, what: "Merge now?"}'
+LEGEND = "# Flame map legend\n"
+# Each of Peter's actions on one status update that needs an answer, in an order in which each
+# changes something: the action and what it's sent with, then how it reads as a thing to undo
+# or redo, and as a thing that's done.
+ACTIONS = [
+    ("mute", {"duration": "1d"}, "mute 'Flame map legend' for 1 day", "Muted 'Flame map legend' for 1 day"),
+    ("unmute", {}, "unmute 'Flame map legend'", "Unmuted 'Flame map legend'"),
+    ("minimise", {"minimised": True}, "contract 'Flame map legend'", "Contracted 'Flame map legend'"),
+    ("minimise", {"minimised": False}, "expand 'Flame map legend'", "Expanded 'Flame map legend'"),
+    ("put-away", {}, "put away 'Flame map legend'", "Put away 'Flame map legend'"),
+    ("take-out", {}, "take out 'Flame map legend'", "Took out 'Flame map legend'"),
+]
+
+
+def act(fx: Fixture, action: str, paper_id: str, **extra: Any) -> dict[str, Any]:
+    """Do one of Peter's actions to a paper. The answer is the desk afterwards."""
+    reply = fx.client.post(f"/api/papers/{action}", json={"paper_id": paper_id, **extra})
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def undo(fx: Fixture) -> dict[str, Any]:
+    reply = fx.client.post("/api/undo")
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def redo(fx: Fixture) -> dict[str, Any]:
+    reply = fx.client.post("/api/redo")
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def undo_and_redo_labels(view: dict[str, Any]) -> tuple[str | None, str | None]:
+    """What the view says undo and redo would do. None: nothing."""
+    return (view["undo"] and view["undo"]["label"], view["redo"] and view["redo"]["label"])
+
+
+def standing(view: dict[str, Any], paper_id: str) -> tuple[str, Any]:
+    """How a paper stands in a view: where it is, and whether it's minimised (on the desk) or how its slip reads (off it)."""
+    for section in view["sections"]:
+        for paper in section["papers"]:
+            if paper["id"] == paper_id:
+                return ("on the desk", paper["minimised"])
+    for place in ("muted", "put_away"):
+        for paper in view[place]:
+            if paper["id"] == paper_id:
+                return (place, paper["label"])
+    raise AssertionError(f"the desk has no {paper_id}")
+
+
+def logged(fx: Fixture) -> ActionLog:
+    """The action log as it's stored."""
+    return Store(fx.db_path).action_log()
+
+
+def test_each_action_is_logged_and_the_view_says_what_undo_would_do(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    view = fx.client.get("/api/desk").json()
+    assert (view["undo"], view["redo"]) == (None, None)  # nothing has been done yet
+
+    for action, extra, to_do, done_label in ACTIONS:
+        fx.clock.now += 60
+        view = act(fx, action, STATUS_PAPER_ID, **extra)
+        assert view["undo"] == {"paper_id": STATUS_PAPER_ID, "label": f"Undo: {to_do}", "done_label": done_label}
+        assert view["redo"] is None
+        assert fx.client.get("/api/desk").json() == view  # the page's next poll says the same
+
+    # The log has what was done, to which paper, when, and what it changed in the paper's prefs.
+    start = fx.clock.now - 6 * 60
+    mute, unmute, contract, expand, put_away, take_out = logged(fx).done
+    assert logged(fx).undone == ()
+    assert [action.kind for action in logged(fx).done] == ["mute", "unmute", "contract", "expand", "put_away", "take_out"]
+    assert {(action.paper_id, action.paper_title) for action in logged(fx).done} == {(STATUS_PAPER_ID, "Flame map legend")}
+    assert [action.done_at for action in logged(fx).done] == [start + 60 * n for n in range(1, 7)]
+    assert mute.changes == (PrefsChange("muted_until", before=None, after=mute.done_at + DAY),)
+    assert unmute.changes == (PrefsChange("muted_until", before=mute.done_at + DAY, after=None),)
+    assert contract.changes == (PrefsChange("minimised", before=None, after=True),)
+    assert expand.changes == (PrefsChange("minimised", before=True, after=False),)
+    assert put_away.changes == (PrefsChange("put_away_at", before=None, after=put_away.done_at),)
+    assert take_out.changes == (PrefsChange("put_away_at", before=put_away.done_at, after=None),)
+
+
+def test_each_action_can_be_undone_and_redone(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    for action, extra, to_do, _ in ACTIONS:
+        before = standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID)
+        after = standing(act(fx, action, STATUS_PAPER_ID, **extra), STATUS_PAPER_ID)
+        assert after != before, action
+
+        undone = undo(fx)
+        assert standing(undone, STATUS_PAPER_ID) == before, action
+        assert undone["redo"]["label"] == f"Redo: {to_do}"
+        assert undone["redo"]["paper_id"] == STATUS_PAPER_ID
+
+        redone = redo(fx)
+        assert standing(redone, STATUS_PAPER_ID) == after, action
+        assert undo_and_redo_labels(redone) == (f"Undo: {to_do}", None)
+    assert len(logged(fx).done) == len(ACTIONS)  # undoing and redoing add nothing to the log
+
+
+def test_undo_goes_back_through_the_actions_and_redo_comes_forward_again(fx: Fixture) -> None:
+    today, tomorrow = fx.write_note("# Today"), fx.write_note("# Tomorrow")
+    act(fx, "minimise", today, minimised=True)
+    act(fx, "put-away", tomorrow)
+    view = act(fx, "put-away", today)
+    assert undo_and_redo_labels(view) == ("Undo: put away 'Today'", None)
+
+    view = undo(fx)
+    assert undo_and_redo_labels(view) == ("Undo: put away 'Tomorrow'", "Redo: put away 'Today'")
+    assert standing(view, today) == ("on the desk", True)  # back as it was put away: contracted
+    view = undo(fx)
+    assert undo_and_redo_labels(view) == ("Undo: contract 'Today'", "Redo: put away 'Tomorrow'")
+    view = undo(fx)
+    assert undo_and_redo_labels(view) == (None, "Redo: contract 'Today'")
+    assert (standing(view, today), standing(view, tomorrow)) == (("on the desk", False), ("on the desk", False))
+
+    view = redo(fx)
+    assert undo_and_redo_labels(view) == ("Undo: contract 'Today'", "Redo: put away 'Tomorrow'")
+    view = redo(fx)
+    view = redo(fx)
+    assert undo_and_redo_labels(view) == ("Undo: put away 'Today'", None)
+    assert (standing(view, today)[0], standing(view, tomorrow)[0]) == ("put_away", "put_away")
+
+
+def test_a_new_action_discards_what_could_have_been_redone(fx: Fixture) -> None:
+    today, tomorrow = fx.write_note("# Today"), fx.write_note("# Tomorrow")
+    act(fx, "put-away", today)
+    act(fx, "put-away", tomorrow)
+    undo(fx)
+    assert undo_and_redo_labels(undo(fx)) == (None, "Redo: put away 'Today'")
+    assert len(logged(fx).undone) == 2
+
+    view = act(fx, "minimise", today, minimised=True)
+    assert undo_and_redo_labels(view) == ("Undo: contract 'Today'", None)
+    assert [action.kind for action in logged(fx).done] == ["contract"]
+    assert logged(fx).undone == ()
+    assert redo(fx) == view  # there's nothing to redo now
+
+
+def test_undo_restores_only_what_the_action_changed(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    muted = act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    assert standing(muted, STATUS_PAPER_ID)[0] == "muted"
+    # Undoing the mute brings the paper back still contracted.
+    assert standing(undo(fx), STATUS_PAPER_ID) == ("on the desk", True)
+
+    # The agent asks something else, which opens the paper again. That's not Peter's action, and
+    # redoing and undoing the mute leaves it alone: the paper doesn't go back to contracted.
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "Or wait for Jon?"}', body=LEGEND))
+    assert standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID) == ("on the desk", False)
+    assert standing(redo(fx), STATUS_PAPER_ID)[0] == "muted"
+    view = undo(fx)
+    assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)
+    assert undo_and_redo_labels(view) == ("Undo: contract 'Flame map legend'", "Redo: mute 'Flame map legend' for 1 day")
+
+
+def test_an_action_that_changes_nothing_is_not_logged(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    fx.put(doc("state: done", body=LEGEND))
+    assert fx.papers()[pr_id]["minimised"] is True  # a review request that isn't flagged starts contracted
+
+    # Each paper already is what's asked for.
+    for action, paper_id, extra in [
+        ("unmute", pr_id, {}),
+        ("take-out", STATUS_PAPER_ID, {}),
+        ("minimise", STATUS_PAPER_ID, {"minimised": False}),
+        ("minimise", pr_id, {"minimised": True}),
+    ]:
+        assert act(fx, action, paper_id, **extra)["undo"] is None, action
+    assert logged(fx) == ActionLog()
+
+    muted = act(fx, "mute", pr_id, duration="1h")
+    put_away = act(fx, "put-away", STATUS_PAPER_ID)
+    assert undo_and_redo_labels(put_away) == ("Undo: put away 'Flame map legend'", None)
+    # Asking again, as a double click does, isn't a second action.
+    assert act(fx, "put-away", STATUS_PAPER_ID) == put_away
+    assert act(fx, "mute", pr_id, duration="1d") == put_away
+    assert [action.kind for action in logged(fx).done] == ["mute", "put_away"]
+    assert muted["undo"]["label"] == "Undo: mute 'PR 418' for 1 hour"
+
+    # An action that's refused isn't one either.
+    assert fx.client.post("/api/papers/put-away", json={"paper_id": "status:nobody/nothing"}).status_code == 404
+    assert fx.client.post("/api/papers/minimise", json={"paper_id": pr_id, "minimised": True}).status_code == 409
+    assert len(logged(fx).done) == 2
+
+
+def test_what_is_not_peters_action_on_a_paper_is_not_logged(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    note_paper_id = fx.write_note(NOTE)
+    fx.rewrite_note(note_paper_id, "# Tomorrow")
+    look(fx)
+    assert revisions_of(fx, STATUS_PAPER_ID).status_code == 200
+    assert at_revision(fx, note_paper_id, 1).status_code == 200
+    assert logged(fx) == ActionLog()
+
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    muted = act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    # The agent asks something else, which ends the mute and opens the paper. The log is as it was.
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "Or wait for Jon?"}', body="# Another question\n"))
+    view = fx.client.get("/api/desk").json()
+    assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)
+    assert (view["undo"], view["redo"]) == (muted["undo"], None)
+    assert [action.kind for action in logged(fx).done] == ["contract", "mute"]
+
+
+def test_with_nothing_to_undo_or_redo_both_change_nothing_and_answer_with_the_desk(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    view = fx.client.get("/api/desk").json()
+    assert undo(fx) == view
+    assert redo(fx) == view
+
+    put_away = act(fx, "put-away", paper_id)
+    assert redo(fx) == put_away  # nothing was undone
+    undone = undo(fx)
+    assert undo(fx) == undone  # a second press, with nothing left to undo
+    assert standing(undone, paper_id)[0] == "on the desk"
+    redone = redo(fx)
+    assert redo(fx) == redone
+    assert standing(redone, paper_id)[0] == "put_away"
+
+
+def test_undoing_a_mute_that_has_run_out_changes_nothing_and_does_not_mute_again(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    act(fx, "mute", STATUS_PAPER_ID, duration="1h")
+    fx.clock.now += HOUR + 1
+    back = fx.client.get("/api/desk").json()
+    assert standing(back, STATUS_PAPER_ID)[0] == "on the desk"
+    assert back["undo"]["label"] == "Undo: mute 'Flame map legend' for 1 hour"  # it still says what was done
+
+    undone = undo(fx)
+    assert undo_and_redo_labels(undone) == (None, "Redo: mute 'Flame map legend' for 1 hour")
+    assert {**undone, "undo": None, "redo": None} == {**back, "undo": None, "redo": None}  # nothing else changed
+    # Redoing it puts back the mute that has run out, so the paper stays on the desk.
+    redone = redo(fx)
+    assert (standing(redone, STATUS_PAPER_ID)[0], redone["muted"]) == ("on the desk", [])
+
+
+def test_undoing_put_away_on_a_status_update_that_has_come_back_by_itself_leaves_it_there(fx: Fixture) -> None:
+    fx.put(doc("state: done", body=LEGEND))
+    fx.clock.now += 60
+    act(fx, "put-away", STATUS_PAPER_ID)
+    fx.clock.now += 60
+    fx.put(doc(body="# Flame map legend, second go\n"))  # it says something new: it's back on the desk
+    back = fx.client.get("/api/desk").json()
+    assert standing(back, STATUS_PAPER_ID)[0] == "on the desk"
+    assert back["undo"]["label"] == "Undo: put away 'Flame map legend'"  # the title it had when it was put away
+
+    undone = undo(fx)
+    assert standing(undone, STATUS_PAPER_ID)[0] == "on the desk"
+    assert undone["put_away"] == []
+    assert undo_and_redo_labels(undone) == (None, "Redo: put away 'Flame map legend'")
+    # Redoing puts it away as of when Peter did, and it has changed since then: it stays on the desk.
+    redone = redo(fx)
+    assert (standing(redone, STATUS_PAPER_ID)[0], redone["put_away"]) == ("on the desk", [])
+    assert fx.papers()[STATUS_PAPER_ID]["title"] == "Flame map legend, second go"
+
+
+def test_undoing_an_action_on_a_pull_request_that_has_left_the_desk_is_not_an_error(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    act(fx, "mute", pr_id, duration="1d")
+    fx.source.prs = []  # merged: it's in no fetch from now on
+    fx.desk.refresh_prs()
+    gone = fx.client.get("/api/desk").json()
+    assert (gone["muted"], fx.papers()) == ([], {})
+    assert gone["undo"] == {"paper_id": pr_id, "label": "Undo: mute 'PR 418' for 1 day", "done_label": "Muted 'PR 418' for 1 day"}
+
+    undone = undo(fx)
+    assert undo_and_redo_labels(undone) == (None, "Redo: mute 'PR 418' for 1 day")
+    assert (undone["muted"], fx.papers()) == ([], {})
+    # If the pull request comes back, it's as the undo left it: not muted.
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    assert list(fx.papers()) == [pr_id]
+    assert standing(redo(fx), pr_id)[0] == "muted"
+
+
+def test_the_action_log_keeps_only_the_most_recent_actions(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "MAX_LOGGED_ACTION_COUNT", 3)
+    paper_id = fx.write_note(NOTE)
+    for minimised in (True, False, True, False, True):
+        fx.clock.now += 60
+        act(fx, "minimise", paper_id, minimised=minimised)
+    assert [action.kind for action in logged(fx).done] == ["contract", "expand", "contract"]
+    assert [action.done_at for action in logged(fx).done] == [fx.clock.now - 120, fx.clock.now - 60, fx.clock.now]
+
+    # The three it kept can be undone, and no more.
+    for label in ("Undo: expand 'Today'", "Undo: contract 'Today'", None):
+        assert undo(fx)["undo"] == (label and {"paper_id": paper_id, "label": label, "done_label": ANY})
+    assert standing(undo(fx), paper_id) == ("on the desk", False)  # as it was before the first of the three
+    assert len(logged(fx).undone) == 3
+
+
+def test_the_action_log_holds_200_actions(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    start = fx.clock.now
+    for number in range(1, 203):
+        fx.clock.now = start + number
+        fx.desk.set_minimised(paper_id, minimised=number % 2 == 1)
+    done = logged(fx).done
+    assert len(done) == 200
+    assert (done[0].done_at, done[-1].done_at) == (start + 3, start + 202)  # the first two have gone
+
+
+def test_the_action_log_is_kept_when_desk_restarts(fx: Fixture) -> None:
+    paper_id = fx.write_note(NOTE)
+    act(fx, "minimise", paper_id, minimised=True)
+    act(fx, "put-away", paper_id)
+    before = undo(fx)
+
+    restarted = Fixture(fx.db_path.parent.parent)  # another desk on the same database
+    assert restarted.client.get("/api/desk").json() == before
+    assert undo_and_redo_labels(before) == ("Undo: contract 'Today'", "Redo: put away 'Today'")
+    assert standing(undo(restarted), paper_id) == ("on the desk", False)
+    assert standing(redo(restarted), paper_id) == ("on the desk", True)

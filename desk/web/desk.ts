@@ -43,6 +43,8 @@ type Paper = {
 };
 type OffDeskPaper = { id: string; title: string; label: string };
 type Section = { id: string; title: string; papers: Paper[] };
+// An action from the action log, as the undo or the redo button offers it.
+type ActionView = { paper_id: string; label: string; done_label: string };
 type DeskView = {
   sections: Section[];
   muted: OffDeskPaper[];
@@ -50,6 +52,10 @@ type DeskView = {
   notices: string[];
   count_label: string;
   tab_title: string;
+  // The action that undo would reverse, and the one that redo would do again. null: there's none.
+  // Missing when the server is older than the action log.
+  undo?: ActionView | null;
+  redo?: ActionView | null;
 };
 
 const POLL_MS = 5000;
@@ -85,6 +91,13 @@ let actions = 0;
 // What went wrong with the last action, kept on screen for a while.
 let failure: { message: string; until: number } | null = null;
 const FAILURE_MS = 10_000;
+// How long the confirmation of an action stays, with its "Undo".
+const CONFIRMATION_MS = 8_000;
+let confirmationTimer: number | undefined;
+// The queue of undos and redos that Peter has asked for, as a promise that's settled when the last
+// of them is finished. They go to the server one at a time, so that each answer says which action
+// it reversed or did again.
+let undoOrRedoQueue: Promise<void> = Promise.resolve();
 // Whether this browser says when a select's list is open (the `:open` selector).
 const CAN_SEE_OPEN_LIST = CSS.supports("selector(:open)");
 // The size of everything on the desk. Peter's choice is kept in this browser.
@@ -849,7 +862,8 @@ function setUpdateButtonLabel(held: HeldUpdates): void {
 
 /**
  * Draw `shown`, and from `latest` the parts that keep up with the server without moving a paper:
- * the browser tab's title, the count in the heading, the notices, and how much is held.
+ * the browser tab's title, the count in the heading, the notices, what undo and redo would do, and
+ * how much is held.
  */
 function draw(): void {
   if (!shown || !latest) return;
@@ -859,6 +873,7 @@ function draw(): void {
   const notices = failure ? [failure.message, ...latest.notices] : latest.notices;
   byId("notices").replaceChildren(...notices.map((notice) => el("p", "notice", notice)));
   render(shown);
+  setUndoControl(latest);
   setUpdateButtonLabel(countHeldUpdates(shown, latest));
 }
 
@@ -870,6 +885,103 @@ function drawActionResult(view: DeskView, paperIds: string[]): void {
   shown = paperIds.reduce((merged, paperId) => withPaperAtLatest(merged, view, paperId), shown ?? view);
   latest = view;
   draw();
+}
+
+// --- undo and redo -------------------------------------------------------------
+//
+// The server keeps the action log and says in each view what undo and redo would do. The page
+// shows that on two buttons, and sends "undo" or "redo".
+
+/** One of the undo control's two buttons: an arrow, and beside it what the button would do, when there's something. */
+function undoControlButton(className: string, onClick: () => void): HTMLButtonElement {
+  const node = button("", onClick);
+  node.className = className;
+  node.append(icon("back-icon"), el("span", "undo-label"));
+  return node;
+}
+
+const undoButton = undoControlButton("undo", () => void undoOrRedo("undo"));
+const redoButton = undoControlButton("redo", () => void undoOrRedo("redo"));
+const undoControl = el("div", "undo-control");
+undoControl.setAttribute("role", "group");
+undoControl.setAttribute("aria-label", "Undo and redo");
+undoControl.append(undoButton, redoButton);
+undoControl.hidden = true; // until a view says the server has an action log
+
+/** Say on the undo and redo buttons what `view` has for each to do. A server from before the action log has neither button. */
+function setUndoControl(view: DeskView): void {
+  undoControl.hidden = view.undo === undefined;
+  const setButton = (node: HTMLButtonElement, action: ActionView | null | undefined, nothingLabel: string): void => {
+    const label = action?.label ?? "";
+    node.disabled = !action;
+    node.title = label || nothingLabel;
+    node.setAttribute("aria-label", label || nothingLabel);
+    const text = node.querySelector(".undo-label");
+    if (text) text.textContent = label;
+  };
+  setButton(undoButton, view.undo, "Nothing to undo");
+  setButton(redoButton, view.redo, "Nothing to redo");
+}
+
+/**
+ * Undo Peter's last action, or redo the one he undid last. Like his other actions it's drawn at
+ * once, on the one paper it changed, and whatever else is held stays held.
+ */
+function undoOrRedo(direction: "undo" | "redo"): Promise<void> {
+  undoOrRedoQueue = undoOrRedoQueue.then(async () => {
+    if (!latest?.[direction]) return; // nothing to undo or redo, as the disabled button says
+    const view = await send("POST", `/api/${direction}`, {});
+    if (!view) return;
+    hideConfirmation();
+    // The action that was undone is now the one that redo would do, and the other way round.
+    const action = direction === "undo" ? view.redo : view.undo;
+    drawActionResult(view, action ? [action.paper_id] : []);
+  });
+  return undoOrRedoQueue;
+}
+
+/**
+ * The confirmation that an action was done, with an "Undo" beside it: most often, Peter wants to
+ * undo something the moment he's done it. It sits above the page's corner, in view wherever the
+ * page is scrolled, and goes away by itself.
+ */
+const confirmation = el("div", "confirmation");
+confirmation.setAttribute("role", "status");
+
+function showConfirmation(action: ActionView): void {
+  const undo = button("Undo", () => void undoOrRedo("undo"));
+  undo.setAttribute("aria-label", action.label);
+  confirmation.replaceChildren(el("span", "confirmation-text", action.done_label), undo);
+  window.clearTimeout(confirmationTimer);
+  confirmationTimer = window.setTimeout(hideConfirmationWhenUnused, CONFIRMATION_MS);
+}
+
+function hideConfirmation(): void {
+  window.clearTimeout(confirmationTimer);
+  confirmation.replaceChildren();
+}
+
+/** Take the confirmation away, unless Peter is on it: it's not taken from under the pointer or the keyboard. */
+function hideConfirmationWhenUnused(): void {
+  if (confirmation.matches(":hover, :focus-within")) {
+    confirmationTimer = window.setTimeout(hideConfirmationWhenUnused, CONFIRMATION_MS);
+  } else hideConfirmation();
+}
+
+/**
+ * Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd+Z and Cmd+Shift+Z on a Mac). In a text box
+ * the keys are left alone: there they undo and redo what was typed.
+ */
+function handleUndoKeys(event: KeyboardEvent): void {
+  if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  const isRedo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey && !event.shiftKey);
+  if (!isRedo && key !== "z") return;
+  if (event.target instanceof Element && event.target.closest("textarea, input, [contenteditable]")) return;
+  // A server from before the action log has nothing to undo: the keys keep whatever the browser does with them.
+  if (latest?.undo === undefined) return;
+  event.preventDefault();
+  void undoOrRedo(isRedo ? "redo" : "undo");
 }
 
 function storedZoomPercent(): number {
@@ -1029,19 +1141,24 @@ async function send(method: "POST" | "PUT", url: string, body: Record<string, un
   return fetchPinnedRevisions(reply as DeskView);
 }
 
-/** Do one of the paper actions (mute, minimise, put away...) and draw what it did to that paper. */
+/** Do one of the paper actions (mute, minimise, put away...), draw what it did to that paper, and confirm it. */
 async function act(action: string, body: { paper_id: string } & Record<string, unknown>): Promise<void> {
   const view = await send("POST", `/api/papers/${action}`, body);
-  if (view) drawActionResult(view, [body.paper_id]);
+  if (!view) return;
+  drawActionResult(view, [body.paper_id]);
+  // The action that undo would now reverse is this one, unless the paper already was as asked.
+  if (view.undo?.paper_id === body.paper_id) showConfirmation(view.undo);
 }
 
-// The page's bottom right corner: the update button, then the zoom control. It sits beside <main>,
-// not in it, so it keeps its own size while the desk's changes.
+// The page's bottom right corner: the undo control, the update button, then the zoom control, with
+// the confirmation of an action above them. It sits beside <main>, not in it, so it keeps its own
+// size while the desk's changes.
 const desk = document.querySelector<HTMLElement>("main");
 if (!desk) throw new Error("desk.html has no <main>");
 const corner = el("div", "desk-corner");
-corner.append(updateButton, zoomControl(desk));
+corner.append(confirmation, undoControl, updateButton, zoomControl(desk));
 desk.after(corner);
+document.addEventListener("keydown", handleUndoKeys);
 void look();
 setInterval(() => void refresh(), POLL_MS);
 window.addEventListener("hashchange", showLinkedPaper);
