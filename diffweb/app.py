@@ -296,6 +296,18 @@ def index(request: Request, config: DiffwebConfig = Depends(get_config)) -> Any:
     return response
 
 
+@app.get("/api/worktrees")
+def api_worktrees(config: DiffwebConfig = Depends(get_config)) -> Any:
+    """Every worktree diffweb lists, with its page's id and its branch: what a
+    script needs to link to a branch's page. Discovery only, no git summaries,
+    so it answers in a fraction of the index page's time."""
+    return [
+        {"id": w.id, "name": w.name, "path": w.path, "branch": w.branch}
+        for w in gitio.discover(config)
+        if w.live
+    ]
+
+
 @app.get("/w/{wt_id}", response_class=HTMLResponse)
 def worktree_page(
     request: Request,

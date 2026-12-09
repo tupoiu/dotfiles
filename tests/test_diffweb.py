@@ -584,6 +584,16 @@ def test_index_lists_worktrees(client: TestClient, config: DiffwebConfig) -> Non
     assert "proj.other" in r.text and "feature" in r.text
 
 
+def test_api_worktrees_gives_each_page_id_and_branch(client: TestClient, config: DiffwebConfig) -> None:
+    r = client.get("/api/worktrees")
+    assert r.status_code == 200
+    by_name = {w["name"]: w for w in r.json()}
+    assert by_name["proj.other"]["branch"] == "other"
+    assert by_name["proj"]["id"] == wt_id(config, "proj")
+    # The id is what a link needs: the page answers to it.
+    assert client.get(f"/w/{by_name['proj.other']['id']}").status_code == 200
+
+
 def test_worktree_page_renders(client: TestClient, config: DiffwebConfig) -> None:
     r = client.get(f"/w/{wt_id(config, 'proj')}")
     assert r.status_code == 200

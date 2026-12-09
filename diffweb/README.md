@@ -551,7 +551,7 @@ Not built: GitHub's review comments are not shown.
 | `testlist.py` | the tests a range adds, changes or removes, with their docstrings, for the Tests tab |
 | `projects.py` | each changed file's project and kind (code, tests, docs), for the flame map |
 | `state.py` | SQLite reviewed-state and per-worktree base-ref overrides |
-| `app.py` | FastAPI routes |
+| `app.py` | FastAPI routes. `/api/worktrees` lists each worktree's page id, path and branch, for scripts that link to a branch's page |
 | `hud/` | the PR dashboard: `github.py` (GraphQL queries + parsing), `service.py` (state DB cache, worktree matching), `routes.py`, `templates/hud.html` |
 | `web/hud/hud.ts` | the HUD page script: draws every row from `/api/hud` and `/api/hud/details` |
 | `prs.py` | the PR page: naming a PR, `gh pr view`, fetching its commits into `pr_cache`, "new since I looked", the landing lists |
