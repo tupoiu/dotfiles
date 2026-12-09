@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #282b24;
+      --quiet: #55594e;
+      --paper: #fffcf4;
+      --rule: #d5cdbb;
+      --mine: #244b40;
+      --theirs: #e9d2a7;
+      --urgent: #9c302a;
+      --display: "Fraunces", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      --shadow: 0 1px 2px #49341e38, 0 7px 13px -4px #49341e45;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: #f3eadd url(wood.svg) repeat;
+      color: var(--ink);
+      font: 400 16px/1.5 "DM Sans", system-ui, sans-serif;
+    }
+
+    h1, h2, h3, p, figure { margin: 0; }
+    h1, h3 { font-family: var(--display); font-weight: 600; }
+    button, summary { font: inherit; }
+    summary { cursor: pointer; }
+    summary::marker { color: var(--mine); }
+    a { color: #254e44; font-weight: 700; text-underline-offset: .2em; }
+    a:hover { color: #633b29; }
+    :focus-visible { outline: 2px solid #214c70; outline-offset: 3px; }
+
+    .desk {
+      width: min(100%, 1560px);
+      margin-inline: auto;
+      padding: 32px clamp(16px, 3.5vw, 56px) 44px;
+    }
+
+    .desk-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 24px;
+      padding: 0 2px 17px;
+      margin-block-end: 23px;
+      border-bottom: 1px solid #a38e73;
+      box-shadow: 0 1px #fff9ef;
+    }
+
+    h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.055em; }
+    .desk-count { color: #504638; font: 400 .8rem/1.4 var(--mono); }
+
+    .surface {
+      display: grid;
+      grid-template-columns: minmax(0, .92fr) minmax(0, .95fr) minmax(0, 1.5fr);
+      gap: clamp(18px, 2.3vw, 36px);
+      align-items: start;
+    }
+
+    .area {
+      min-width: 0;
+      display: grid;
+      align-content: start;
+      gap: 22px;
+      padding: 15px 12px 26px;
+    }
+
+    .inlay {
+      border-top: 1px solid #9c876c;
+      border-left: 1px solid #b39d80;
+      box-shadow: inset 1px 1px #fffaf0;
+    }
+
+    .area-title {
+      color: #514333;
+      font: 600 .81rem/1.4 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .14em;
+      text-shadow: 0 1px #fff8ed;
+    }
+
+    .blotter {
+      padding: 15px clamp(14px, 2vw, 30px) 28px;
+      background: #dce1d3;
+      border: 1px solid #9aa38c;
+      border-radius: 4px;
+      outline: 1px dashed #98a28d;
+      outline-offset: -6px;
+      box-shadow: inset 0 0 0 4px #cbd2c0, 0 3px 7px #4e472b30;
+    }
+
+    .blotter .area-title { color: #39473b; text-shadow: 0 1px #eff0e7; }
+
+    .paper {
+      min-width: 0;
+      position: relative;
+      background: var(--paper);
+      border-radius: 2px;
+      box-shadow: var(--shadow);
+    }
+
+    .paper-body { padding: 16px 17px; }
+    .paper-body > * + * { margin-block-start: 11px; }
+
+    .band {
+      display: block;
+      padding: 7px 17px;
+      border-radius: 2px 2px 0 0;
+      font: 600 .72rem/1.3 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .075em;
+    }
+
+    .mine { background: var(--mine); color: var(--paper); }
+    .theirs { background: var(--theirs); color: #42331b; }
+
+    .kind {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--quiet);
+      font: 500 .74rem/1.35 var(--mono);
+      letter-spacing: .025em;
+    }
+
+    .symbols { position: absolute; }
+
+    .icon {
+      flex: none;
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.55;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .paper-title {
+      display: block;
+      margin-block-start: 6px;
+      font: 600 clamp(1.32rem, 1.85vw, 1.75rem)/1.15 var(--display);
+      letter-spacing: -.027em;
+      overflow-wrap: anywhere;
+    }
+
+    .status-lead { margin-block-start: 9px; }
+    .compact { font-size: .94rem; }
+    code { padding: 2px 4px; background: #eee8db; font: 500 .88em var(--mono); }
+
+    .disclosure {
+      border-top: 1px solid var(--rule);
+      font-size: .88rem;
+    }
+
+    .disclosure > summary {
+      min-height: 40px;
+      padding: 8px 0;
+      align-content: center;
+      font-weight: 700;
+      color: var(--mine);
+    }
+
+    .disclosure > summary:hover, .sheet-toggle > summary:hover .paper-title { color: #633b29; }
+    .disclosure > p { padding-block-end: 8px; }
+    .disclosure + .disclosure { margin-block-start: 0; }
+
+    .todo-progress {
+      display: block;
+      width: 100%;
+      height: 9px;
+      margin: 1px 0 12px;
+      accent-color: var(--mine);
+    }
+
+    .signature {
+      display: block;
+      color: var(--quiet);
+      font: 500 .78rem/1.4 var(--mono);
+      text-align: right;
+    }
+
+    .mute, .links {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 10px;
+      font-size: .84rem;
+    }
+
+    .links { column-gap: 15px; }
+    .mute button {
+      min-height: 44px;
+      padding: 0 10px;
+      border: 1px solid #a59b85;
+      border-radius: 2px;
+      background: #f6f0e4;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .able-sheet { transform: rotate(-.75deg); }
+    .urgent-sheet {
+      margin-inline: 2px 0;
+      background: #fff3ec;
+      transform: rotate(.85deg);
+      box-shadow: var(--shadow), inset 0 -2px var(--urgent);
+    }
+
+    .urgent-sheet .kind { color: #813029; }
+    .urgent-sheet .paper-body { padding-block-start: 19px; }
+
+    .sticker {
+      position: absolute;
+      z-index: 1;
+      top: 16px;
+      right: 10px;
+      padding: 5px 8px;
+      background: var(--urgent);
+      color: #fffaf4;
+      box-shadow: 0 2px 2px #74372c40;
+      transform: rotate(7deg);
+      font: 600 .72rem/1.2 var(--mono);
+      letter-spacing: .08em;
+    }
+
+    .sheet-toggle > summary { display: block; position: relative; }
+    .sheet-toggle > summary::-webkit-details-marker { display: none; }
+
+    .sheet-toggle > summary::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      right: 12px;
+      width: 7px;
+      height: 7px;
+      border-right: 2px solid var(--mine);
+      border-bottom: 2px solid var(--mine);
+      transform: translateY(-70%) rotate(45deg);
+    }
+
+    .sheet-toggle[open] > summary::after { top: 52px; transform: rotate(225deg); }
+    .sheet-toggle[open] > summary .sheet-meta { display: block; padding: 14px 30px 0 17px; }
+    .sheet-toggle[open] > .paper-body { padding-block-start: 12px; }
+
+    .sheet-toggle:not([open]) > summary {
+      display: flex;
+      align-items: center;
+      min-height: 46px;
+      padding-right: 26px;
+      gap: 9px;
+    }
+
+    .sheet-toggle:not([open]) .band {
+      flex: none;
+      display: grid;
+      place-items: center;
+      align-self: stretch;
+      padding: 5px 8px;
+      border-radius: 2px 0 0 2px;
+      letter-spacing: 0;
+      font-size: .69rem;
+    }
+
+    .sheet-toggle:not([open]) .sheet-meta {
+      display: flex;
+      align-items: center;
+      flex: 1;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .sheet-toggle:not([open]) .kind { flex: none; }
+    .sheet-toggle:not([open]) .kind-text { display: none; }
+    .slip-label, .slip-age { display: none; }
+    .sheet-toggle:not([open]) .full-label { display: none; }
+    .sheet-toggle:not([open]) .slip-label { display: inline; }
+    .sheet-toggle:not([open]) .slip-age {
+      display: inline;
+      flex: none;
+      margin-inline-start: auto;
+      color: var(--quiet);
+      font: 500 .71rem/1.25 var(--mono);
+    }
+
+    .sheet-toggle:not([open]) .paper-title {
+      min-width: 0;
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: 700 .87rem/1.35 "DM Sans", system-ui, sans-serif;
+      letter-spacing: 0;
+    }
+
+    .review-slip { transform: rotate(.9deg); }
+    .own-pr { margin: 4px 7px 0 2px; transform: rotate(-.8deg); }
+
+    .reading-sheet {
+      --pad: clamp(17px, 2vw, 30px);
+      container-type: inline-size;
+      box-shadow: 0 1px 2px #372f2540, 3px 11px 19px -5px #372f2557;
+    }
+
+    .reading-sheet .band { padding-inline: var(--pad); }
+    .reading-sheet .paper-body { padding: 21px var(--pad) 18px; }
+    .reading-sheet .paper-title {
+      font-size: clamp(1.95rem, 2.8vw, 2.75rem);
+      max-width: 18ch;
+    }
+
+    .reading-sheet .status-lead { font-size: 1.045rem; margin-block: 12px 17px; }
+
+    .evidence {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 12px;
+      margin: 0 0 14px;
+      align-items: center;
+    }
+
+    .chart {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #f3eee2;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+    }
+
+    .chart text { fill: #3e4b40; font: 500 12px var(--mono); }
+    .chart .delta { fill: var(--mine); font-weight: 600; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: .83rem;
+    }
+
+    th, td { padding: 7px 4px; border-bottom: 1px solid var(--rule); }
+    thead th { color: var(--quiet); vertical-align: bottom; }
+    tbody th { font-weight: 600; }
+    td { font-variant-numeric: tabular-nums; }
+
+    .screenshot-sheet { margin-inline: 15px 5px; transform: rotate(.7deg); }
+    .screenshot-sheet .paper-body { padding-block: 13px; }
+
+    .photo {
+      position: relative;
+      margin: 5px 4px 11px;
+      padding: 7px 7px 3px;
+      background: #fffdf7;
+      border: 1px solid #d7ccba;
+      box-shadow: 0 2px 4px #48372229;
+      transform: rotate(-1.2deg);
+    }
+
+    .photo::before, .photo::after {
+      content: "";
+      position: absolute;
+      top: -6px;
+      width: 37px;
+      height: 14px;
+      background: #d4b878cf;
+    }
+
+    .photo::before { left: -9px; transform: rotate(-33deg); }
+    .photo::after { right: -9px; transform: rotate(30deg); }
+
+    .photo svg { display: block; width: 100%; height: 73px; background: #283c37; }
+    .photo figcaption { text-align: center; padding: 3px 0; color: var(--quiet); font: 500 .72rem var(--mono); }
+
+    @media (max-width: 1140px) {
+      .surface { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .blotter { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .blotter .area-title { grid-column: 1 / -1; }
+      .screenshot-sheet { align-self: start; margin: 22px 0 0; }
+    }
+
+    @media (max-width: 700px) {
+      .desk { padding-top: 23px; }
+      .surface, .blotter { grid-template-columns: minmax(0, 1fr); }
+      .area { gap: 18px; }
+      .inlay { padding-bottom: 13px; }
+      .screenshot-sheet { margin: 0 3px; }
+    }
+
+    @container (max-width: 395px) {
+      .evidence { grid-template-columns: minmax(0, 1fr); }
+      .chart { max-width: 260px; }
+    }
+
+    @media (max-width: 380px) {
+      .paper-body { padding-inline: 13px; }
+      .sticker { right: 7px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol id="pr-icon" viewBox="0 0 20 20">
+      <circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="16" r="2"/>
+      <path d="M5 6v8m10 0V8a4 4 0 0 0-4-4h-1m2.5-2.5L10 4l2.5 2.5"/>
+    </symbol>
+    <symbol id="update-icon" viewBox="0 0 20 20">
+      <path d="M4 2.5h8l4 4v11H4zM12 2.5v4h4M7 10h6m-6 3.5h6"/>
+    </symbol>
+  </svg>
+
+  <main class="desk">
+    <header class="desk-heading">
+      <h1>Desk</h1>
+      <p class="desk-count">6 papers on the desk</p>
+    </header>
+
+    <div class="surface">
+      <section class="area inlay" aria-labelledby="needs-me">
+        <h2 class="area-title" id="needs-me">Needs me</h2>
+
+        <article class="paper able-sheet" aria-labelledby="able-title">
+          <span class="band mine">By me</span>
+          <div class="paper-body compact">
+            <header>
+              <div class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg> Status update</div>
+              <h3 class="paper-title" id="able-title">Tests in progress - need auth for next step</h3>
+              <p class="status-lead">Run <code>gcloud auth login</code> so I can continue the integration tests.</p>
+            </header>
+            <details class="disclosure">
+              <summary>TODO progress · 2 of 4 done</summary>
+              <progress class="todo-progress" value="2" max="4" aria-label="2 of 4 TODO items done"></progress>
+            </details>
+            <div class="mute" role="group" aria-label="Mute able-crane’s update">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+            <footer class="signature">- able-crane</footer>
+          </div>
+        </article>
+
+        <article class="paper urgent-sheet" id="pr-412" aria-labelledby="pr-412-title">
+          <span class="band theirs">From someone else</span>
+          <span class="sticker">URGENT</span>
+          <div class="paper-body">
+            <header>
+              <div class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg> PR #412 · Ignored 2 days</div>
+              <h3 class="paper-title" id="pr-412-title">Add retry to waveform upload</h3>
+            </header>
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Retry waveform uploads when the connection drops.</p>
+            </details>
+            <div class="links"><a href="#pr-412">Open in diffweb</a><a href="#pr-412">GitHub PR</a></div>
+            <div class="mute" role="group" aria-label="Mute PR 412">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="area inlay" aria-labelledby="reviews">
+        <h2 class="area-title" id="reviews">Reviews</h2>
+
+        <details class="paper sheet-toggle review-slip" id="pr-418">
+          <summary>
+            <span class="band theirs"><span class="full-label">From someone else</span><span class="slip-label">Teammate</span></span>
+            <span class="sheet-meta">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg><span class="kind-text">PR #418 · 3 hours old</span></span>
+              <span class="paper-title">Fix flaky calibration test</span>
+              <span class="slip-age" aria-label="3 hours old">3h</span>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Use a fake clock so the calibration test doesn’t depend on wall-clock time.</p>
+            </details>
+            <div class="links"><a href="#pr-418">Open in diffweb</a><a href="#pr-418">GitHub PR</a></div>
+            <div class="mute" role="group" aria-label="Mute PR 418">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="paper sheet-toggle own-pr" id="pr-431" open>
+          <summary>
+            <span class="band mine">By me</span>
+            <span class="sheet-meta">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg><span class="kind-text">PR #431 · Waiting on reviewers</span></span>
+              <span class="paper-title">diffweb: flame map legend</span>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Add a legend that explains the colours on the flame map.</p>
+            </details>
+            <div class="links"><a href="#pr-431">Open in diffweb</a><a href="#pr-431">GitHub PR</a></div>
+          </div>
+        </details>
+      </section>
+
+      <section class="area blotter" aria-labelledby="agents">
+        <h2 class="area-title" id="agents">Agents at work</h2>
+
+        <article class="paper reading-sheet" aria-labelledby="calm-title">
+          <span class="band mine">By me</span>
+          <div class="paper-body">
+            <header>
+              <div class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg> Status update</div>
+              <h3 class="paper-title" id="calm-title">Nightly is 4 minutes slower since Tuesday</h3>
+              <p class="status-lead">You don’t need to do anything yet.</p>
+            </header>
+            <details class="disclosure" open>
+              <summary>Nightly run time</summary>
+              <div class="evidence">
+                <svg class="chart" viewBox="0 0 232 108" role="img" aria-labelledby="chart-title">
+                  <title id="chart-title">Change in nightly run time from Tuesday’s baseline to the latest run, up 4 minutes</title>
+                  <path d="M76 15v78" stroke="#9eaa99" stroke-dasharray="3 3"/>
+                  <text x="9" y="38">Tuesday</text>
+                  <text x="9" y="77">Latest</text>
+                  <circle cx="76" cy="34" r="4" fill="#244b40"/>
+                  <text x="86" y="38">Baseline</text>
+                  <path d="M76 73h104" stroke="#244b40" stroke-width="7"/>
+                  <text class="delta" x="185" y="77">+4 min</text>
+                </svg>
+                <table aria-label="Change in nightly run time since Tuesday">
+                  <thead>
+                    <tr><th scope="col">Run</th><th scope="col">Change</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><th scope="row">Tuesday</th><td>Baseline</td></tr>
+                    <tr><th scope="row">Latest</th><td>+4 min</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary>TODO progress · 1 of 4 done</summary>
+              <progress class="todo-progress" value="1" max="4" aria-label="1 of 4 TODO items done"></progress>
+            </details>
+            <footer class="signature">- calm-heron</footer>
+          </div>
+        </article>
+
+        <article class="paper screenshot-sheet" aria-labelledby="brisk-title">
+          <span class="band mine">By me</span>
+          <div class="paper-body compact">
+            <header>
+              <div class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg> Status update</div>
+              <h3 class="paper-title" id="brisk-title">Flame map legend is ready for review</h3>
+              <p class="status-lead">Review the legend when you have a moment.</p>
+            </header>
+            <details class="disclosure" open>
+              <summary>Legend screenshot</summary>
+              <figure class="photo">
+                <svg viewBox="0 0 380 73" aria-hidden="true">
+                  <path fill="#d4ad79" d="M16 54h348v8H16zM104 24h68v7h-68zM206 34h73v7h-73z"/>
+                  <path fill="#a9baa0" d="M16 44h86v8H16zM104 44h100v8H104zM281 44h83v8h-83zM118 14h46v7h-46z"/>
+                  <path fill="#ce907a" d="M206 44h73v8h-73zM104 34h100v7H104zM46 34h56v7H46z"/>
+                  <path fill="#e3cc9f" d="M268 14h12v7h-12z"/>
+                  <path fill="#788b7d" d="M285 16h54v3h-54z"/>
+                </svg>
+                <figcaption>Screenshot placeholder</figcaption>
+              </figure>
+            </details>
+            <details class="disclosure">
+              <summary>TODO progress · 5 of 5 done</summary>
+              <progress class="todo-progress" value="5" max="5" aria-label="5 of 5 TODO items done"></progress>
+            </details>
+            <footer class="signature">- brisk-otter</footer>
+          </div>
+        </article>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

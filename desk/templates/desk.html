@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+  <link rel="stylesheet" href="{{ asset('desk.css') }}">
+  <script src="{{ asset('dist/desk.js') }}" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol id="pr-icon" viewBox="0 0 20 20">
+      <circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="16" r="2"/>
+      <path d="M5 6v8m10 0V8a4 4 0 0 0-4-4h-1m2.5-2.5L10 4l2.5 2.5"/>
+    </symbol>
+    <symbol id="status-icon" viewBox="0 0 20 20">
+      <path d="M4 2.5h8l4 4v11H4zM12 2.5v4h4M7 10h6m-6 3.5h6"/>
+    </symbol>
+    <symbol id="expand-icon" viewBox="0 0 20 20">
+      <path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4"/>
+    </symbol>
+    <symbol id="contract-icon" viewBox="0 0 20 20">
+      <path d="M3 7h4V3m6 0v4h4m0 6h-4v4m-6 0v-4H3"/>
+    </symbol>
+  </svg>
+
+  <main class="desk">
+    <header class="desk-heading">
+      <h1>Desk</h1>
+      <p class="desk-count" id="desk-count"></p>
+    </header>
+    <div class="notices" id="notices" role="status"></div>
+    <div class="muted-strip" id="muted"></div>
+    <div class="surface" id="surface"></div>
+  </main>
+</body>
+</html>

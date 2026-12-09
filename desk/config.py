@@ -1,0 +1,79 @@
+"""Configuration: a YAML file deserialised into pydantic models.
+
+Loaded once, by `__main__`, and passed down from there.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+ENV_VAR = "DESK_CONFIG"
+DEFAULT_CONFIG_PATH = "~/.config/desk.yaml"
+
+
+class _Section(BaseModel):
+    # A misspelt key is an error, not a setting that's silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
+
+class Server(_Section):
+    host: str = "127.0.0.1"
+    port: int = 8787
+
+
+class UrgencyHours(_Section):
+    """How long a paper can be ignored before it's flagged."""
+
+    important_after_hours: float = 24
+    urgent_after_hours: float = 48
+
+
+class Urgency(_Section):
+    """One rule per type of time-sensitive paperwork."""
+
+    pr_review: UrgencyHours = Field(default_factory=UrgencyHours)
+    status_needs_input: UrgencyHours = Field(default_factory=UrgencyHours)
+
+
+class GitHub(_Section):
+    # owner/name. None: use the repos of diffweb's HUD (`hud.repos` in its config).
+    repos: list[str] | None = None
+    refresh_seconds: float = 120
+    limit: int = Field(default=30, ge=1, le=100)
+    timeout_seconds: float = 20
+
+
+class DeskConfig(_Section):
+    server: Server = Field(default_factory=Server)
+    urgency: Urgency = Field(default_factory=Urgency)
+    github: GitHub = Field(default_factory=GitHub)
+    # A working agent's status update is stale when it's older than this.
+    stale_after_seconds: float = 120
+    db_path: str = "~/.local/state/desk/desk.db"
+    # Where "Open in diffweb" links go. None: the address in diffweb's config.
+    diffweb_url: str | None = None
+
+    def url(self) -> str:
+        return f"http://{self.server.host}:{self.server.port}"
+
+    def resolved_db_path(self) -> Path:
+        return Path(os.path.expanduser(self.db_path))
+
+
+def config_path(path: str | os.PathLike[str] | None = None) -> Path:
+    return Path(os.path.expanduser(path or os.environ.get(ENV_VAR) or DEFAULT_CONFIG_PATH))
+
+
+def load_config(path: str | os.PathLike[str] | None = None, port: int | None = None) -> DeskConfig:
+    """Load the config; an absent file means defaults. `port` overrides the file's."""
+    resolved = config_path(path)
+    raw = (yaml.safe_load(resolved.read_text()) or {}) if resolved.exists() else {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{resolved}: expected a YAML mapping, got {type(raw).__name__}")
+    if port is not None:
+        raw["server"] = {**(raw.get("server") or {}), "port": port}
+    return DeskConfig.model_validate(raw)

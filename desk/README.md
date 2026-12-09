@@ -1,0 +1,161 @@
+# desk
+
+Paperwork on a desk in the browser: the pull requests that wait for your review,
+your own open pull requests, and status updates that your Claude agents post.
+
+It's a prototype. It's single-user and binds `127.0.0.1`. The plan and the
+decisions behind it are in [ROADMAP.md](ROADMAP.md); the first sketch is
+transcribed in [design-sketch.md](design-sketch.md).
+
+## Run it
+
+```console
+$ uv sync      # installs the server into the project venv
+$ poe desk     # builds the page script, then serves http://127.0.0.1:8787
+```
+
+You need `bun` (to bundle the page script) and `gh`, logged in (for the pull
+requests). `poe desk-dev` also rebuilds the page script on save; restart it
+after a Python change.
+
+Pull requests come from the repos in diffweb's HUD config (`hud.repos` in
+`~/.config/diffweb.yaml`) unless desk's own config names some. If neither
+names any, the search covers every repo you can see. Each of the two searches
+(review requests, your own PRs) stops at `github.limit` PRs.
+
+## Post a status update (for agents)
+
+Write one markdown file and post it:
+
+```console
+$ /path/to/dotfiles/desk/bin/desk post status.md
+Posted calm-heron/slow-nightly (revision 3): http://127.0.0.1:8787/#status:calm-heron/slow-nightly
+```
+
+The file path is relative to the directory you run it from.
+
+Posting again with the same `agent` and `task` replaces the paper. A `working`
+update is marked stale when it's more than 2 minutes old, so post whenever
+something changes. Only `working` goes stale: a `waiting`, `needs_input`,
+`done` or `failed` update shows how long it's been in that state instead. A bad file is rejected with a message that says
+what to fix, and nothing on the desk changes.
+
+Run in a herdr pane, `desk post` also sends the name of the pane's tab, and
+the paper shows it beside your agent name ("- calm-heron · tooling"), so Peter
+can find you. There's nothing for you to do, and a post never fails over it:
+outside herdr, or if herdr doesn't answer within 2 seconds, the update is
+posted without a tab name.
+
+The format, with [examples/status-update.md](examples/status-update.md) as the
+agreed example (to post it you'd also need its `timings.html` and `legend.png`):
+
+- **Frontmatter**
+  - `agent`: your session name. `task`: a short slug. Each is up to 64 characters of lower case letters, digits, `.`, `_`, `-`, starting with a letter or digit.
+  - `state`: `working`, `needs_input`, `waiting`, `done` or `failed`.
+  - `needs`: required with `needs_input`. `kind` is `question`, `approval` or `auth`; `what` is what Peter should do:
+
+    ```yaml
+    state: needs_input
+    needs:
+      kind: question
+      what: "Merge now, or wait for Jon?"
+    ```
+
+  - `waiting_on: "..."`: optional with `waiting`. Who or what you're waiting on, when it isn't Peter.
+  - `links`: a list of `- Label: https://...`. Local links (127.0.0.1) are fine.
+  - `html: {key: file.html}` and `attach: {key: picture.png}`: files in the markdown file's folder, or below it. A key is letters, digits, `_` and `-`. A picture is a png, jpeg, gif, webp or svg of up to 5 MB; an HTML fragment is up to 500 kB.
+  - Any other key is rejected.
+  - Put a value in double quotes if it contains `?`, `:`, `,` or `#`, which YAML would otherwise read as syntax.
+- **Body**
+  - The first line is the `#` heading, the headline: the main point in one line of up to 160 characters. Inline markdown such as `` `code` `` works in it.
+  - The whole document is up to 200 kB.
+  - The text between the heading and the first `##` is shown whenever the paper is open. Say what, if anything, Peter needs to do.
+  - A checklist there (`- [x]`, `- [ ]`) becomes the TODO list, shown as a collapsed progress block.
+  - Each `##` section becomes a collapsed block, so detail goes there.
+  - `{{key}}` in a paragraph of its own (blank lines around it) is replaced by that HTML fragment or picture. There, an unknown key is an error. Anywhere else it's left as written.
+
+All HTML is cleaned before it's shown: scripts, styles, classes and the
+sources of remote images are removed. Pictures must be attached, not linked.
+
+## How the desk behaves
+
+- **Sections**: "Needs me" holds status updates that need input or failed, and
+  urgent reviews. "Reviews" holds the other review requests and your own PRs.
+  "Agents at work" holds the other status updates.
+- **Urgency**: a review request is IMPORTANT 1 day after your review was asked
+  for (or the PR became ready, if that's later) and URGENT after 2. A status
+  update that needs input follows the same rule, counted from when it first
+  asked; a different question starts again. An urgent paper can't be minimised.
+- **Mute**: review requests and status updates that need input have two mute
+  controls, each one button in two parts: "Mute | 1h" and "Mute | 1d". "Mute"
+  mutes for the duration beside it. The duration opens a list (1h, 2h, 6h,
+  12h; or 1d, 2d, 3d, 5d, 7d, 14d), and choosing from it mutes for that long.
+  Either way the paper is muted straight away. Muted papers are listed under
+  the heading, with "Unmute". A mute on a status update ends early if the
+  agent asks for something else or changes state.
+- **Put away**: takes a status update or one of your own PRs off the desk
+  until the agent posts something different or the PR is updated. Posting the
+  same content again doesn't bring it back. Put-away papers are listed under
+  the heading too, with "Take out".
+- **Corner button**: expands or contracts a paper to one line. A contracted
+  status update opens again when its agent asks for something else or changes
+  state.
+- **Agent's name**: an open status update has its agent's name printed
+  sideways down its right edge, and the name stays in the window while you
+  scroll through the paper. It's hidden on a contracted paper and in a window
+  up to 380px wide, where it doesn't fit. There and in the footer, the name
+  of the herdr tab the update was posted from follows the agent's name
+  ("vivid-ibis · desk 1"), when `desk post` could find it. The tab name is
+  as it was at the last post.
+- **Zoom**: the control in the bottom right corner makes everything on the
+  desk smaller or larger, in steps of 5% from 70% to 130%. Its middle button
+  shows the size and goes back to 95%, the default. The browser remembers the
+  choice.
+
+## Configuration
+
+`~/.config/desk.yaml` (or `$DESK_CONFIG`). Every key is optional:
+
+```yaml
+server: {host: 127.0.0.1, port: 8787}
+urgency:
+  pr_review: {important_after_hours: 24, urgent_after_hours: 48}
+  status_needs_input: {important_after_hours: 24, urgent_after_hours: 48}
+stale_after_seconds: 120
+github: {repos: [owner/name], refresh_seconds: 120, limit: 30, timeout_seconds: 20}
+db_path: ~/.local/state/desk/desk.db
+# diffweb_url: http://127.0.0.1:8765   # for "Open in diffweb"; default is the address in diffweb's own config
+```
+
+A key that desk doesn't know is an error at startup. `github.repos` defaults
+to diffweb's `hud.repos`.
+
+`desk post` posts to `--url`, else `$DESK_URL`, else the configured address.
+
+## How it's built
+
+The backend holds the logic; the page draws what it's given.
+
+| Layer | Files | Job |
+| --- | --- | --- |
+| API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post`, loading config and wiring |
+| Business logic | `service.py`, `papers.py`, `statusdoc.py` | What a post does, where each paper sits and how it reads, parsing status documents |
+| Storage and sources | `store.py`, `prsource.py` | One SQLite file; pull requests through diffweb's `gh` runner |
+| Shared | `domain.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the HTML cleaner |
+| Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws `GET /api/desk` every 5 seconds and sends actions |
+
+desk imports diffweb (its GitHub runner and config). diffweb doesn't import desk.
+
+The API:
+
+- `GET /api/desk`: the whole desk, ready to draw.
+- `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from. A tab name is cut to one line of 64 characters, never refused.
+- `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404.
+- `GET /attachments/{id}`: an attached picture.
+
+## Test it
+
+```console
+$ bun install --cwd diffweb   # one-off: the type checker is diffweb's
+$ poe desk-test               # builds, type-checks, runs pytest
+```

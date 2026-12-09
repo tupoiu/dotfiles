@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run desk's CLI from any directory: `desk post status.md`, `desk serve`.
+# Agents call this by its full path. It stays in the caller's directory, so a
+# relative file path means what the caller expects.
+set -euo pipefail
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}" exec uv run --quiet --project "$repo" python -m desk "$@"

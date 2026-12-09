@@ -21,3 +21,6 @@ diffweb/node_modules/
 profiles.jsonl
 # diffweb wheels and sdists (uv build diffweb/)
 diffweb/dist/
+
+# desk page script, bundled from desk/web/*.ts (poe desk-build)
+desk/static/dist/

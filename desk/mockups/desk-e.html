@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #282b24;
+      --quiet: #55594e;
+      --paper: #fffcf4;
+      --rule: #d5cdbb;
+      --mine: #244b40;
+      --theirs: #e9d2a7;
+      --urgent: #9c302a;
+      --important: #f2d69b;
+      --bezel: #45473e;
+      --edge: #292f2a;
+      --display: "Fraunces", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      --tablet-shadow: 0 3px var(--edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: #f3eadd url(wood.svg) repeat;
+      color: var(--ink);
+      font: 400 16px/1.5 "DM Sans", system-ui, sans-serif;
+    }
+
+    h1, h2, p, figure { margin: 0; }
+    h1 { font-family: var(--display); font-weight: 600; }
+    button, summary { font: inherit; }
+    summary { cursor: pointer; }
+    summary::marker { color: var(--mine); }
+    a { color: #254e44; font-weight: 700; text-underline-offset: .2em; }
+    a:hover { color: #633b29; }
+    :focus-visible { outline: 2px solid #214c70; outline-offset: 3px; }
+
+    .desk {
+      width: min(100%, 1560px);
+      margin-inline: auto;
+      padding: 32px clamp(16px, 3.5vw, 56px) 44px;
+    }
+
+    .desk-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 24px;
+      padding: 0 2px 17px;
+      margin-block-end: 23px;
+      border-bottom: 1px solid #a38e73;
+      box-shadow: 0 1px #fff9ef;
+    }
+
+    h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.055em; }
+    .desk-count { color: #504638; font: 400 .8rem/1.4 var(--mono); }
+
+    .surface {
+      display: grid;
+      grid-template-columns: minmax(0, .92fr) minmax(0, 1.06fr) minmax(0, 1.5fr);
+      gap: clamp(18px, 2.3vw, 36px);
+      align-items: start;
+    }
+
+    .area {
+      min-width: 0;
+      display: grid;
+      align-content: start;
+      gap: 22px;
+      padding: 15px 12px 26px;
+    }
+
+    .inlay {
+      border-top: 1px solid #9c876c;
+      border-left: 1px solid #b39d80;
+      box-shadow: inset 1px 1px #fffaf0;
+    }
+
+    .area-title {
+      color: #514333;
+      font: 600 .81rem/1.4 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .14em;
+      text-shadow: 0 1px #fff8ed;
+    }
+
+    .blotter {
+      padding: 15px clamp(14px, 2vw, 30px) 28px;
+      background: #dce1d3;
+      border: 1px solid #9aa38c;
+      border-radius: 4px;
+      outline: 1px dashed #98a28d;
+      outline-offset: -6px;
+      box-shadow: inset 0 0 0 4px #cbd2c0, 0 3px 7px #4e472b30;
+    }
+
+    .blotter .area-title { color: #39473b; text-shadow: 0 1px #eff0e7; }
+
+    .tablet {
+      --pad: 15px;
+      position: relative;
+      min-width: 0;
+      border: 2px solid var(--bezel);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: var(--tablet-shadow);
+    }
+
+    .tablet-summary {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto 44px;
+      align-items: center;
+      padding-inline-start: var(--pad);
+      column-gap: 7px;
+    }
+
+    .tablet-summary::marker { content: ""; }
+    .tablet-summary::-webkit-details-marker { display: none; }
+    .tablet-summary:focus-visible { outline-offset: -2px; border-radius: 6px; }
+
+    .chip {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: start;
+      padding: 3px 7px;
+      border-radius: 999px;
+      font-size: .7rem;
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .mine { background: var(--mine); color: var(--paper); }
+    .theirs { background: var(--theirs); color: #42331b; }
+
+    .kind {
+      grid-column: 1;
+      grid-row: 1;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--quiet);
+      font: 500 .74rem/1.35 var(--mono);
+      white-space: nowrap;
+    }
+
+    .symbols { position: absolute; }
+
+    .icon {
+      flex: none;
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.55;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .tablet-title {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      min-width: 0;
+      padding: 1px var(--pad) 0 0;
+      font: 600 clamp(1.32rem, 1.85vw, 1.75rem)/1.15 var(--display);
+      letter-spacing: -.027em;
+      overflow-wrap: anywhere;
+    }
+
+    .tablet-control {
+      position: relative;
+      grid-column: 5;
+      grid-row: 1;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      color: var(--mine);
+    }
+
+    .tablet-control::before {
+      content: "";
+      position: absolute;
+      inset: 7px;
+      border: 1px solid #a9aca0;
+      border-radius: 5px;
+      background: #ecefe6;
+      box-shadow: 0 1px #fffefa inset;
+    }
+
+    .tablet-control .icon { position: relative; }
+    .tablet-summary:hover .tablet-control::before { background: #dce5d9; }
+    .contract-icon, .compact-age { display: none; }
+    .tablet[open] > .tablet-summary .expand-icon { display: none; }
+    .tablet[open] > .tablet-summary .contract-icon { display: block; }
+
+    .tablet:not([open]) > .tablet-summary .chip { grid-column: 1; }
+    .tablet:not([open]) > .tablet-summary .kind { grid-column: 2; }
+    .tablet:not([open]) > .tablet-summary .kind-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .tablet:not([open]) > .tablet-summary .tablet-title {
+      grid-column: 3;
+      grid-row: 1;
+      padding: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: 700 .87rem/1.35 "DM Sans", system-ui, sans-serif;
+      letter-spacing: 0;
+    }
+
+    .tablet:not([open]) > .tablet-summary .compact-age {
+      grid-column: 4;
+      grid-row: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--quiet);
+      font: 500 .71rem/1.3 var(--mono);
+      white-space: nowrap;
+    }
+
+    .paper-body { padding: 10px var(--pad) 15px; }
+    .paper-body > * + * { margin-block-start: 11px; }
+
+    .compact { font-size: .94rem; }
+    code { padding: 2px 4px; background: #eee8db; font: 500 .88em var(--mono); }
+
+    .disclosure {
+      border-top: 1px solid var(--rule);
+      font-size: .88rem;
+    }
+
+    .disclosure > summary {
+      min-height: 40px;
+      padding: 8px 0;
+      align-content: center;
+      font-weight: 700;
+      color: var(--mine);
+    }
+
+    .disclosure > summary:hover { color: #633b29; }
+    .disclosure > p { padding-block-end: 8px; }
+    .disclosure + .disclosure { margin-block-start: 0; }
+
+    .todo-progress {
+      display: block;
+      width: 100%;
+      height: 9px;
+      margin: 1px 0 12px;
+      accent-color: var(--mine);
+    }
+
+    .status-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      color: var(--quiet);
+      font: 500 .75rem/1.4 var(--mono);
+    }
+
+    .freshness {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #31503e;
+    }
+
+    .live-dot {
+      flex: none;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #3d7656;
+    }
+
+    .stale .live-dot { background: #76674d; }
+    .freshness.stale, .tablet:not([open]) .compact-age.stale { color: #68563c; }
+
+    .freshness.stale {
+      padding: 3px 5px;
+      border-radius: 2px;
+      background: #eee6d7;
+    }
+
+    .pr-note {
+      color: var(--quiet);
+      font: 500 .74rem/1.35 var(--mono);
+    }
+
+    .mute, .links {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 10px;
+      font-size: .84rem;
+    }
+
+    .links { column-gap: 15px; }
+    .mute button {
+      min-height: 44px;
+      padding: 0 10px;
+      border: 1px solid #a59b85;
+      border-radius: 2px;
+      background: #f6f0e4;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .able-sheet { transform: rotate(-.75deg); }
+
+    .urgent-sheet {
+      margin-inline: 2px 0;
+      background: #fff3ec;
+      transform: rotate(.85deg);
+    }
+
+    .urgent-sheet .pr-note { color: #813029; }
+
+    .priority {
+      position: absolute;
+      z-index: 1;
+      top: -12px;
+      right: 49px;
+      padding: 4px 7px;
+      font: 600 .68rem/1.2 var(--mono);
+      letter-spacing: .08em;
+    }
+
+    .sticker {
+      background: var(--urgent);
+      color: #fffaf4;
+      box-shadow: 0 2px 2px #74372c40;
+      transform: rotate(5deg);
+    }
+
+    .important {
+      border: 1px solid #aa8551;
+      border-radius: 3px;
+      background: var(--important);
+      color: #543719;
+    }
+
+    .review-slip { transform: rotate(.75deg); }
+    .own-pr { margin: 4px 7px 0 2px; transform: rotate(-.8deg); }
+
+    .reading-sheet {
+      --pad: clamp(17px, 2vw, 30px);
+      container-type: inline-size;
+    }
+
+    .reading-sheet[open] .tablet-title {
+      font-size: clamp(1.95rem, 2.8vw, 2.75rem);
+      max-width: 19ch;
+    }
+
+    .reading-sheet .status-lead { font-size: 1.045rem; margin-block: 0 17px; }
+
+    .evidence {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 12px;
+      margin: 0 0 14px;
+      align-items: center;
+    }
+
+    .chart {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #f3eee2;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+    }
+
+    .chart text { fill: #3e4b40; font: 500 12px var(--mono); }
+    .chart .delta { fill: var(--mine); font-weight: 600; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: .83rem;
+    }
+
+    th, td { padding: 7px 4px; border-bottom: 1px solid var(--rule); }
+    thead th { color: var(--quiet); vertical-align: bottom; }
+    tbody th { font-weight: 600; }
+    td { font-variant-numeric: tabular-nums; }
+
+    .screenshot-sheet { margin-inline: 15px 5px; transform: rotate(.7deg); }
+
+    .photo {
+      position: relative;
+      margin: 5px 4px 11px;
+      padding: 7px 7px 3px;
+      background: #fffdf7;
+      border: 1px solid #d7ccba;
+      box-shadow: 0 2px 4px #48372229;
+      transform: rotate(-1.2deg);
+    }
+
+    .photo::before, .photo::after {
+      content: "";
+      position: absolute;
+      top: -6px;
+      width: 37px;
+      height: 14px;
+      background: #d4b878cf;
+    }
+
+    .photo::before { left: -9px; transform: rotate(-33deg); }
+    .photo::after { right: -9px; transform: rotate(30deg); }
+
+    .photo svg { display: block; width: 100%; height: 73px; background: #283c37; }
+    .photo figcaption { text-align: center; padding: 3px 0; color: var(--quiet); font: 500 .72rem var(--mono); }
+
+    @media (max-width: 1140px) {
+      .surface { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .blotter { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .blotter .area-title { grid-column: 1 / -1; }
+      .screenshot-sheet { align-self: start; margin: 22px 0 0; }
+    }
+
+    @media (max-width: 700px) {
+      .desk { padding-top: 23px; }
+      .surface, .blotter { grid-template-columns: minmax(0, 1fr); }
+      .area { gap: 18px; }
+      .inlay { padding-bottom: 13px; }
+      .screenshot-sheet { margin: 0 3px; }
+    }
+
+    @container (max-width: 395px) {
+      .evidence { grid-template-columns: minmax(0, 1fr); }
+      .chart { max-width: 260px; }
+    }
+
+    @media (max-width: 380px) {
+      .tablet { --pad: 10px; }
+      .reading-sheet { --pad: 13px; }
+      .tablet-summary { column-gap: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol id="pr-icon" viewBox="0 0 20 20">
+      <circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="16" r="2"/>
+      <path d="M5 6v8m10 0V8a4 4 0 0 0-4-4h-1m2.5-2.5L10 4l2.5 2.5"/>
+    </symbol>
+    <symbol id="update-icon" viewBox="0 0 20 20">
+      <path d="M4 2.5h8l4 4v11H4zM12 2.5v4h4M7 10h6m-6 3.5h6"/>
+    </symbol>
+    <symbol id="expand-icon" viewBox="0 0 20 20">
+      <path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4"/>
+    </symbol>
+    <symbol id="contract-icon" viewBox="0 0 20 20">
+      <path d="M3 7h4V3m6 0v4h4m0 6h-4v4m-6 0v-4H3"/>
+    </symbol>
+  </svg>
+
+  <main class="desk">
+    <header class="desk-heading">
+      <h1>Desk</h1>
+      <p class="desk-count">6 papers on the desk</p>
+    </header>
+
+    <div class="surface">
+      <section class="area inlay" aria-labelledby="needs-me">
+        <h2 class="area-title" id="needs-me">Needs me</h2>
+
+        <details class="tablet able-sheet" open>
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg><span class="kind-label">Status update</span></span>
+            <span class="chip mine">By me</span>
+            <span class="tablet-title">Tests in progress - need auth for next step</span>
+            <time class="compact-age stale" datetime="PT6M" title="No update for 6 min"><span class="live-dot" aria-hidden="true"></span>6m stale</time>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body compact">
+            <p class="status-lead">Run <code>gcloud auth login</code> so I can continue the integration tests.</p>
+            <details class="disclosure">
+              <summary>TODO progress · 2 of 4 done</summary>
+              <progress class="todo-progress" value="2" max="4" aria-label="2 of 4 TODO items done"></progress>
+            </details>
+            <div class="mute" role="group" aria-label="Mute able-crane’s update">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+            <footer class="status-footer">
+              <time class="freshness stale" datetime="PT6M"><span class="live-dot" aria-hidden="true"></span>no update for 6 min</time>
+              <span>- able-crane</span>
+            </footer>
+          </div>
+        </details>
+
+        <details class="tablet urgent-sheet" id="pr-412" open>
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg><span class="kind-label">PR #412</span></span>
+            <span class="chip theirs">From someone else</span>
+            <span class="tablet-title">Add retry to waveform upload</span>
+            <time class="compact-age" datetime="P2D" title="Ignored 2 days">2d</time>
+            <span class="priority sticker">URGENT</span>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <p class="pr-note">Ignored 2 days</p>
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Retry waveform uploads when the connection drops.</p>
+            </details>
+            <div class="links"><a href="#pr-412">Open in diffweb</a><a href="#pr-412">GitHub PR</a></div>
+            <div class="mute" role="group" aria-label="Mute PR 412">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="area inlay" aria-labelledby="reviews">
+        <h2 class="area-title" id="reviews">Reviews</h2>
+
+        <details class="tablet review-slip" id="pr-418">
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg><span class="kind-label">PR #418</span></span>
+            <span class="chip theirs">From someone else</span>
+            <span class="tablet-title">Fix flaky calibration test</span>
+            <time class="compact-age" datetime="P1D" title="Ignored 1 day">1d</time>
+            <span class="priority important">IMPORTANT</span>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <p class="pr-note">Ignored 1 day</p>
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Use a fake clock so the calibration test doesn’t depend on wall-clock time.</p>
+            </details>
+            <div class="links"><a href="#pr-418">Open in diffweb</a><a href="#pr-418">GitHub PR</a></div>
+            <div class="mute" role="group" aria-label="Mute PR 418">
+              <button type="button">Mute 1h</button>
+              <button type="button">Mute 1d</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="tablet own-pr" id="pr-431">
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#pr-icon"/></svg><span class="kind-label">PR #431</span></span>
+            <span class="chip mine">By me</span>
+            <span class="tablet-title">diffweb: flame map legend</span>
+            <span class="compact-age" title="Age unavailable">—</span>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <p class="pr-note">Waiting on reviewers</p>
+            <details class="disclosure">
+              <summary>PR description</summary>
+              <p>Add a legend that explains the colours on the flame map.</p>
+            </details>
+            <div class="links"><a href="#pr-431">Open in diffweb</a><a href="#pr-431">GitHub PR</a></div>
+          </div>
+        </details>
+      </section>
+
+      <section class="area blotter" aria-labelledby="agents">
+        <h2 class="area-title" id="agents">Agents at work</h2>
+
+        <details class="tablet reading-sheet" open>
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg><span class="kind-label">Status update</span></span>
+            <span class="chip mine">By me</span>
+            <span class="tablet-title">Nightly is 4 minutes slower since Tuesday</span>
+            <time class="compact-age" datetime="PT40S" title="Updated 40s ago"><span class="live-dot" aria-hidden="true"></span>40s ago</time>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body">
+            <p class="status-lead">You don’t need to do anything yet.</p>
+            <details class="disclosure" open>
+              <summary>Nightly run time</summary>
+              <div class="evidence">
+                <svg class="chart" viewBox="0 0 232 108" role="img" aria-labelledby="chart-title">
+                  <title id="chart-title">Change in nightly run time from Tuesday’s baseline to the latest run, up 4 minutes</title>
+                  <path d="M76 15v78" stroke="#9eaa99" stroke-dasharray="3 3"/>
+                  <text x="9" y="38">Tuesday</text>
+                  <text x="9" y="77">Latest</text>
+                  <circle cx="76" cy="34" r="4" fill="#244b40"/>
+                  <text x="86" y="38">Baseline</text>
+                  <path d="M76 73h104" stroke="#244b40" stroke-width="7"/>
+                  <text class="delta" x="185" y="77">+4 min</text>
+                </svg>
+                <table aria-label="Change in nightly run time since Tuesday">
+                  <thead>
+                    <tr><th scope="col">Run</th><th scope="col">Change</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><th scope="row">Tuesday</th><td>Baseline</td></tr>
+                    <tr><th scope="row">Latest</th><td>+4 min</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary>TODO progress · 1 of 4 done</summary>
+              <progress class="todo-progress" value="1" max="4" aria-label="1 of 4 TODO items done"></progress>
+            </details>
+            <footer class="status-footer">
+              <time class="freshness" datetime="PT40S"><span class="live-dot" aria-hidden="true"></span>updated 40s ago</time>
+              <span>- calm-heron</span>
+            </footer>
+          </div>
+        </details>
+
+        <details class="tablet screenshot-sheet" open>
+          <summary class="tablet-summary">
+            <span class="kind"><svg class="icon" aria-hidden="true"><use href="#update-icon"/></svg><span class="kind-label">Status update</span></span>
+            <span class="chip mine">By me</span>
+            <span class="tablet-title">Flame map legend is ready for review</span>
+            <time class="compact-age" datetime="PT1M15S" title="Updated 75s ago"><span class="live-dot" aria-hidden="true"></span>75s ago</time>
+            <span class="tablet-control" aria-hidden="true">
+              <svg class="icon expand-icon"><use href="#expand-icon"/></svg>
+              <svg class="icon contract-icon"><use href="#contract-icon"/></svg>
+            </span>
+          </summary>
+          <div class="paper-body compact">
+            <p class="status-lead">Review the legend when you have a moment.</p>
+            <details class="disclosure" open>
+              <summary>Legend screenshot</summary>
+              <figure class="photo">
+                <svg viewBox="0 0 380 73" aria-hidden="true">
+                  <path fill="#d4ad79" d="M16 54h348v8H16zM104 24h68v7h-68zM206 34h73v7h-73z"/>
+                  <path fill="#a9baa0" d="M16 44h86v8H16zM104 44h100v8H104zM281 44h83v8h-83zM118 14h46v7h-46z"/>
+                  <path fill="#ce907a" d="M206 44h73v8h-73zM104 34h100v7H104zM46 34h56v7H46z"/>
+                  <path fill="#e3cc9f" d="M268 14h12v7h-12z"/>
+                  <path fill="#788b7d" d="M285 16h54v3h-54z"/>
+                </svg>
+                <figcaption>Screenshot placeholder</figcaption>
+              </figure>
+            </details>
+            <details class="disclosure">
+              <summary>TODO progress · 5 of 5 done</summary>
+              <progress class="todo-progress" value="5" max="5" aria-label="5 of 5 TODO items done"></progress>
+            </details>
+            <footer class="status-footer">
+              <time class="freshness" datetime="PT1M15S"><span class="live-dot" aria-hidden="true"></span>updated 75s ago</time>
+              <span>- brisk-otter</span>
+            </footer>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

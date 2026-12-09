@@ -1,0 +1,53 @@
+### desk
+
+Read [README.md](README.md) for what desk does and how it's layered, and
+[ROADMAP.md](ROADMAP.md) for the plan and the decisions behind it.
+
+Push logic to the backend: `papers.py` decides what's on the desk and how each
+paper reads, and `web/desk.ts` only draws what `GET /api/desk` returns.
+
+### Names
+
+These are the naming rules of the orchestrator dashboard (the QTools Web UI),
+kept to the ones that apply here and with desk's own examples. The sources are
+`projects/orchestrator-dashboard/CLAUDE.md` (the "Names" section) and
+`projects/orchestrator-dashboard/docs/frontend-code-style.md` in the ionics
+repo. Read the second one before writing TypeScript: it also covers letter
+case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
+`set`/`reset`, `build` for a URL and `fetch` for a request).
+
+- **A name must clearly tell the reader what the item is, or what data it
+  contains.** Put the key in the name of a map (`html_by_placeholder`). Use
+  `count` at the end of a count (`needs_me_count`) and `ids` at the end of a
+  list of ids. A path is `..._path`, a URL is `..._url`, and text that's ready
+  to show is `..._label` or `..._html` (`ownership_label`, `lead_html`).
+- **A boolean name must read as a statement that is true or false**
+  (`minimised`, `can_minimise`, `can_put_away`, `mine`). A regular expression
+  must have its type in the name (`_TODO_PATTERN`).
+- **A number with a unit must have the unit in its name**
+  (`stale_after_seconds`, `urgent_after_hours`, `POLL_MS`). desk's convention
+  for time: `..._at` and `..._since` are Unix times in seconds; `..._ago` and
+  `..._for` are durations in seconds.
+- **Use one word for one item.** Do not make a second word for an item that
+  has a name. desk's vocabulary:
+  - A **paper** is anything on the desk: a pull request or a status update.
+    "Tablet" is only the paper's element on the page.
+  - A **status update** is what an agent posts. Its **key** (`StatusKey`) is
+    the agent and task that name it.
+  - A **placeholder** is the name inside `{{...}}` in a status document. The
+    document format and its error messages call it a "key"; the code doesn't,
+    because `key` already means the `StatusKey`.
+  - **Muted** means off the desk until a time. **Put away** means off the desk
+    until the paper changes. **Minimised** means contracted to one line.
+  - A paper's **place** is where it is: on the desk, muted or put away.
+  - A **tab** is the herdr tab an agent posted from. Its **tab name** is what
+    Peter called it there (herdr's word for that is the tab's "label").
+  - **Important** and **urgent** are the two flag levels. "Stale" is only for
+    a working agent that hasn't posted in time.
+- **Write each word in full** (`revision`, not `rev`), except known terms and
+  unit symbols (`pr`, `html`, `ms`).
+- **Don't repeat the object's name in its property**: `paper.title`, not
+  `paper.paper_title`.
+
+Before a review, do a blind read of the new names: run `/blind-name-review` on
+the change.

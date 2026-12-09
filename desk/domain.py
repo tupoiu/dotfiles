@@ -1,0 +1,164 @@
+"""The things on the desk, as every layer talks about them.
+
+Storage, the GitHub source and the business logic all depend on this module,
+and it depends on none of them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class NeedsKind(StrEnum):
+    QUESTION = "question"
+    APPROVAL = "approval"
+    AUTH = "auth"
+
+
+@dataclass(frozen=True)
+class Working:
+    pass
+
+
+@dataclass(frozen=True)
+class NeedsInput:
+    """Blocked until Peter does something."""
+
+    kind: NeedsKind
+    what_html: str  # what Peter should do: one line, already clean; may be empty
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """The agent's part is done for now; it's waiting on someone who isn't Peter."""
+
+    on: str  # who or what; may be empty
+
+
+@dataclass(frozen=True)
+class Done:
+    pass
+
+
+@dataclass(frozen=True)
+class Failed:
+    pass
+
+
+AgentState = Working | NeedsInput | Waiting | Done | Failed
+
+
+@dataclass(frozen=True)
+class Todo:
+    html: str  # one line, already clean
+    done: bool
+
+
+@dataclass(frozen=True)
+class Link:
+    label: str
+    url: str
+
+
+@dataclass(frozen=True)
+class Block:
+    """A titled section of a paper, shown collapsed. `html` is already clean."""
+
+    title: str
+    html: str
+
+
+@dataclass(frozen=True)
+class StatusKey:
+    """Names one status update. Posting again with the same key replaces it."""
+
+    agent: str
+    task: str
+
+    @property
+    def paper_id(self) -> str:
+        return f"status:{self.agent}/{self.task}"
+
+
+@dataclass(frozen=True)
+class StatusContent:
+    """What an agent posted, parsed and cleaned."""
+
+    key: StatusKey
+    state: AgentState
+    headline: str  # as written, for labels
+    headline_html: str  # one line, already clean
+    lead_html: str
+    todos: tuple[Todo, ...]
+    blocks: tuple[Block, ...]
+    links: tuple[Link, ...]
+
+
+@dataclass(frozen=True)
+class StatusUpdate:
+    """A posted status update, with what the desk knows about when and where it came from."""
+
+    content: StatusContent
+    # The herdr tab it was posted from, by the name Peter gave the tab. None: not
+    # known. It's not part of `content`: a renamed tab isn't the agent saying something new.
+    tab_name: str | None
+    revision: int
+    posted_at: float
+    # When what it says last changed. A repost of the same content doesn't move this.
+    changed_at: float
+    # When the update entered its current kind of state (working, waiting, ...).
+    state_since: float
+
+    @property
+    def key(self) -> StatusKey:
+        return self.content.key
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    repo: str  # owner/name
+    number: int
+    title: str
+    url: str
+    author: str
+    body_html: str  # already clean
+    mine: bool  # I wrote it; otherwise my review is requested
+    draft: bool
+    # When the wait began: for a review request, when my review was last asked
+    # for (or when the PR became ready, if that's later). "Ignored for" is
+    # counted from here. For my own PR, when it became ready.
+    waiting_since: float
+    updated_at: float
+
+    @property
+    def paper_id(self) -> str:
+        return f"pr:{self.repo}#{self.number}"
+
+
+@dataclass(frozen=True)
+class PrSnapshot:
+    """The pull requests as last fetched, and whether the last fetch worked."""
+
+    prs: tuple[PullRequest, ...]
+    fetched_at: float | None  # None: never fetched successfully
+    error: str | None = None  # the last fetch's failure, if it failed
+
+
+@dataclass(frozen=True)
+class PaperPrefs:
+    """What Peter has done to one paper."""
+
+    # None: no choice made, so the paper's default applies.
+    minimised: bool | None = None
+    muted_until: float | None = None
+    # A paper put away stays off the desk until it changes after this time.
+    put_away_at: float | None = None
+
+
+@dataclass(frozen=True)
+class Attachment:
+    id: str
+    filename: str
+    content_type: str
+    data: bytes

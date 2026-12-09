@@ -1,0 +1,421 @@
+"""The rules of the desk: what's on it, where each paper sits, and how it reads.
+
+Pure functions of the stored things and the time, so the page only has to
+draw what it's given.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from html import escape
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
+from typing import Literal, get_args
+
+from .domain import (
+    Block,
+    Done,
+    Failed,
+    Link,
+    NeedsInput,
+    PaperPrefs,
+    PrSnapshot,
+    PullRequest,
+    StatusUpdate,
+    Todo,
+    Waiting,
+    Working,
+)
+
+SectionId = Literal["needs_me", "reviews", "agents"]
+# Where a paper is: drawn on the desk, or listed under the heading as muted or put away.
+PaperPlace = Literal["on_desk", "muted", "put_away"]
+SECTIONS: tuple[tuple[SectionId, str], ...] = (
+    ("needs_me", "Needs me"),
+    ("reviews", "Reviews"),
+    ("agents", "Agents at work"),
+)
+
+# Every duration a paper can be muted for. Each is also the id of its option
+# and what the API takes; the seconds and the mute controls are built from these.
+# The first of each is the default: what "Mute" does without opening the list.
+MuteHours = Literal["1h", "2h", "6h", "12h"]
+MuteDays = Literal["1d", "2d", "3d", "5d", "7d", "14d"]
+MuteDuration = MuteHours | MuteDays
+
+
+def _unit_count(duration: str) -> int:
+    """How many hours or days a mute duration is: "14d" -> 14."""
+    return int(duration[:-1])
+
+
+MUTE_SECONDS: dict[str, float] = {
+    **{duration: _unit_count(duration) * 3600.0 for duration in get_args(MuteHours)},
+    **{duration: _unit_count(duration) * 86400.0 for duration in get_args(MuteDays)},
+}
+
+
+@dataclass(frozen=True)
+class UrgencyRule:
+    important_after_seconds: float  # seconds ignored
+    urgent_after_seconds: float
+
+
+@dataclass(frozen=True)
+class Rules:
+    pr_review: UrgencyRule
+    status_needs_input: UrgencyRule
+    stale_after_seconds: float  # seconds without a post from a working agent
+    diffweb_url: str | None  # None: no "Open in diffweb" links
+
+
+@dataclass(frozen=True)
+class Flag:
+    level: Literal["important", "urgent"]
+    label: str
+
+
+@dataclass(frozen=True)
+class MuteOption:
+    id: str  # the duration: "6h"
+    label: str  # in words, for a control's name: "6 hours"
+    short_label: str  # as the control and its list show it: "6h"
+
+
+@dataclass(frozen=True)
+class MuteGroup:
+    """One mute control: "Mute" for the default duration, beside a list of the group's durations."""
+
+    label: str  # the list's name: "Choose how many hours to mute"
+    options: tuple[MuteOption, ...]
+    default_option_id: str  # what "Mute" does, and what the closed list reads: "1h"
+
+
+@dataclass(frozen=True)
+class Volatile:
+    """The parts of a paper that change as time passes, without a new post."""
+
+    age: str  # for the one-line form: "2d", "40s ago"
+    wait_note: str  # "Ignored 2 days"
+    freshness: str  # "updated 40s ago"
+    freshness_tone: Literal["live", "stale", "idle"]
+
+
+@dataclass(frozen=True)
+class PaperView:
+    id: str
+    kind: Literal["pr", "status"]
+    section: SectionId
+    ownership: Literal["mine", "theirs"]
+    ownership_label: str
+    kind_label: str
+    title: str  # plain, for labels
+    title_html: str  # already clean
+    note_html: str  # one line, already clean
+    lead_html: str
+    todos: tuple[Todo, ...]
+    todo_summary: str
+    blocks: tuple[Block, ...]
+    links: tuple[Link, ...]
+    source_label: str
+    # Who posted a status update, and the herdr tab it came from when that's known:
+    # "vivid-ibis · desk 1", or "vivid-ibis". "" on a pull request.
+    agent_label: str
+    flag: Flag | None
+    tone: Literal["", "urgent", "done", "failed"]
+    minimised: bool
+    can_minimise: bool
+    mute_groups: tuple[MuteGroup, ...]
+    can_put_away: bool
+    volatile: Volatile
+    # Changes exactly when something other than `volatile` changes.
+    fingerprint: str = ""
+
+
+@dataclass(frozen=True)
+class SectionView:
+    id: SectionId
+    title: str
+    papers: tuple[PaperView, ...]
+
+
+@dataclass(frozen=True)
+class OffDeskPaperView:
+    """A paper that's muted or put away: listed, not drawn."""
+
+    id: str
+    title: str
+    label: str  # "back in 52 min", "until it changes"
+
+
+@dataclass(frozen=True)
+class DeskView:
+    sections: tuple[SectionView, ...]
+    muted: tuple[OffDeskPaperView, ...]
+    put_away: tuple[OffDeskPaperView, ...]
+    notices: tuple[str, ...]
+    count_label: str
+    tab_title: str  # the browser tab: "(2) Desk" when two papers need Peter
+
+
+def build_view(
+    statuses: Sequence[StatusUpdate],
+    snapshot: PrSnapshot,
+    prefs: Mapping[str, PaperPrefs],
+    rules: Rules,
+    now: float,
+) -> DeskView:
+    ranked: list[tuple[tuple[float, ...], PaperView]] = []
+    muted: list[OffDeskPaperView] = []
+    put_away: list[OffDeskPaperView] = []
+    for paper, changed_at, rank in [
+        *(_status_paper(s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now) for s in statuses),
+        *(_pr_paper(pr, prefs.get(pr.paper_id, PaperPrefs()), rules, now) for pr in snapshot.prs),
+    ]:
+        paper_prefs = prefs.get(paper.id, PaperPrefs())
+        if paper_prefs.put_away_at is not None and paper_prefs.put_away_at >= changed_at:
+            put_away.append(OffDeskPaperView(paper.id, paper.title, "until it changes"))
+            continue
+        if paper_prefs.muted_until is not None and paper_prefs.muted_until > now:
+            muted.append(
+                OffDeskPaperView(paper.id, paper.title, f"back in {_duration_words(paper_prefs.muted_until - now)}")
+            )
+            continue
+        ranked.append((rank, _with_fingerprint(paper)))
+    ranked.sort(key=lambda item: item[0])
+    papers = [paper for _, paper in ranked]
+    needs_me_count = sum(paper.section == "needs_me" for paper in papers)
+    return DeskView(
+        sections=tuple(
+            SectionView(id, title, tuple(p for p in papers if p.section == id)) for id, title in SECTIONS
+        ),
+        muted=tuple(muted),
+        put_away=tuple(put_away),
+        notices=tuple(_notices(snapshot, now)),
+        count_label=f"{len(papers)} paper{'' if len(papers) == 1 else 's'} on the desk"
+        + (f", {len(muted)} muted" if muted else "")
+        + (f", {len(put_away)} put away" if put_away else ""),
+        tab_title=f"({needs_me_count}) Desk" if needs_me_count else "Desk",
+    )
+
+
+def find_paper(view: DeskView, paper_id: str) -> PaperView | None:
+    return next((p for section in view.sections for p in section.papers if p.id == paper_id), None)
+
+
+def find_place(view: DeskView, paper_id: str) -> PaperPlace | None:
+    """Where the paper is. None: there's no such paper."""
+    if find_paper(view, paper_id):
+        return "on_desk"
+    if any(paper.id == paper_id for paper in view.muted):
+        return "muted"
+    if any(paper.id == paper_id for paper in view.put_away):
+        return "put_away"
+    return None
+
+
+# --- status updates -----------------------------------------------------------
+
+
+def _status_paper(
+    update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float
+) -> tuple[PaperView, float, tuple[float, ...]]:
+    content = update.content
+    state = content.state
+    posted_ago = now - update.posted_at
+    in_state_for = now - update.state_since
+    flag = None
+    note = ""
+    wait_note = ""
+    tone: Literal["", "urgent", "done", "failed"] = ""
+    match state:
+        case Working():
+            stale = posted_ago > rules.stale_after_seconds
+            freshness = f"no update for {_duration_words(posted_ago)}" if stale else f"updated {_duration_words(posted_ago)} ago"
+            freshness_tone: Literal["live", "stale", "idle"] = "stale" if stale else "live"
+            age = f"{_duration_short(posted_ago)} stale" if stale else f"{_duration_short(posted_ago)} ago"
+            rank = (1, posted_ago)
+        case NeedsInput(kind=kind, what_html=what_html):
+            flag = _flag(rules.status_needs_input, in_state_for)
+            note = f"Needs your {_NEEDS_WORDS[kind.value]}" + (f": {what_html}" if what_html else "")
+            wait_note = f"Ignored {_duration_words(in_state_for)}" if flag else ""
+            freshness, freshness_tone, age = f"asked {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
+            rank = (_flag_rank(flag), -in_state_for)
+        case Waiting(on=on):
+            note = f"Waiting on {escape(on)}" if on else "Waiting on someone else"
+            freshness, freshness_tone, age = f"waiting for {_duration_words(in_state_for)}", "idle", _duration_short(in_state_for)
+            rank = (2, posted_ago)
+        case Done():
+            tone = "done"
+            freshness, freshness_tone, age = f"finished {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
+            rank = (3, posted_ago)
+        case Failed():
+            tone = "failed"
+            note = "Failed"
+            freshness, freshness_tone, age = f"failed {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
+            rank = (0, -in_state_for)
+    if flag and flag.level == "urgent":
+        tone = "urgent"
+    needs_me = isinstance(state, NeedsInput | Failed)
+    todos_done = sum(todo.done for todo in content.todos)
+    agent_label = update.key.agent + (f" · {update.tab_name}" if update.tab_name else "")
+    paper = PaperView(
+        id=update.key.paper_id,
+        kind="status",
+        section="needs_me" if needs_me else "agents",
+        ownership="mine",
+        ownership_label="By me",
+        kind_label="Status update",
+        title=content.headline,
+        title_html=content.headline_html,
+        note_html=note,
+        lead_html=content.lead_html,
+        todos=content.todos,
+        todo_summary=f"TODO progress · {todos_done} of {len(content.todos)} done" if content.todos else "",
+        blocks=content.blocks,
+        links=content.links,
+        source_label=f"- {agent_label}",
+        agent_label=agent_label,
+        flag=flag,
+        tone=tone,
+        minimised=_minimised(prefs, default=False, urgent=tone == "urgent"),
+        can_minimise=tone != "urgent",
+        mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
+        can_put_away=True,
+        volatile=Volatile(age=age, wait_note=wait_note, freshness=freshness, freshness_tone=freshness_tone),
+    )
+    return paper, update.changed_at, rank
+
+
+# --- pull requests ------------------------------------------------------------
+
+
+def _pr_paper(pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float) -> tuple[PaperView, float, tuple[float, ...]]:
+    links = [Link("GitHub PR", pr.url)]
+    if rules.diffweb_url:
+        links.insert(0, Link("Open in diffweb", f"{rules.diffweb_url.rstrip('/')}/pr/{pr.repo}/{pr.number}"))
+    if pr.mine:
+        flag = None
+        note = "Draft" if pr.draft else "Waiting on reviewers"
+        quiet_for = now - pr.updated_at
+        wait_note = f"Last changed {_duration_words(quiet_for)} ago"
+        age = _duration_short(quiet_for)
+        rank: tuple[float, ...] = (5, quiet_for)
+    else:
+        ignored_for = now - pr.waiting_since
+        flag = _flag(rules.pr_review, ignored_for)
+        note = ""
+        wait_note = f"Ignored {_duration_words(ignored_for)}" if flag else f"Waiting {_duration_words(ignored_for)} for your review"
+        age = _duration_short(ignored_for)
+        rank = (_flag_rank(flag), -ignored_for)
+    urgent = flag is not None and flag.level == "urgent"
+    paper = PaperView(
+        id=pr.paper_id,
+        kind="pr",
+        section="needs_me" if urgent else "reviews",
+        ownership="mine" if pr.mine else "theirs",
+        ownership_label="By me" if pr.mine else f"From {pr.author}",
+        kind_label=f"PR #{pr.number}",
+        title=pr.title,
+        title_html=escape(pr.title),
+        note_html=note,
+        lead_html="",
+        todos=(),
+        todo_summary="",
+        blocks=(Block("PR description", pr.body_html),) if pr.body_html else (),
+        links=tuple(links),
+        source_label=pr.repo,
+        agent_label="",
+        flag=flag,
+        tone="urgent" if urgent else "",
+        minimised=_minimised(prefs, default=flag is None, urgent=urgent),
+        can_minimise=not urgent,
+        mute_groups=() if pr.mine else _MUTE_GROUPS,
+        can_put_away=pr.mine,
+        volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
+    )
+    return paper, pr.updated_at, rank
+
+
+# --- shared rules -------------------------------------------------------------
+
+_NEEDS_WORDS = {"question": "answer", "approval": "approval", "auth": "login"}
+
+
+def _mute_group(unit: str, durations: Sequence[str]) -> MuteGroup:
+    return MuteGroup(
+        label=f"Choose how many {unit}s to mute",
+        options=tuple(
+            MuteOption(
+                id=duration,
+                label=f"{_unit_count(duration)} {unit}{'' if _unit_count(duration) == 1 else 's'}",
+                short_label=duration,
+            )
+            for duration in durations
+        ),
+        default_option_id=durations[0],
+    )
+
+
+_MUTE_GROUPS = (_mute_group("hour", get_args(MuteHours)), _mute_group("day", get_args(MuteDays)))
+
+
+def _flag(rule: UrgencyRule, ignored_for: float) -> Flag | None:
+    if ignored_for >= rule.urgent_after_seconds:
+        return Flag("urgent", "URGENT")
+    if ignored_for >= rule.important_after_seconds:
+        return Flag("important", "IMPORTANT")
+    return None
+
+
+def _flag_rank(flag: Flag | None) -> float:
+    """Urgent first, then important, then the rest."""
+    return {"urgent": -2.0, "important": -1.0}.get(flag.level if flag else "", 4.0)
+
+
+def _minimised(prefs: PaperPrefs, default: bool, urgent: bool) -> bool:
+    # An urgent paper can't be minimised, whatever was chosen before it turned urgent.
+    if urgent:
+        return False
+    return default if prefs.minimised is None else prefs.minimised
+
+
+def _with_fingerprint(paper: PaperView) -> PaperView:
+    stable = asdict(paper)
+    del stable["volatile"], stable["fingerprint"]
+    digest = hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
+    return replace(paper, fingerprint=digest)
+
+
+def _notices(snapshot: PrSnapshot, now: float) -> list[str]:
+    if snapshot.error:
+        last = f"PRs were last fetched {_duration_words(now - snapshot.fetched_at)} ago" if snapshot.fetched_at else "No PRs fetched yet"
+        return [f"GitHub: {snapshot.error}. {last}."]
+    if snapshot.fetched_at is None:
+        return ["Pull requests haven't been fetched yet."]
+    return []
+
+
+def _duration_words(seconds: float) -> str:
+    """40 -> "40s", 400 -> "6 min", 3 hours -> "3 hours", 50 hours -> "2 days"."""
+    seconds = max(seconds, 0)
+    if seconds < 120:
+        return f"{int(seconds)}s"
+    if seconds < 2 * 3600:
+        return f"{int(seconds // 60)} min"
+    if seconds < 24 * 3600:
+        return f"{int(seconds // 3600)} hours"
+    days = int(seconds // 86400)
+    return f"{days} day{'' if days == 1 else 's'}"
+
+
+def _duration_short(seconds: float) -> str:
+    seconds = max(seconds, 0)
+    if seconds < 120:
+        return f"{int(seconds)}s"
+    if seconds < 2 * 3600:
+        return f"{int(seconds // 60)}m"
+    if seconds < 24 * 3600:
+        return f"{int(seconds // 3600)}h"
+    return f"{int(seconds // 86400)}d"

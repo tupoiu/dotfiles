@@ -1,0 +1,10 @@
+{
+  "name": "desk-web",
+  "private": true,
+  "description": "desk's browser code (web/*.ts), bundled by bun into static/dist/. Type checking uses diffweb's dev tools.",
+  "type": "module",
+  "scripts": {
+    "build": "bun build web/desk.ts --outdir static/dist --target browser --format=iife --sourcemap=linked",
+    "watch": "bun run build --watch"
+  }
+}

@@ -1,0 +1,204 @@
+"""The desk's business logic: what happens when an agent posts or Peter acts.
+
+It reads and writes through the store, asks the PR source for pull requests,
+and leaves how papers read to `papers`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import mimetypes
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from typing import Protocol
+
+from . import papers, statusdoc
+from .cleanhtml import ATTACHMENT_PREFIX
+from .domain import AgentState, Attachment, NeedsInput, PaperPrefs, PrSnapshot, PullRequest, StatusKey, StatusUpdate
+from .papers import DeskView, PaperPlace, PaperView, Rules
+from .prsource import PrSourceError
+from .store import Store
+
+MAX_ATTACHMENT_BYTES = 5_000_000
+_PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"}
+
+
+class UnknownPaper(LookupError):
+    """No paper has that id: none on the desk, muted or put away."""
+
+
+class NotAllowed(ValueError):
+    """The paper is there, but the rules don't allow that action on it."""
+
+
+@dataclass(frozen=True)
+class UploadedFile:
+    filename: str
+    data: bytes
+
+
+class PrSource(Protocol):
+    def fetch(self) -> list[PullRequest]:
+        """The pull requests that wait for my review, and my own. Raises PrSourceError."""
+        ...
+
+
+class Desk:
+    def __init__(self, store: Store, pr_source: PrSource, rules: Rules, clock: Callable[[], float]) -> None:
+        self._store = store
+        self._pr_source = pr_source
+        self._rules = rules
+        self._clock = clock
+        # Two posts for one key must not pick the same revision number.
+        self._posting = threading.Lock()
+
+    def view(self) -> DeskView:
+        return papers.build_view(
+            self._store.latest_statuses(),
+            self._store.pr_snapshot(),
+            self._store.all_prefs(),
+            self._rules,
+            self._clock(),
+        )
+
+    # --- agents ---------------------------------------------------------------
+
+    def post_status(
+        self,
+        markdown: str,
+        fragments: Mapping[str, str],
+        attachments: Mapping[str, UploadedFile],
+        expected: StatusKey,
+        tab_name: str | None,
+    ) -> StatusUpdate:
+        """Replace the status update that the document's agent and task name.
+
+        `expected` is the key the sender addressed; the document must agree with it.
+        `tab_name` is the herdr tab the post came from, if the sender knew it.
+        """
+        pictures = {placeholder: _picture(file) for placeholder, file in attachments.items()}
+        urls = {placeholder: ATTACHMENT_PREFIX + picture.id for placeholder, picture in pictures.items()}
+        content = statusdoc.parse(markdown, fragments, urls)
+        if content.key != expected:
+            raise statusdoc.StatusDocError(
+                f"the document is for {content.key.agent}/{content.key.task}, "
+                f"but it was posted to {expected.agent}/{expected.task}"
+            )
+        for picture in pictures.values():
+            self._store.save_attachment(picture)
+        with self._posting:
+            now = self._clock()
+            previous = self._store.latest_status(content.key)
+            continues = previous is not None and _same_wait(previous.content.state, content.state)
+            update = StatusUpdate(
+                content=content,
+                tab_name=tab_name,
+                revision=previous.revision + 1 if previous else 1,
+                posted_at=now,
+                changed_at=previous.changed_at if previous and previous.content == content else now,
+                state_since=previous.state_since if previous and continues else now,
+            )
+            self._store.save_status(update, markdown)
+            if previous and not continues:
+                # Muting and minimising were for the old request. A failure or a new question must show.
+                self._change(content.key.paper_id, muted_until=None, minimised=None)
+        return update
+
+    def attachment(self, attachment_id: str) -> Attachment | None:
+        return self._store.attachment(attachment_id)
+
+    # --- pull requests --------------------------------------------------------
+
+    def refresh_prs(self) -> None:
+        """Fetch the pull requests. On failure the last ones stay, with the error noted."""
+        try:
+            prs = self._pr_source.fetch()
+        except PrSourceError as exc:
+            self.note_pr_failure(str(exc))
+            return
+        self._store.save_pr_snapshot(PrSnapshot(prs=tuple(prs), fetched_at=self._clock()))
+
+    def note_pr_failure(self, error: str) -> None:
+        self._store.save_pr_snapshot(replace(self._store.pr_snapshot(), error=error))
+
+    # --- what Peter does to a paper -------------------------------------------
+    #
+    # The page can be a few seconds behind, and a double click asks twice. So
+    # asking for what a paper already is (muting a muted paper, taking out one
+    # that's on the desk) changes nothing and isn't an error.
+
+    def mute(self, paper_id: str, option: str) -> None:
+        view = self.view()
+        if self._place(view, paper_id) == "muted":
+            return  # the mute it already has stays as it is
+        paper = self._paper_on_desk(view, paper_id)
+        if option not in {o.id for group in paper.mute_groups for o in group.options}:
+            raise NotAllowed(f"{paper_id} can't be muted for {option!r}")
+        self._change(paper_id, muted_until=self._clock() + papers.MUTE_SECONDS[option])
+
+    def unmute(self, paper_id: str) -> None:
+        if self._place(self.view(), paper_id) == "muted":
+            self._change(paper_id, muted_until=None)
+
+    def set_minimised(self, paper_id: str, minimised: bool) -> None:
+        paper = self._paper_on_desk(self.view(), paper_id)
+        if minimised and not paper.can_minimise:
+            raise NotAllowed(f"{paper_id} is urgent, so it can't be minimised")
+        self._change(paper_id, minimised=minimised)
+
+    def put_away(self, paper_id: str) -> None:
+        view = self.view()
+        if self._place(view, paper_id) == "put_away":
+            return
+        if not self._paper_on_desk(view, paper_id).can_put_away:
+            raise NotAllowed(f"{paper_id} can't be put away; mute it instead")
+        self._change(paper_id, put_away_at=self._clock())
+
+    def take_out(self, paper_id: str) -> None:
+        """Put a paper that was put away back on the desk."""
+        if self._place(self.view(), paper_id) == "put_away":
+            self._change(paper_id, put_away_at=None)
+
+    def _place(self, view: DeskView, paper_id: str) -> PaperPlace:
+        place = papers.find_place(view, paper_id)
+        if place is None:
+            raise UnknownPaper(paper_id)
+        return place
+
+    def _paper_on_desk(self, view: DeskView, paper_id: str) -> PaperView:
+        """The paper, for an action that's only done to a paper on the desk."""
+        place = self._place(view, paper_id)
+        paper = papers.find_paper(view, paper_id)
+        if paper is None:
+            raise NotAllowed(f"{paper_id} {_WAY_BACK[place]}")
+        return paper
+
+    def _change(self, paper_id: str, **changes: object) -> None:
+        current = self._store.all_prefs().get(paper_id, PaperPrefs())
+        self._store.save_prefs(paper_id, replace(current, **changes))
+
+
+_WAY_BACK = {"muted": "is muted; unmute it first", "put_away": "is put away; take it out first"}
+
+
+def _same_wait(before: AgentState, after: AgentState) -> bool:
+    """Whether `after` continues the wait that `before` began, so its clock keeps running."""
+    if isinstance(before, NeedsInput) or isinstance(after, NeedsInput):
+        return before == after  # a different question is a new wait
+    return type(before) is type(after)
+
+
+def _picture(file: UploadedFile) -> Attachment:
+    content_type = mimetypes.guess_type(file.filename)[0] or ""
+    if content_type not in _PICTURE_TYPES:
+        raise statusdoc.StatusDocError(f"attach: {file.filename} isn't a picture (png, jpeg, gif, webp or svg)")
+    if len(file.data) > MAX_ATTACHMENT_BYTES:
+        raise statusdoc.StatusDocError(f"attach: {file.filename} is over {MAX_ATTACHMENT_BYTES // 1_000_000} MB")
+    return Attachment(
+        # The type is part of the id, so the same bytes under another name can't change it.
+        id=hashlib.sha256(content_type.encode() + b"\0" + file.data).hexdigest()[:24],
+        filename=file.filename,
+        content_type=content_type,
+        data=file.data,
+    )

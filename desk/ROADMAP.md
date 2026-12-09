@@ -1,0 +1,127 @@
+# Desk roadmap
+
+Claude wrote this file, from Peter's sketch and the decisions he made in conversation.
+
+Desk is a skeuomorphic task management system. Paperwork (PRs to review, status updates from Claude agents, dossiers) sits on a desk in the browser. The source for everything here is [design-sketch.md](design-sketch.md).
+
+Two rules apply to every stage:
+
+- The backend and frontend are split cleanly, and the backend holds as much of the business logic as it can.
+- Status updates are brunty: the brunt of the message comes first, and less relevant detail is hidden in collapsible blocks.
+
+- A status update is never more than 2 minutes out of date, apart from in exceptional circumstances. Papers are reactive: they change on the desk as the work changes.
+
+## Stage 0 - Choose the MVP layout (in progress)
+
+- Three mockups of the MVP are on a design canvas: https://claude.ai/artifact/HJJpdKyf2P8ZXbFAwWdnGF
+- Peter comments on the canvas, and each round of comments gets a new mockup.
+- Done when one layout is chosen.
+
+## Stage 1 - MVP
+
+The smallest desk that's useful every day.
+
+- **Backend**: stores paperwork and owns the rules (urgency, muting, collapsing state). Exposes an API the frontend and agents both use.
+- **Frontend**: one desk page in the chosen layout, with the paper-and-desk look.
+- **PR to review**: PR title, description in a collapsible box, link to diffweb, link to the GitHub PR. Collapses to a single line like a line in the diffweb HUD.
+- **Urgency**: depends on the type of paperwork and is configurable. A PR to review becomes important after 1 day ignored and urgent after 2 days. Other paperwork starts with the same thresholds.
+- **Mute**: every time-sensitive piece of paperwork has two split buttons, `[ Mute | 1h ]` and `[ Mute | 1d ]`. "Mute" mutes for the duration shown; the duration opens a list (1h, 2h, 6h, 12h; and 1d, 2d, 3d, 5d, 7d, 14d).
+- **Status update**: a brunty status update posted by a Claude agent with the `desk` CLI, signed with the agent's name (like "able-crane"), with its TODO progress. Posting again with the same agent name and task replaces it. In the MVP the agent posts and re-posts it itself.
+- **Status update fields**: `state` (working, needs_input, waiting, done, failed), `needs` (question, approval or auth, and what to do), `headline`, the body, `todos` (replaced whole), `links`.
+- **Cleaning agent HTML**: use a library, and don't spend long on it. This is a prototype.
+
+## Guidelines for writing status updates
+
+- Write guidelines for agents on what to put in a status update, and put them where agents will read them (the README's section for agents, or a skill).
+- The problem they fix: a status update can be long and say very little. An example from the first day, the lead of a `waiting` update:
+
+  > You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked.
+
+  It takes 24 words to say that nothing is needed and that the agent will merge on approval.
+- The guidelines should also make it clear what has been dealt with and what hasn't. One idea: colour-code the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
+
+## Stage 2 - Moving papers, and dossiers
+
+- Status updates (and other papers) can be moved around the desk by drag and drop.
+- A dossier is a collection of status update stacks from different agents or tasks.
+- Stacking two status updates on top of one another makes an untitled dossier.
+- Hovering over the top of an untitled dossier prompts for a title.
+
+## Stage 3 - Status updates that update themselves
+
+- Status updates change automatically when TODO items are done.
+- The agent's own TODO list is synced with the checklist inside its status update, so the two never disagree and the agent doesn't have to re-post to tick an item.
+- Decide the sync mechanism: read the Claude todos, or write a Claude mod for desk.
+
+## Stage 4 - Surveillance process
+
+- A background process watches the non-DM Slack threads Peter interacts with, and watched PR statuses.
+- It includes quotes and info from them in status updates.
+
+## Stage 5 - Responding inline, and "This is below my pay grade"
+
+- Respond to a paper inline, like plannotator: select some text in a status update, write a reply beside it, and the reply goes to the agent that posted it.
+- Highlight text in a status update with "This is below my pay grade" and a comment (a little like plannotator).
+- A separate place for whole status updates that are below Peter's pay grade.
+- The comments are recorded. The weekly/biweekly retro uses them to decide whether a rule can stop these coming in, whether to improve the format, or whether to delegate better.
+
+## Stage 6 - IonQ reskin
+
+- An alternative skin using IonQ's design system ("IonQ Modern DS"), alongside the paper-and-desk look.
+
+## Stage 7 - Weekly recap on the desk
+
+- Every Friday at 4pm, the `/nineteen84` weekly recap artifact is put on the desk as a piece of paperwork.
+- Maybe: the recap reads the desk's own history of status updates. Peter called this scope creep for now.
+
+## After the ideas memo
+
+Peter's response to the memo of ideas from Claude and Codex is recorded, in his words, in [UNIMPLEMENTED-INTENT-memo-response.md](UNIMPLEMENTED-INTENT-memo-response.md). What it adds to this roadmap:
+
+- **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today.
+- **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation.
+- **Papers as an append-only log.** Each paper shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background.
+- **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state.
+- **An action log for undo and redo**, before or with drag and drop.
+- **A new status update looks for a matching dossier** when it's first posted.
+- **A different place for Peter's own PRs**, above all the ones that need nothing from him.
+- **A more lenient staleness threshold**, in place of a heartbeat.
+- **A different outline for a status update that changed since Peter last looked.**
+- **Slack**: attach messages to papers desk already has, or have an agent pick the important ones (this narrows stage 4).
+- **Trial**: Peter uses desk for a week. The measure is whether he ends up with fewer herdr tabs.
+
+### Answers to Claude's questions
+
+Asked after the round-2 canvas and the prior-art research (`reports/Agent status update prior art.md`), answered 9 Dec 2026.
+
+- **Which way should agents post: `desk post` plus hooks, hooks only, or an MCP tool?** Skip the MCP tool. Use a desk CLI.
+- **When does ignored paperwork become urgent?** It depends on what was ignored. A PR review is important after 1 day and urgent after 2 days. Other paperwork can use the same thresholds to start with, but it must be configurable.
+- **Are the six status update fields right?** Yes. Open idea from Peter: the agent writes a `.md` file and puts keys in it that refer to HTML.
+- **Is the markdown format Claude suggested what you meant?** Yes. The agreed example is [examples/status-update.md](examples/status-update.md), and `desk post status.md` sends it:
+  - The `#` heading is the headline.
+  - The text between the heading and the first `##` is the brunt, and is always visible.
+  - Each `##` section becomes a collapsed block.
+  - The markdown checklist is the TODO list.
+  - `state`, `needs` and `links` are in the frontmatter.
+  - `{{key}}` in the body is replaced by the HTML fragment or picture that the frontmatter's `html` or `attach` maps that key to. A key with no matching file is an error the CLI reports to the agent.
+- **How should agent HTML be cleaned?** Use a library and don't worry about it too much. It's a prototype, and it can be fixed once it's clear what's wanted.
+- **Should a mute end early when the paper changes?** Not answered yet.
+- **Which mockup is the prototype built from?** E, the tablets. The dark bezel stays for now; it's easy to change later.
+- **Should there be a state for "waiting on someone who isn't Peter"?** Yes: `waiting`, with an optional note of who or what.
+- **Should the backend stamp each post with its arrival time?** Yes.
+- **Are local links (127.0.0.1) welcome in `links`?** Yes.
+
+### To come back to
+
+- The "by me" / "from someone else" chip. Peter wants to revisit how ownership is shown.
+
+## Open questions
+
+- Should a mute end early when the paper changes?
+
+- Where do PRs to review come from in the MVP: `gh` polling, or diffweb's existing PR data?
+- Is a dossier one type of paperwork, or a container for paperwork?
+- Does the urgent PR go red, get a sticker and refuse to minimise all together (the roadmap assumes yes), or only one of these?
+- Does the surveillance process make its own status updates, or add to the agents' ones?
+- Where is the separate place for below-my-pay-grade status updates?
+- What are "Cooldown", "Warmup" and "Understanding: Code tour 1/2 done" in the dossier drawing: status update titles, tasks, or categories?

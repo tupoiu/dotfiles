@@ -1,0 +1,500 @@
+"""desk: the HTTP API and `desk post`, against a temporary database.
+
+A fake PR source and a fake clock stand in for GitHub and time, so nothing
+here touches the network or waits.
+"""
+
+from __future__ import annotations
+
+import base64
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from desk import cli
+from desk.app import create_app
+from desk.domain import PullRequest
+from desk.papers import Rules, UrgencyRule
+from desk.prsource import PrSourceError
+from desk.service import Desk
+from desk.store import Store
+
+HOUR = 3600.0
+DAY = 24 * HOUR
+# A 1x1 PNG.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class FakePrSource:
+    def __init__(self) -> None:
+        self.prs: list[PullRequest] = []
+        self.error: str | None = None
+
+    def fetch(self) -> list[PullRequest]:
+        if self.error:
+            raise PrSourceError(self.error)
+        return self.prs
+
+
+class Fixture:
+    def __init__(self, tmp_path: Path) -> None:
+        self.clock = Clock()
+        self.source = FakePrSource()
+        rule = UrgencyRule(important_after_seconds=DAY, urgent_after_seconds=2 * DAY)
+        self.desk = Desk(
+            store=Store(tmp_path / "state" / "desk.db"),
+            pr_source=self.source,
+            rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None),
+            clock=self.clock,
+        )
+        self.client = TestClient(create_app(self.desk, pr_refresh_seconds=None, allowed_hosts=["testserver"]))
+
+    def put(self, markdown: str, agent: str = "able-crane", task: str = "fix-auth", **extra: Any):
+        return self.client.put(f"/api/status/{agent}/{task}", json={"markdown": markdown, **extra})
+
+    def papers(self) -> dict[str, dict[str, Any]]:
+        view = self.client.get("/api/desk").json()
+        return {p["id"]: p for s in view["sections"] for p in s["papers"]}
+
+    def pr(self, number: int, ready_ago: float) -> PullRequest:
+        return PullRequest(
+            repo="acme/widgets", number=number, title=f"PR {number}", url=f"https://github.com/acme/widgets/pull/{number}",
+            author="jon", body_html="", mine=False, draft=False,
+            waiting_since=self.clock.now - ready_ago, updated_at=self.clock.now - ready_ago,
+        )
+
+
+@pytest.fixture
+def fx(tmp_path: Path) -> Fixture:
+    return Fixture(tmp_path)
+
+
+def doc(state: str = "state: working", body: str = "# Tests in progress\n\nLead.\n\n- [x] One\n- [ ] Two\n") -> str:
+    return f"---\nagent: able-crane\ntask: fix-auth\n{state}\n---\n{body}"
+
+
+def test_the_page_loads_with_a_content_security_policy(fx: Fixture) -> None:
+    page = fx.client.get("/")
+    assert page.status_code == 200
+    assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert 'id="surface"' in page.text
+
+
+def test_posting_puts_a_paper_on_the_desk_and_posting_again_replaces_it(fx: Fixture) -> None:
+    first = fx.put(doc())
+    assert first.status_code == 200
+    assert first.json() == {
+        "agent": "able-crane", "task": "fix-auth", "revision": 1,
+        "url": "http://testserver/#status:able-crane/fix-auth",
+    }
+    fx.clock.now += 30
+    second = fx.put(doc(body="# Tests pass\n\nAll green.\n"))
+    assert second.json()["revision"] == 2
+    papers = fx.papers()
+    assert list(papers) == ["status:able-crane/fix-auth"]
+    assert papers["status:able-crane/fix-auth"]["title"] == "Tests pass"
+    assert papers["status:able-crane/fix-auth"]["volatile"]["freshness"] == "updated 0s ago"
+
+
+def test_how_long_an_agent_has_needed_input_survives_a_repost(fx: Fixture) -> None:
+    needs = "state: needs_input\nneeds: {kind: auth, what: Run gcloud auth login}"
+    fx.put(doc(needs))
+    fx.clock.now += DAY + HOUR
+    fx.put(doc(needs, body="# Still need auth\n"))
+    paper = fx.papers()["status:able-crane/fix-auth"]
+    assert paper["flag"] == {"level": "important", "label": "IMPORTANT"}
+    fx.put(doc())  # back to working: the clock for needing input starts again next time
+    assert fx.papers()["status:able-crane/fix-auth"]["flag"] is None
+
+
+def test_a_bad_document_is_rejected_with_what_to_fix(fx: Fixture) -> None:
+    reply = fx.put(doc("state: thinking"))
+    assert reply.status_code == 422
+    assert "state" in reply.json()["error"]
+    wrong_address = fx.put(doc(), agent="calm-heron")
+    assert wrong_address.status_code == 422
+    assert "posted to calm-heron/fix-auth" in wrong_address.json()["error"]
+    assert fx.papers() == {}
+
+
+def test_a_picture_is_stored_and_served_locked_down(fx: Fixture) -> None:
+    markdown = doc("state: working\nattach: {shot: shot.png}", "# With a picture\n\n## Screenshot\n{{shot}}\n")
+    attachment = {"shot": {"filename": "shot.png", "data_base64": base64.b64encode(PNG).decode()}}
+    assert fx.put(markdown, attachments=attachment).status_code == 200
+    html = fx.papers()["status:able-crane/fix-auth"]["blocks"][0]["html"]
+    src = html.split('src="')[1].split('"')[0]
+    served = fx.client.get(src)
+    assert served.content == PNG
+    assert served.headers["content-type"] == "image/png"
+    assert "sandbox" in served.headers["content-security-policy"]
+
+    not_a_picture = {"shot": {"filename": "shot.html", "data_base64": base64.b64encode(b"<script>").decode()}}
+    assert fx.put(markdown, attachments=not_a_picture).status_code == 422
+
+
+def test_mute_and_unmute(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    muted = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"}).json()
+    assert [m["id"] for m in muted["muted"]] == [pr_id]
+    assert fx.papers() == {}
+    fx.client.post("/api/papers/unmute", json={"paper_id": pr_id})
+    assert list(fx.papers()) == [pr_id]
+    fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"})
+    fx.clock.now += HOUR + 1
+    assert list(fx.papers()) == [pr_id]
+
+
+@pytest.mark.parametrize(
+    ("duration", "seconds", "label"),
+    [
+        ("1h", HOUR, "back in 60 min"),
+        ("2h", 2 * HOUR, "back in 2 hours"),
+        ("6h", 6 * HOUR, "back in 6 hours"),
+        ("12h", 12 * HOUR, "back in 12 hours"),
+        ("1d", DAY, "back in 1 day"),
+        ("2d", 2 * DAY, "back in 2 days"),
+        ("3d", 3 * DAY, "back in 3 days"),
+        ("5d", 5 * DAY, "back in 5 days"),
+        ("7d", 7 * DAY, "back in 7 days"),
+        ("14d", 14 * DAY, "back in 14 days"),
+    ],
+)
+def test_a_mute_lasts_for_the_duration_chosen(fx: Fixture, duration: str, seconds: float, label: str) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    muted = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": duration})
+    assert muted.json()["muted"] == [{"id": pr_id, "title": "PR 418", "label": label}]
+    fx.clock.now += seconds - 1
+    assert fx.papers() == {}
+    fx.clock.now += 1
+    assert list(fx.papers()) == [pr_id]
+
+
+def test_a_duration_that_is_not_offered_is_refused(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    offered = [o["id"] for group in fx.papers()[pr_id]["mute_groups"] for o in group["options"]]
+    assert "3h" not in offered
+    assert fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "3h"}).status_code == 422
+    assert list(fx.papers()) == [pr_id]
+
+
+def test_minimise_expand_and_the_urgent_rule(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR), fx.pr(412, ready_ago=3 * DAY)]
+    fx.desk.refresh_prs()
+    assert fx.papers()["pr:acme/widgets#418"]["minimised"] is True
+    fx.client.post("/api/papers/minimise", json={"paper_id": "pr:acme/widgets#418", "minimised": False})
+    assert fx.papers()["pr:acme/widgets#418"]["minimised"] is False
+    refused = fx.client.post("/api/papers/minimise", json={"paper_id": "pr:acme/widgets#412", "minimised": True})
+    assert refused.status_code == 409
+    assert "urgent" in refused.json()["error"]
+    assert fx.client.post("/api/papers/minimise", json={"paper_id": "nope", "minimised": True}).status_code == 404
+    weird = fx.client.post("/api/papers/mute", json={"paper_id": "pr:acme/widgets#418", "duration": "1y"})
+    assert weird.status_code == 422
+
+
+def test_put_away_until_the_agent_says_something_new(fx: Fixture) -> None:
+    fx.put(doc("state: done"))
+    fx.clock.now += 5
+    fx.client.post("/api/papers/put-away", json={"paper_id": "status:able-crane/fix-auth"})
+    assert fx.papers() == {}
+    fx.clock.now += 5
+    fx.put(doc("state: done"))  # the same content again: it stays away
+    assert fx.papers() == {}
+    fx.put(doc())
+    assert list(fx.papers()) == ["status:able-crane/fix-auth"]
+
+
+def test_a_paper_put_away_is_listed_and_can_be_taken_out(fx: Fixture) -> None:
+    paper_id = "status:able-crane/fix-auth"
+    fx.put(doc("state: done"))
+    away = fx.client.post("/api/papers/put-away", json={"paper_id": paper_id}).json()
+    assert away["put_away"] == [{"id": paper_id, "title": "Tests in progress", "label": "until it changes"}]
+    assert away["count_label"] == "0 papers on the desk, 1 put away"
+    back = fx.client.post("/api/papers/take-out", json={"paper_id": paper_id}).json()
+    assert back["put_away"] == [] and list(fx.papers()) == [paper_id]
+
+
+def test_taking_out_a_paper_twice_is_not_an_error(fx: Fixture) -> None:
+    paper_id = "status:able-crane/fix-auth"
+    fx.put(doc("state: done"))
+    fx.client.post("/api/papers/put-away", json={"paper_id": paper_id})
+    assert fx.client.post("/api/papers/take-out", json={"paper_id": paper_id}).status_code == 200
+    again = fx.client.post("/api/papers/take-out", json={"paper_id": paper_id})
+    assert again.status_code == 200
+    assert again.json()["put_away"] == [] and list(fx.papers()) == [paper_id]
+
+
+def test_muting_a_muted_paper_leaves_its_mute_as_it_is(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id = "pr:acme/widgets#418"
+    fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"})
+    fx.clock.now += 30 * 60
+    again = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1d"})
+    assert again.status_code == 200
+    assert again.json()["muted"] == [{"id": pr_id, "title": "PR 418", "label": "back in 30 min"}]
+
+
+def test_asking_for_what_a_paper_already_is_changes_nothing(fx: Fixture) -> None:
+    def act(action: str, paper_id: str, **extra: Any) -> tuple[int, dict[str, Any]]:
+        reply = fx.client.post(f"/api/papers/{action}", json={"paper_id": paper_id, **extra})
+        return reply.status_code, reply.json()
+
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id, status_id = "pr:acme/widgets#418", "status:able-crane/fix-auth"
+    fx.put(doc("state: done"))
+    on_desk = fx.client.get("/api/desk").json()
+
+    # On the desk: there's no mute to end and nothing to take out.
+    assert act("unmute", pr_id) == (200, on_desk)
+    assert act("take-out", status_id) == (200, on_desk)
+    assert act("minimise", status_id, minimised=False) == (200, on_desk)
+
+    put_away = act("put-away", status_id)[1]
+    assert [p["id"] for p in put_away["put_away"]] == [status_id]
+    assert act("put-away", status_id) == (200, put_away)
+    assert act("unmute", status_id) == (200, put_away)
+
+    muted = act("mute", pr_id, duration="1h")[1]
+    assert [m["id"] for m in muted["muted"]] == [pr_id]
+    assert act("take-out", pr_id) == (200, muted)
+
+
+def test_an_action_on_a_paper_that_does_not_exist_is_still_refused(fx: Fixture) -> None:
+    for action, extra in [
+        ("mute", {"duration": "1h"}), ("unmute", {}), ("minimise", {"minimised": True}), ("put-away", {}), ("take-out", {}),
+    ]:
+        reply = fx.client.post(f"/api/papers/{action}", json={"paper_id": "status:nobody/nothing", **extra})
+        assert (reply.status_code, reply.json()) == (404, {"error": "desk has no paper status:nobody/nothing"}), action
+
+
+def test_the_rules_for_each_action_still_hold(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    pr_id, status_id = "pr:acme/widgets#418", "status:able-crane/fix-auth"
+    fx.put(doc("state: done"))
+    review = fx.client.post("/api/papers/put-away", json={"paper_id": pr_id})
+    assert (review.status_code, review.json()["error"]) == (409, f"{pr_id} can't be put away; mute it instead")
+    done = fx.client.post("/api/papers/mute", json={"paper_id": status_id, "duration": "1h"})
+    assert (done.status_code, done.json()["error"]) == (409, f"{status_id} can't be muted for '1h'")
+
+    # Off the desk in one way, a paper can't be taken off it in the other.
+    fx.client.post("/api/papers/put-away", json={"paper_id": status_id})
+    away = fx.client.post("/api/papers/minimise", json={"paper_id": status_id, "minimised": True})
+    assert (away.status_code, away.json()["error"]) == (409, f"{status_id} is put away; take it out first")
+    fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"})
+    muted = fx.client.post("/api/papers/put-away", json={"paper_id": pr_id})
+    assert (muted.status_code, muted.json()["error"]) == (409, f"{pr_id} is muted; unmute it first")
+
+
+def test_a_minimised_paper_opens_again_when_the_agent_needs_something(fx: Fixture) -> None:
+    paper_id = "status:able-crane/fix-auth"
+    fx.put(doc())
+    fx.client.post("/api/papers/minimise", json={"paper_id": paper_id, "minimised": True})
+    fx.put(doc(body="# Still working\n"))
+    assert fx.papers()[paper_id]["minimised"] is True  # more of the same: left as Peter put it
+    fx.put(doc('state: needs_input\nneeds: {kind: approval, what: "OK to merge?"}'))
+    assert fx.papers()[paper_id]["minimised"] is False
+
+
+def test_when_github_fails_the_last_prs_stay_with_a_notice(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=HOUR)]
+    fx.desk.refresh_prs()
+    fx.clock.now += 14 * 60
+    fx.source.error = "gh timed out after 20s"
+    fx.desk.refresh_prs()
+    view = fx.client.get("/api/desk").json()
+    assert view["notices"] == ["GitHub: gh timed out after 20s. PRs were last fetched 14 min ago."]
+    assert list(fx.papers()) == ["pr:acme/widgets#418"]
+    fx.source.error = None
+    fx.desk.refresh_prs()
+    assert fx.client.get("/api/desk").json()["notices"] == []
+
+
+def send_to(fx: Fixture) -> cli.Send:
+    def send(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        reply = fx.client.put(url, json=body)
+        return reply.status_code, reply.json()
+
+    return send
+
+
+def no_tab_name() -> None:
+    return None
+
+
+def test_desk_post_sends_the_document_and_the_files_it_names(fx: Fixture, tmp_path: Path) -> None:
+    (tmp_path / "timings.html").write_text("<table><tr><td>4 min</td></tr></table>")
+    (tmp_path / "shot.png").write_bytes(PNG)
+    status = tmp_path / "status.md"
+    status.write_text(
+        doc(
+            "state: working\nhtml: {timings: timings.html}\nattach: {shot: shot.png}",
+            "# Nightly is slower\n\n## Run times\n{{timings}}\n\n## Screenshot\n{{shot}}\n",
+        )
+    )
+    line = cli.post(status, "http://testserver", send_to(fx), no_tab_name)
+    assert line == "Posted able-crane/fix-auth (revision 1): http://testserver/#status:able-crane/fix-auth"
+    blocks = fx.papers()["status:able-crane/fix-auth"]["blocks"]
+    assert "<td>4 min</td>" in blocks[0]["html"]
+    assert 'src="/attachments/' in blocks[1]["html"]
+
+
+def test_desk_post_reports_problems_to_the_agent(fx: Fixture, tmp_path: Path) -> None:
+    status = tmp_path / "status.md"
+    with pytest.raises(cli.PostError, match="can't read"):
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name)
+    status.write_text(doc("state: working\nhtml: {timings: missing.html}"))
+    with pytest.raises(cli.PostError, match="missing.html"):
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name)
+    status.write_text(doc("state: working", "# Headline\n\n{{chart}}\n"))
+    with pytest.raises(cli.PostError, match="isn't a key"):
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name)
+
+
+def labels(fx: Fixture) -> tuple[str, str]:
+    paper = fx.papers()["status:able-crane/fix-auth"]
+    return paper["source_label"], paper["agent_label"]
+
+
+def test_desk_post_sends_the_herdr_tab_and_the_paper_names_it(fx: Fixture, tmp_path: Path) -> None:
+    status = tmp_path / "status.md"
+    status.write_text(doc())
+    cli.post(status, "http://testserver", send_to(fx), lambda: "desk 1")
+    assert labels(fx) == ("- able-crane · desk 1", "able-crane · desk 1")
+
+
+def herdr_timed_out() -> str:
+    raise subprocess.TimeoutExpired(["herdr", "pane", "current"], cli.HERDR_TIMEOUT_SECONDS)
+
+
+def herdr_said_something_else() -> str:
+    raise KeyError("result")
+
+
+@pytest.mark.parametrize("find_tab_name", [no_tab_name, herdr_timed_out, herdr_said_something_else])
+def test_desk_post_goes_through_without_a_tab_name(fx: Fixture, tmp_path: Path, find_tab_name: cli.FindTabName) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def send(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        sent.append(body)
+        return send_to(fx)(url, body)
+
+    status = tmp_path / "status.md"
+    status.write_text(doc())
+    line = cli.post(status, "http://testserver", send, find_tab_name)
+    assert line.startswith("Posted able-crane/fix-auth (revision 1)")
+    assert "tab_name" not in sent[0]
+    assert labels(fx) == ("- able-crane", "able-crane")
+
+
+def fake_herdr(tmp_path: Path, script: str) -> str:
+    """A stand-in for the herdr program: a shell script that answers like it."""
+    path = tmp_path / "herdr"
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_the_tab_name_is_read_from_herdr(tmp_path: Path) -> None:
+    herdr_path = fake_herdr(
+        tmp_path,
+        """case "$*" in
+  "pane current") echo '{"id":"cli:pane:current","result":{"pane":{"pane_id":"w7:pF","tab_id":"w7:t6"}}}' ;;
+  "tab get w7:t6") echo '{"id":"cli:tab:get","result":{"tab":{"label":"desk 1","tab_id":"w7:t6"}}}' ;;
+  *) exit 2 ;;
+esac""",
+    )
+    assert cli.herdr_tab_name(herdr_path) == "desk 1"
+
+
+@pytest.mark.parametrize(
+    "script",
+    ["exit 1", "echo 'herdr: no server'", """echo '{"result":{"pane":{}}}'""", """echo '{"result":{"pane":{"tab_id":"t"},"tab":{"label":7}}}'"""],
+)
+def test_herdr_failing_or_answering_oddly_is_an_error_for_the_caller_to_shrug_off(tmp_path: Path, script: str) -> None:
+    with pytest.raises((subprocess.CalledProcessError, ValueError, KeyError, TypeError)):
+        cli.herdr_tab_name(fake_herdr(tmp_path, script))
+    with pytest.raises(OSError):
+        cli.herdr_tab_name(str(tmp_path / "no-such-program"))
+
+
+def test_a_post_without_a_tab_name_drops_the_one_before(fx: Fixture) -> None:
+    fx.put(doc(), tab_name="desk 1")
+    assert labels(fx) == ("- able-crane · desk 1", "able-crane · desk 1")
+    fx.put(doc())
+    assert labels(fx) == ("- able-crane", "able-crane")
+
+
+def test_a_renamed_tab_shows_but_does_not_bring_back_a_paper_put_away(fx: Fixture) -> None:
+    paper_id = "status:able-crane/fix-auth"
+    fx.put(doc("state: done"), tab_name="desk 1")
+    fx.clock.now += 5
+    fx.client.post("/api/papers/put-away", json={"paper_id": paper_id})
+    fx.clock.now += 5
+    fx.put(doc("state: done"), tab_name="desk 2")  # the agent said nothing new
+    assert fx.papers() == {}
+    fx.client.post("/api/papers/take-out", json={"paper_id": paper_id})
+    assert labels(fx) == ("- able-crane · desk 2", "able-crane · desk 2")
+
+
+def test_a_tab_name_is_cut_to_one_short_line_and_never_fails_the_post(fx: Fixture) -> None:
+    reply = fx.put(doc(), tab_name="  desk\n1\x1b[31m <b>bold</b> " + "x" * 200)
+    assert reply.status_code == 200
+    agent_label = fx.papers()["status:able-crane/fix-auth"]["agent_label"]
+    assert agent_label.startswith("able-crane · desk 1 [31m <b>bold</b> xxx")
+    assert len(agent_label) == len("able-crane · ") + 64
+    assert fx.put(doc(), tab_name=" \n ").status_code == 200
+    assert labels(fx) == ("- able-crane", "able-crane")
+
+
+def test_a_mute_ends_when_the_agent_asks_for_something_else(fx: Fixture) -> None:
+    paper_id = "status:able-crane/fix-auth"
+    fx.put(doc('state: needs_input\nneeds: {kind: auth, what: "Log in"}'))
+    fx.client.post("/api/papers/mute", json={"paper_id": paper_id, "duration": "1d"})
+    fx.clock.now += 60
+    fx.put(doc('state: needs_input\nneeds: {kind: auth, what: "Log in"}', body="# Still waiting\n"))
+    assert fx.papers() == {}  # the same request, reworded: still muted
+    fx.put(doc("state: failed"))
+    assert fx.papers()[paper_id]["tone"] == "failed"
+
+
+def test_a_new_question_starts_its_own_clock(fx: Fixture) -> None:
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "A or B?"}'))
+    fx.clock.now += 2 * DAY + HOUR
+    assert fx.papers()["status:able-crane/fix-auth"]["flag"]["level"] == "urgent"
+    fx.put(doc('state: needs_input\nneeds: {kind: approval, what: "OK to merge?"}'))
+    assert fx.papers()["status:able-crane/fix-auth"]["flag"] is None
+
+
+def test_a_request_for_another_host_name_is_refused(fx: Fixture) -> None:
+    assert fx.client.get("/api/desk", headers={"Host": "evil.example"}).status_code == 400
+
+
+def test_desk_post_only_sends_files_from_the_documents_folder(fx: Fixture, tmp_path: Path) -> None:
+    (tmp_path / "secret.html").write_text("<p>secret</p>")
+    folder = tmp_path / "work"
+    folder.mkdir()
+    status = folder / "status.md"
+    status.write_text(doc("state: working\nhtml: {leak: ../secret.html}", "# Headline\n\n{{leak}}\n"))
+    with pytest.raises(cli.PostError, match="outside the status document's folder"):
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name)
