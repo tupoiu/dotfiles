@@ -121,6 +121,7 @@ choices with "another session is in the pane".
 - **Body**
   - The first line is the `#` heading, the headline: the main point in one line of up to 160 characters. Inline markdown such as `` `code` `` works in it.
   - The whole document is up to 200 kB.
+  - A URL written out with its scheme, such as `https://github.com/org/repo/pull/1`, becomes a link. `[text](url)` works too.
   - The text between the heading and the first `##` is shown whenever the paper is open. Say what, if anything, Peter needs to do.
   - A checklist there (`- [x]`, `- [ ]`) becomes the TODO list, shown as a collapsed progress block.
   - Each `##` section becomes a collapsed block, so detail goes there.
@@ -209,7 +210,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
     from two further requests.
 - **Notes**: "Write a note" in "My notes" opens a new note to type in. It's
   markdown: the first line is the title (leading `#`s are taken off) and the
-  rest is the body. "Save", or Ctrl+Enter (Cmd+Enter), puts it on the desk;
+  rest is the body. A URL written out (`https://...`) becomes a link.
+  "Save", or Ctrl+Enter (Cmd+Enter), puts it on the desk;
   "Cancel", or Escape, discards it, after asking if you've typed anything.
   "Edit" on an open note brings back the text to change, with the same keys.
   A note that's being edited stays as it is while the page refreshes and when

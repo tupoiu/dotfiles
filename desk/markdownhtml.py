@@ -6,7 +6,10 @@ from markdown_it import MarkdownIt
 
 from .cleanhtml import clean
 
-_markdown = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+_markdown = MarkdownIt("commonmark", {"html": True, "linkify": True}).enable(["table", "strikethrough", "linkify"])
+# A URL written out with its scheme (https://...) becomes a link. Text that only looks like an
+# address doesn't: "README.md" and "desk.py" end in country codes, and they're file names here.
+_markdown.linkify.set({"fuzzy_link": False, "fuzzy_email": False})
 
 
 def inline_html(markdown: str) -> str:

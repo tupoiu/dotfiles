@@ -29,6 +29,19 @@ def test_markdown_works_in_the_title() -> None:
     assert (content.title, content.title_html) == ("Ask Jon about `retry`", "Ask Jon about <code>retry</code>")
 
 
+def test_a_url_written_out_becomes_a_link() -> None:
+    content = parse("# Read https://example.com/doc\n\n[https://example.com/pull/8750/changes]\n")
+    link = '<a href="https://example.com/pull/8750/changes" rel="noopener noreferrer">https://example.com/pull/8750/changes</a>'
+    assert content.body_html == f"<p>[{link}]</p>"
+    assert '<a href="https://example.com/doc"' in content.title_html
+
+
+def test_a_file_name_or_an_address_without_a_scheme_is_not_a_link() -> None:
+    assert parse("# Today\n\nREADME.md, desk.py, www.example.com, peter@example.com").body_html == (
+        "<p>README.md, desk.py, www.example.com, peter@example.com</p>"
+    )
+
+
 def test_a_note_is_cleaned_like_a_status_update() -> None:
     content = parse('# Hi <script>alert(1)</script>\n\n<script>alert(2)</script><img src="https://example.com/x.png">ok')
     assert "script" not in content.title_html + content.body_html

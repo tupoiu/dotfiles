@@ -26,7 +26,7 @@ diffweb = [
 # libraries and because it imports diffweb's GitHub runner and config.
 desk = [
   "nh3>=0.3",
-  "markdown-it-py>=4",
+  "markdown-it-py[linkify]>=4",  # linkify: a bare URL becomes a link
 ]
 
 [tool.pytest.ini_options]
