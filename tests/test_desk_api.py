@@ -1484,6 +1484,21 @@ esac""",
         cli.herdr_agent_session_id(herdr_path, "w7:pH")
 
 
+def test_a_claude_session_names_itself_and_herdr_is_not_asked(tmp_path: Path) -> None:
+    # herdr keeps one session for each pane: the last that reported from it. After the posting agent
+    # has run another `claude` under itself, that's the other one.
+    herdr_names_another_session = fake_herdr(
+        tmp_path, """echo '{"result":{"pane":{"agent_session":{"value":"a-claude-that-ran-under-the-agent"}}}}'"""
+    )
+    assert cli.posting_agent_session_id(SESSION_ID, herdr_names_another_session, PANE_ID) == SESSION_ID
+    # An agent that isn't Claude Code has no id of its own to give, so herdr's is used.
+    for no_claude_session in (None, ""):
+        assert (
+            cli.posting_agent_session_id(no_claude_session, herdr_names_another_session, PANE_ID)
+            == "a-claude-that-ran-under-the-agent"
+        )
+
+
 @pytest.mark.parametrize(
     "script",
     ["echo 'herdr: no server'", """echo '{"result":{}}'""", """echo '{"result":{"pane":{"agent_session":{"value":7}}}}'"""],

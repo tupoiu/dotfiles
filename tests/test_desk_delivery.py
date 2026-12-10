@@ -263,15 +263,16 @@ def test_a_herdr_that_is_not_there_is_a_failed_delivery(tmp_path: Path) -> None:
 
 def test_a_herdr_that_does_not_answer_in_time_is_a_failed_delivery(tmp_path: Path) -> None:
     herdr = FakeHerdr(tmp_path, {"pane get": [{"hangs": True}]})
-    assert herdr.deliver(timeout_seconds=0.05) == DeliveryFailed("herdr didn't answer within 0.05 seconds")
+    # A second, not less: on a busy machine the stand-in herdr can take longer than a twentieth of one to start.
+    assert herdr.deliver(timeout_seconds=1) == DeliveryFailed("herdr didn't answer within 1 seconds")
     assert herdr.calls() == [GET]
 
 
 def test_when_herdr_stops_answering_while_typing_the_line_may_be_in_the_pane_not_entered(tmp_path: Path) -> None:
     herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")], "pane send-text": [{"hangs": True}]})
-    outcome = herdr.deliver(timeout_seconds=0.05)
+    outcome = herdr.deliver(timeout_seconds=1)  # long enough for the `pane get` before the typing to answer
     assert outcome == NotEntered(
-        "herdr didn't answer within 0.05 seconds while it typed the line, so part or all of it may be in the pane"
+        "herdr didn't answer within 1 seconds while it typed the line, so part or all of it may be in the pane"
     )
     assert herdr.calls() == [GET, SEND_TEXT]  # Enter isn't pressed on a line that may be half typed
 

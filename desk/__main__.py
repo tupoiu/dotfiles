@@ -24,6 +24,8 @@ URL_ENV_VAR = "DESK_URL"
 HERDR_ENV_VAR = "HERDR_ENV"
 HERDR_PATH_ENV_VAR = "HERDR_BIN_PATH"
 HERDR_PANE_ENV_VAR = "HERDR_PANE_ID"
+# Claude Code sets this in what a session runs: the session's own id, which is also herdr's id for it.
+CLAUDE_SESSION_ENV_VAR = "CLAUDE_CODE_SESSION_ID"
 BUNDLE = Path(__file__).parent / "static" / "dist" / "desk.js"
 
 
@@ -50,8 +52,9 @@ def main(argv: list[str] | None = None) -> None:
         in_herdr = os.environ.get(HERDR_ENV_VAR) == "1"
         find_tab_name: cli.FindTabName = (lambda: cli.herdr_tab_name(herdr_path)) if in_herdr else (lambda: None)
         pane_id = os.environ.get(HERDR_PANE_ENV_VAR) if in_herdr else None
+        claude_session_id = os.environ.get(CLAUDE_SESSION_ENV_VAR)
         find_agent_session_id: cli.FindAgentSessionId = (
-            (lambda: cli.herdr_agent_session_id(herdr_path, pane_id)) if pane_id else (lambda: None)
+            (lambda: cli.posting_agent_session_id(claude_session_id, herdr_path, pane_id)) if pane_id else (lambda: None)
         )
         url = args.url or os.environ.get(URL_ENV_VAR) or config.url()
         sys.exit(_post(args.file, url, find_tab_name, pane_id, find_agent_session_id))

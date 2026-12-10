@@ -49,13 +49,20 @@ nothing for you to do, and a post never fails over any of it:
   ("- calm-heron · tooling"), so Peter can find you.
 - The pane's id (`$HERDR_PANE_ID`), which is where desk delivers a choice
   Peter presses.
-- herdr's id for the agent session in that pane, which is yours. desk delivers
-  a choice only while that session is still the one in the pane.
+- The id of your agent session. desk delivers a choice only while herdr says
+  that session is still the one in the pane.
 
-The tab's name and the session come from herdr: `desk post` runs up to three
-herdr commands, and each gets 2 seconds to answer. Outside herdr, or if herdr
-fails or is too slow, the update is posted without what herdr didn't say. An
-update with no pane or no session shows its choices, and they can't be pressed.
+The session's id is `$CLAUDE_CODE_SESSION_ID` when Claude Code has set it, and
+otherwise herdr's id for the agent session in the pane. The tab's name comes
+from herdr. `desk post` runs up to three herdr commands, and each gets 2
+seconds to answer. Outside herdr, or if herdr fails or is too slow, the update
+is posted without what herdr didn't say. An update with no pane or no session
+shows its choices, and they can't be pressed.
+
+herdr keeps one session for each pane: the last that reported from it. If you
+run another `claude` under your own session (`claude -p`, say), herdr names
+that one until your session reports again, and until then desk refuses your
+choices with "another session is in the pane".
 
 ### What to write
 

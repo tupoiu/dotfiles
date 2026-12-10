@@ -3,8 +3,8 @@
 It reads the frontmatter to find the files the document names, and sends
 them with it. The server parses the rest, cleans and stores. Run in a herdr
 pane, it also sends the name of the pane's tab, so Peter can find the agent,
-and the pane's id with herdr's id for the agent session in it, so desk can
-deliver a choice of his to that session.
+and the pane's id with the id of the agent session that's posting, so desk
+can deliver a choice of his to that session.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .statusdoc import StatusDocError, outline
 Send = Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]]
 # () -> the name of the herdr tab the post comes from; None when it isn't from one
 FindTabName = Callable[[], str | None]
-# () -> herdr's id for the agent session in the pane the post comes from; None when herdr knows of none
+# () -> the id of the agent session that's posting from the pane; None when there's none to name
 FindAgentSessionId = Callable[[], str | None]
 # How long each herdr command gets to answer.
 HERDR_TIMEOUT_SECONDS = 2
@@ -123,6 +123,17 @@ def herdr_tab_name(herdr_path: str) -> str:
     if not isinstance(tab_name, str):
         raise TypeError(f"herdr gave {tab_name!r} as the tab's label")
     return tab_name
+
+
+def posting_agent_session_id(claude_session_id: str | None, herdr_path: str, pane_id: str) -> str | None:
+    """The id of the agent session that's posting from a pane. None: there's none to name.
+
+    `claude_session_id` is the id Claude Code gives a session of its own in its environment, and
+    it's used when there is one. herdr is asked only without it: herdr keeps one session for each
+    pane, the last that reported from it, so while an agent runs another `claude` under itself
+    herdr names that one, not the agent that's posting. Raises if herdr is asked and can't say.
+    """
+    return claude_session_id or herdr_agent_session_id(herdr_path, pane_id)
 
 
 def herdr_agent_session_id(herdr_path: str, pane_id: str) -> str | None:
