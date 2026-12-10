@@ -45,6 +45,11 @@ The smallest desk that's useful every day.
 
 - A paper can be made bigger, so that it takes up more of the width of the screen. Peter asked for this for memos, so that he can see their pictures.
 
+## "What did I do today"
+
+- A little button that says "what did I do today", and shows the log of what changed.
+- Open (Peter): which log. desk keeps two today: the action log (what he did to papers: mute, put away, contract and so on) and every paper's revisions (what agents posted and what he wrote in notes). The button could show either or both, and pull requests he reviewed aren't in either yet.
+
 ## Stage 2 - Moving papers, and dossiers
 
 - Status updates (and other papers) can be moved around the desk by drag and drop.
