@@ -150,7 +150,11 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     @app.get("/", response_class=HTMLResponse)
     def page(request: Request) -> Any:
-        return templates.TemplateResponse(request, "desk.html", headers={"Content-Security-Policy": _PAGE_CSP})
+        # The page names its script and stylesheet by the time each was built, and the script
+        # relies on what's in this page (the icons). A browser that kept the page would bring
+        # back an old one with today's script when it restores a tab, so it's told not to keep it.
+        headers = {"Content-Security-Policy": _PAGE_CSP, "Cache-Control": "no-store"}
+        return templates.TemplateResponse(request, "desk.html", headers=headers)
 
     @app.get("/api/desk")
     def api_desk() -> Any:

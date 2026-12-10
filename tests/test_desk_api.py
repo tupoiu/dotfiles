@@ -135,6 +135,11 @@ def test_the_page_loads_with_a_content_security_policy(fx: Fixture) -> None:
     assert 'id="surface"' in page.text
 
 
+def test_a_browser_is_told_not_to_keep_the_page(fx: Fixture) -> None:
+    # A restored tab once showed yesterday's page with today's script: a button whose icon wasn't in that page.
+    assert fx.client.get("/").headers["cache-control"] == "no-store"
+
+
 def test_posting_puts_a_paper_on_the_desk_and_posting_again_replaces_it(fx: Fixture) -> None:
     first = fx.put(doc())
     assert first.status_code == 200

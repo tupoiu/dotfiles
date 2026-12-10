@@ -41,6 +41,10 @@ The smallest desk that's useful every day.
 - Written on 9 December 2026. Nothing in the CLI enforces them.
 - They say to make clear what has been dealt with and what hasn't, with a checklist and with "Fixed:", "Not done:" and "Needs you:" at the start of an item. Not built: colour-coding the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
 
+## Seeing a paper bigger
+
+- A paper can be made bigger, so that it takes up more of the width of the screen. Peter asked for this for memos, so that he can see their pictures.
+
 ## Stage 2 - Moving papers, and dossiers
 
 - Status updates (and other papers) can be moved around the desk by drag and drop.
