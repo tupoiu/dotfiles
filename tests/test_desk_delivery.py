@@ -2,7 +2,7 @@
 
 Nothing here runs the real herdr, so nothing is typed into a pane. The stand-in
 answers at once, so no test waits, except the ones of a herdr that never answers
-a command: each of those waits out a timeout of a twentieth of a second.
+a command: each of those waits out a timeout of a second or less.
 """
 
 from __future__ import annotations
@@ -202,7 +202,9 @@ def test_when_herdr_stops_answering_after_enter_the_line_is_not_confirmed(
     # herdr gets the time it's asked to wait as well as its timeout, so the test asks for a short wait.
     monkeypatch.setattr("desk.delivery._START_TIMEOUT_MS", 50)
     herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")], "agent wait": [{"hangs": True}]})
-    assert herdr.deliver(timeout_seconds=0.05) == NotConfirmed()
+    # The calls before the wait must answer, so they get a second: on a busy machine
+    # the stand-in herdr can take longer than a twentieth of one to start.
+    assert herdr.deliver(timeout_seconds=1) == NotConfirmed()
     assert herdr.calls() == [GET, SEND_TEXT, WAIT_FOR_ECHO, ENTER, [*WAIT_FOR_START[:-1], "50"]]
 
 
