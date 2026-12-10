@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 
 from .cleanhtml import ATTACHMENT_PREFIX
-from .domain import StatusKey
+from .domain import PaperPriority, StatusKey
 from .notedoc import NoteError
 from .papers import MuteDuration
 from .service import Desk, NotAllowed, UnknownPaper, UnknownRevision, UploadedFile
@@ -97,6 +97,10 @@ class MuteRequest(PaperRequest):
 
 class MinimiseRequest(PaperRequest):
     minimised: bool
+
+
+class PriorityRequest(PaperRequest):
+    priority: PaperPriority
 
 
 class ChooseRequest(PaperRequest):
@@ -213,6 +217,11 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     @app.post("/api/papers/minimise")
     def api_minimise(body: MinimiseRequest) -> Any:
         desk.set_minimised(body.paper_id, body.minimised)
+        return asdict(desk.view())
+
+    @app.post("/api/papers/priority")
+    def api_priority(body: PriorityRequest) -> Any:
+        desk.set_priority(body.paper_id, body.priority)
         return asdict(desk.view())
 
     @app.post("/api/papers/put-away")

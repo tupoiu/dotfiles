@@ -1685,15 +1685,16 @@ def test_a_low_priority_update_is_a_labelled_line_across_the_bottom_of_the_desk_
 
     status_tablet(page).get_by_role("button", name=re.compile("^Expand: Consider the option D flow")).click()
 
-    # Open, it still has the label, and it's still in "Low priority". It has "Put away" and no mute controls.
+    # Open, its priority list says "Low" in the label's place, and it's still in "Low priority".
+    # It has "Put away" and no mute controls.
     expect(status_tablet(page)).to_contain_class("is-open")
     expect(low_priority_area(page).locator(".tablet")).to_have_count(1)
-    expect(priority_label(page)).to_be_visible()
+    expect(priority_label(page)).to_be_hidden()
+    expect(status_tablet(page).locator(".priority-control select")).to_have_value("low")
     expect(status_tablet(page).locator(".paper-note")).to_have_text("Needs your answer: Merge now?")
     expect(status_tablet(page).get_by_role("button", name="Put away")).to_be_visible()
     expect(status_tablet(page).locator(".mute-control")).to_have_count(0)
-    # The label is clear of the corner button, and the page doesn't scroll sideways.
-    assert not overlap(box(priority_label(page)), box(status_tablet(page).locator(".tablet-control")))
+    # The page doesn't scroll sideways.
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     # Its choices are delivered like any other paper's.
     choice(page, "Merge now").click()
@@ -1743,3 +1744,89 @@ def test_with_a_server_from_before_priorities_the_page_draws_no_low_priority_sec
     expect(status_tablet(page)).to_contain_text("Its lead.")
     expect(low_priority_area(page)).to_have_count(0)
     expect(page.locator(".priority")).to_have_count(0)
+
+
+# --- the priority Peter chooses ---------------------------------------------------
+
+
+def priority_list(page: sync_api.Page) -> sync_api.Locator:
+    return status_tablet(page).locator(".priority-control select")
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_peter_chooses_a_status_updates_priority_from_a_list_beside_its_corner_button(
+    page: sync_api.Page, desk: Desk, url: str, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    post(desk, "Draft stops deploying the orchestrator stack to four systems; three loose ends are left", "Its lead.")
+    post(desk, "Other work", "Its lead.", task="other")
+    page.goto(url)
+
+    def box(locator: sync_api.Locator) -> dict[str, float]:
+        found = locator.bounding_box()
+        assert found
+        return found
+
+    def area_of_paper() -> str:
+        return status_tablet(page).evaluate("tablet => tablet.closest('.area').dataset.section")
+
+    # The list is on the open paper, on the line of the corner button and just before it, and reads "Normal".
+    expect(priority_list(page)).to_have_accessible_name(re.compile("^Priority: Draft stops deploying"))
+    expect(priority_list(page)).to_have_value("normal")
+    assert priority_list(page).locator("option").all_text_contents() == ["Urgent", "Normal", "Low"]
+    assert priority_list(page).locator("option").evaluate_all("options => options.map(o => o.ariaLabel)") == ["Urgent", "Normal", "Low priority"]
+    # The line has room for it: the chip beside the kind isn't cut short.
+    assert status_tablet(page).locator(".chip").evaluate("chip => chip.scrollWidth <= chip.clientWidth")
+    control, corner = box(page.locator(f'.tablet[data-paper-id="{PAPER_ID}"] .priority-control')), box(status_tablet(page).locator(".tablet-control"))
+    assert not overlap(control, corner)
+    assert 0 <= corner["x"] - (control["x"] + control["width"]) < 16
+    assert corner["y"] <= control["y"] and control["y"] + control["height"] <= corner["y"] + corner["height"]
+    assert not overlap(control, box(status_tablet(page).locator(".tablet-title")))
+    assert area_of_paper() == "agents"
+
+    # Urgent: the paper moves to "Needs me" straight away, flagged, and the list reads "Urgent".
+    priority_list(page).select_option("urgent")
+    expect(status_tablet(page).locator(".priority.urgent")).to_have_text("URGENT")
+    assert area_of_paper() == "needs_me"
+    expect(priority_list(page)).to_have_value("urgent")
+    expect(priority_list(page)).to_be_focused()
+    expect(confirmation(page)).to_contain_text("Made 'Draft stops deploying")
+    expect(page).to_have_title("(1) Desk")
+    assert not overlap(box(status_tablet(page).locator(".priority.urgent")), box(priority_list(page)))
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+    # Low priority: it's one line across the bottom of the desk, with its label and no list.
+    priority_list(page).select_option("low")
+    expect(status_tablet(page)).not_to_contain_class("is-open")
+    assert area_of_paper() == "low_priority"
+    expect(status_tablet(page).locator(".priority.low")).to_have_text("Low priority")
+    expect(priority_list(page)).to_have_count(0)
+    expect(status_tablet(page).locator(".tablet-control")).to_be_focused()
+    expect(page).to_have_title("Desk")
+    # The other paper has its own list, and nothing happened to it.
+    expect(tablet(page, "Other work").locator(".priority-control select")).to_have_value("normal")
+
+    # Opened, it has the list again, reading "Low", so its label isn't shown as well. Undo, twice, makes it urgent again.
+    status_tablet(page).locator(".tablet-control").click()
+    expect(priority_list(page)).to_have_value("low")
+    expect(status_tablet(page).locator(".priority.low")).to_be_hidden()
+    undo_button(page).click()
+    undo_button(page).click()
+    expect(priority_list(page)).to_have_value("urgent")
+    assert area_of_paper() == "needs_me"
+
+    # It's kept: a reload shows the same.
+    page.reload()
+    expect(priority_list(page)).to_have_value("urgent")
+
+
+def test_a_pull_request_a_note_and_an_earlier_revision_have_no_priority_list(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post(desk, "First", "Its lead.")
+    post(desk, "Second", "Its lead.")
+    desk.write_note("# Today")
+    page.goto(url)
+    expect(priority_list(page)).to_have_count(1)
+    expect(page.locator(".priority-control")).to_have_count(1)
+    status_tablet(page).locator(".revision-back").click()
+    expect(status_tablet(page)).to_contain_text("First")
+    expect(priority_list(page)).to_have_count(0)

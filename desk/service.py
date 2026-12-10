@@ -29,6 +29,7 @@ from .domain import (
     NeedsInput,
     Note,
     PaperPrefs,
+    PaperPriority,
     PrefsChange,
     PrefsField,
     PrSnapshot,
@@ -167,7 +168,13 @@ class Desk:
                 and previous.content.priority == content.priority
                 and _same_wait(previous.content.state, content.state)
             )
-            stays_low_priority = previous is not None and previous.content.priority == content.priority == "low"
+            # The paper's priority is Peter's if he chose one, whatever the agent says.
+            prefs = self._prefs(content.key.paper_id)
+            stays_low_priority = (
+                previous is not None
+                and papers.paper_priority(previous.content.priority, prefs) == "low"
+                and papers.paper_priority(content.priority, prefs) == "low"
+            )
             update = StatusUpdate(
                 content=content,
                 tab_name=tab_name,
@@ -185,12 +192,12 @@ class Desk:
                 # Muting and minimising were for the old request. A failure or a new question must show.
                 # It's the agent's doing, not Peter's, so it isn't in the action log. And what Peter
                 # did to the paper before comes out of the log, so that no undo or redo can put back
-                # a mute or a contraction that was for the old request.
+                # a mute or a contraction that was for the old request. The priority he chose stays.
                 paper_id = content.key.paper_id
                 log = self._store.action_log()
                 self._store.save_prefs_and_action_log(
                     paper_id,
-                    replace(self._prefs(paper_id), muted_until=None, minimised=None),
+                    replace(prefs, muted_until=None, minimised=None),
                     ActionLog(
                         done=tuple(action for action in log.done if action.paper_id != paper_id),
                         undone=tuple(action for action in log.undone if action.paper_id != paper_id),
@@ -335,6 +342,24 @@ class Desk:
                 raise NotAllowed(f"{paper_id} is urgent, so it can't be minimised")
             self._do("contract" if minimised else "expand", view, paper_id, self._clock(), {"minimised": minimised})
 
+    def set_priority(self, paper_id: str, priority: PaperPriority) -> None:
+        """Peter chooses a status update's priority from the list on its paper."""
+        with self._writing:
+            view = self.view()
+            paper = self._paper_on_desk(view, paper_id)
+            update = self._status_or_note(paper_id)
+            if not paper.priority_options or not isinstance(update, StatusUpdate):
+                raise NotAllowed(f"{paper_id} isn't a status update, so its priority can't be chosen")
+            if any(option.selected and option.id == priority for option in paper.priority_options):
+                return
+            self._do(
+                papers.PRIORITY_ACTION_KINDS[priority],
+                view,
+                paper_id,
+                self._clock(),
+                papers.prefs_for_priority(priority, update.content.priority),
+            )
+
     def put_away(self, paper_id: str) -> None:
         with self._writing:
             view = self.view()
@@ -427,7 +452,7 @@ class Desk:
         view: DeskView,
         paper_id: str,
         now: float,
-        changes: Mapping[PrefsField, bool | float | None],
+        changes: Mapping[PrefsField, bool | float | str | None],
     ) -> None:
         """Do an action of Peter's to a paper that `view` has: change its prefs, and log the action
         with what those prefs were.

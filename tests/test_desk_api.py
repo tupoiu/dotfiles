@@ -1919,3 +1919,98 @@ def test_a_choice_on_a_low_priority_update_is_delivered(fx: Fixture) -> None:
     assert fx.delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
     assert chosen_labels(fx) == ["Merge now"]
     assert standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID) == ("on the desk", True)  # still one line
+
+
+# --- the priority Peter chooses ---------------------------------------------------
+
+
+def selected_priority(fx: Fixture, paper_id: str = STATUS_PAPER_ID) -> str:
+    (selected,) = [option["id"] for option in fx.papers()[paper_id]["priority_options"] if option["selected"]]
+    return selected
+
+
+def test_peter_makes_a_status_update_urgent_then_low_priority_and_each_is_an_action(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    assert (section_of(fx), selected_priority(fx)) == ("agents", "normal")
+
+    urgent = act(fx, "priority", STATUS_PAPER_ID, priority="urgent")
+    assert section_of(fx) == "needs_me"
+    paper = fx.papers()[STATUS_PAPER_ID]
+    assert (paper["flag"], paper["tone"], paper["can_minimise"]) == ({"level": "urgent", "label": "URGENT"}, "urgent", False)
+    assert urgent["undo"] == {
+        "paper_id": STATUS_PAPER_ID,
+        "label": "Undo: make 'Flame map legend' urgent",
+        "done_label": "Made 'Flame map legend' urgent",
+    }
+    assert urgent["tab_title"] == "(1) Desk"
+
+    low = act(fx, "priority", STATUS_PAPER_ID, priority="low")
+    assert section_of(fx) == "low_priority"
+    paper = fx.papers()[STATUS_PAPER_ID]
+    assert (paper["flag"], paper["minimised"], paper["priority_label"]) == (None, True, "Low priority")
+    assert low["undo"]["done_label"] == "Made 'Flame map legend' low priority"
+
+    # Undo goes back through them, and redo comes forward.
+    undo(fx)
+    assert section_of(fx) == "needs_me"
+    back_to_normal = undo(fx)
+    assert (section_of(fx), selected_priority(fx)) == ("agents", "normal")
+    assert undo_and_redo_labels(back_to_normal) == (None, "Redo: make 'Flame map legend' urgent")
+    redo(fx)
+    assert section_of(fx) == "needs_me"
+    assert [action.kind for action in logged(fx).done] == ["make_urgent"]
+
+
+def test_making_an_open_paper_low_priority_contracts_it_and_undo_opens_it_as_it_was(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=False)  # Peter's own choice: open
+    low = act(fx, "priority", STATUS_PAPER_ID, priority="low")
+    assert standing(low, STATUS_PAPER_ID) == ("on the desk", True)
+    assert logged(fx).done[-1].changes == (
+        PrefsChange("priority", before=None, after="low"),
+        PrefsChange("minimised", before=False, after=None),
+    )
+    assert standing(undo(fx), STATUS_PAPER_ID) == ("on the desk", False)
+
+
+def test_choosing_the_priority_a_paper_has_changes_nothing_and_is_not_an_action(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    view = act(fx, "priority", STATUS_PAPER_ID, priority="normal")
+    assert (view["undo"], logged(fx).done) == (None, ())
+
+
+def test_peters_priority_stands_when_the_agent_posts_again_and_choosing_the_agents_own_takes_it_off(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    act(fx, "priority", STATUS_PAPER_ID, priority="urgent")
+    # A new question, and then the agent calls its update low priority: it's still urgent.
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    fx.put(doc(f"{NEEDS_AN_ANSWER}\npriority: low", body=LEGEND))
+    assert (selected_priority(fx), section_of(fx)) == ("urgent", "needs_me")
+
+    # Peter chooses what the agent says: his own priority comes off, so the paper follows the agent from then on.
+    act(fx, "priority", STATUS_PAPER_ID, priority="low")
+    assert Store(fx.db_path).all_prefs()[STATUS_PAPER_ID].priority is None
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    assert (selected_priority(fx), section_of(fx)) == ("normal", "needs_me")
+
+
+def test_an_update_peter_made_low_priority_stays_as_he_left_it_when_the_agent_asks_something_new(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    act(fx, "priority", STATUS_PAPER_ID, priority="low")
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=False)
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    view = fx.client.get("/api/desk").json()
+    assert (section_of(fx), standing(view, STATUS_PAPER_ID)) == ("low_priority", ("on the desk", False))
+    assert view["tab_title"] == "Desk"  # it doesn't count as needing him
+
+
+def test_only_a_status_update_on_the_desk_can_have_its_priority_chosen(fx: Fixture) -> None:
+    fx.put(doc(body=LEGEND))
+    note_id = fx.write_note("# Today")
+    refused = fx.client.post("/api/papers/priority", json={"paper_id": note_id, "priority": "urgent"})
+    assert (refused.status_code, refused.json()) == (409, {"error": f"{note_id} isn't a status update, so its priority can't be chosen"})
+    assert fx.client.post("/api/papers/priority", json={"paper_id": STATUS_PAPER_ID, "priority": "high"}).status_code == 422
+    assert fx.client.post("/api/papers/priority", json={"paper_id": "status:no/such", "priority": "low"}).status_code == 404
+    act(fx, "put-away", STATUS_PAPER_ID)
+    assert fx.client.post("/api/papers/priority", json={"paper_id": STATUS_PAPER_ID, "priority": "low"}).status_code == 409

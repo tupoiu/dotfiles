@@ -36,7 +36,10 @@ from .domain import (
     NoteContent,
     PaneClosed,
     PaperPrefs,
+    PaperPriority,
     PrActivity,
+    PrefsField,
+    Priority,
     PrSnapshot,
     PullRequest,
     StatusKey,
@@ -111,6 +114,16 @@ class MuteGroup:
     label: str  # the list's name: "Choose how many hours to mute"
     options: tuple[MuteOption, ...]
     default_option_id: str  # what "Mute" does, and what the closed list reads: "1h"
+
+
+@dataclass(frozen=True)
+class PriorityOption:
+    """One priority in the list on a status update's paper that Peter chooses its priority from."""
+
+    id: PaperPriority
+    label: str  # in full, for a screen reader: "Low priority"
+    short_label: str  # as the list shows it: "Low"
+    selected: bool  # it's the paper's priority now
 
 
 @dataclass(frozen=True)
@@ -246,8 +259,11 @@ class PaperView:
     changed_since_look: bool
     volatile: Volatile
     # What the paper of a low-priority status update says of its priority, in small: "Low priority".
-    # "": the revision shown isn't low priority.
+    # "": the paper isn't low priority, or it shows an earlier revision that its agent didn't post as one.
     priority_label: str = ""
+    # The priorities Peter can choose for the paper, one of them selected. Empty: its priority
+    # can't be chosen, as on a pull request, a note or an earlier revision.
+    priority_options: tuple[PriorityOption, ...] = ()
     # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
@@ -371,12 +387,40 @@ def find_title(view: DeskView, paper_id: str) -> str | None:
 
 # --- status updates -----------------------------------------------------------
 
+_LOW_PRIORITY_LABEL = "Low priority"
+# The priorities a status update's paper can have, in the order of the list on the paper: each one's
+# name in full, and as the list shows it.
+_PRIORITY_LABELS: dict[PaperPriority, tuple[str, str]] = {
+    "urgent": ("Urgent", "Urgent"),
+    "normal": ("Normal", "Normal"),
+    "low": (_LOW_PRIORITY_LABEL, "Low"),
+}
+
+
+def paper_priority(agents_priority: Priority, prefs: PaperPrefs) -> PaperPriority:
+    """The priority of a status update's paper: the one Peter chose, else the one its agent posted it with."""
+    return prefs.priority or agents_priority
+
+
+def prefs_for_priority(chosen: PaperPriority, agents_priority: Priority) -> dict[PrefsField, bool | float | str | None]:
+    """What changes in a paper's prefs when Peter chooses `chosen` as its priority.
+
+    Choosing what the agent says takes Peter's own priority off, so the paper follows the agent
+    again. A paper made low priority becomes one line, as a low-priority paper is until he opens it.
+    """
+    changes: dict[PrefsField, bool | float | str | None] = {"priority": None if chosen == agents_priority else chosen}
+    if chosen == "low":
+        changes["minimised"] = None
+    return changes
+
+
 
 def _status_paper(
     update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float, looked_at: float | None
 ) -> tuple[PaperView, float, tuple[float, ...]]:
     state = update.content.state
-    is_low_priority = update.content.priority == "low"
+    priority = paper_priority(update.content.priority, prefs)
+    is_low_priority = priority == "low"
     posted_ago = now - update.posted_at
     in_state_for = now - update.state_since
     flag = None
@@ -408,6 +452,12 @@ def _status_paper(
         # for them all: the update that last said something new comes first.
         section: SectionId = "low_priority"
         rank = (now - update.changed_at,)
+    elif priority == "urgent":
+        # Peter made it urgent, so it's flagged and needs him whatever its state. `wait_note` stays
+        # as it is: it says how long a request was ignored, and this says nothing of that.
+        flag = Flag("urgent", "URGENT")
+        section = "needs_me"
+        rank = (_flag_rank(flag), -in_state_for)
     else:
         section = "needs_me" if isinstance(state, NeedsInput | Failed) else "agents"
     urgent = flag is not None and flag.level == "urgent"
@@ -422,6 +472,11 @@ def _status_paper(
         mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) and not is_low_priority else (),
         can_put_away=True,
         desk_choice=_desk_choice(update),
+        priority_label=_LOW_PRIORITY_LABEL if is_low_priority else "",
+        priority_options=tuple(
+            PriorityOption(id, label, short_label, selected=id == priority)
+            for id, (label, short_label) in _PRIORITY_LABELS.items()
+        ),
         volatile=Volatile(
             age=age,
             wait_note=wait_note,
@@ -444,7 +499,8 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
     actions that act on the paper as it is now. It doesn't offer its choices either,
     but it says which one Peter chose on it. Where the paper sits, whether it's
     contracted and whether it changed since Peter's last look are the paper's own, so
-    they're `latest`'s.
+    they're `latest`'s. Its priority label is the revision's: it's there if the agent
+    posted that revision as low priority, whatever priority the paper has now.
     """
     posted_ago = now - update.posted_at
     chosen = update.choice_attempt is not None and isinstance(update.choice_attempt.outcome, Delivered)
@@ -458,6 +514,8 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
             mute_groups=(),
             can_put_away=False,
             desk_choice=DeskChoiceView(caption="", choices=(), can_choose=False, problem="") if chosen else None,
+            priority_label=_LOW_PRIORITY_LABEL if update.content.priority == "low" else "",
+            priority_options=(),
             volatile=Volatile(
                 age=_duration_short(posted_ago),
                 wait_note="",
@@ -486,6 +544,8 @@ def _status_view(
     mute_groups: tuple[MuteGroup, ...],
     can_put_away: bool,
     desk_choice: DeskChoiceView | None,
+    priority_label: str,
+    priority_options: tuple[PriorityOption, ...],
     volatile: Volatile,
     revision: ShownRevision,
     changed_since_look: bool,
@@ -540,7 +600,8 @@ def _status_view(
         revision=revision,
         changed_since_look=changed_since_look,
         volatile=volatile,
-        priority_label="Low priority" if content.priority == "low" else "",
+        priority_label=priority_label,
+        priority_options=priority_options,
     )
 
 
@@ -914,13 +975,23 @@ _MUTE_GROUPS = (_mute_group("hour", get_args(MuteHours)), _mute_group("day", get
 
 
 # How each kind of action reads: as something to do ("Undo: put away ...") and as something done.
+# `{paper}` is where the paper's title goes.
 _ACTION_WORDS: dict[ActionKind, tuple[str, str]] = {
-    "mute": ("mute", "Muted"),
-    "unmute": ("unmute", "Unmuted"),
-    "contract": ("contract", "Contracted"),
-    "expand": ("expand", "Expanded"),
-    "put_away": ("put away", "Put away"),
-    "take_out": ("take out", "Took out"),
+    "mute": ("mute {paper}", "Muted {paper}"),
+    "unmute": ("unmute {paper}", "Unmuted {paper}"),
+    "contract": ("contract {paper}", "Contracted {paper}"),
+    "expand": ("expand {paper}", "Expanded {paper}"),
+    "put_away": ("put away {paper}", "Put away {paper}"),
+    "take_out": ("take out {paper}", "Took out {paper}"),
+    "make_urgent": ("make {paper} urgent", "Made {paper} urgent"),
+    "make_normal": ("make {paper} normal priority", "Made {paper} normal priority"),
+    "make_low_priority": ("make {paper} low priority", "Made {paper} low priority"),
+}
+# The kind of action that choosing each priority is.
+PRIORITY_ACTION_KINDS: dict[PaperPriority, ActionKind] = {
+    "urgent": "make_urgent",
+    "normal": "make_normal",
+    "low": "make_low_priority",
 }
 _MUTE_LABEL_BY_SECONDS = {MUTE_SECONDS[option.id]: option.label for group in _MUTE_GROUPS for option in group.options}
 
@@ -931,7 +1002,11 @@ def _action_view(action: Action, button_label: str) -> ActionView:
     paper = f"'{action.paper_title}'"
     if action.kind == "mute":
         paper += f" for {_muted_for_label(action)}"
-    return ActionView(paper_id=action.paper_id, label=f"{button_label}: {to_do} {paper}", done_label=f"{done} {paper}")
+    return ActionView(
+        paper_id=action.paper_id,
+        label=f"{button_label}: {to_do.format(paper=paper)}",
+        done_label=done.format(paper=paper),
+    )
 
 
 def _muted_for_label(action: Action) -> str:

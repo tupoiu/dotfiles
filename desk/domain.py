@@ -53,6 +53,10 @@ AgentState = Working | NeedsInput | Waiting | Done | Failed
 # What an agent says of how soon Peter should look at its status update. "low": whenever he has
 # time. It's about the paper, not the agent's state: an update of any state can be low priority.
 Priority = Literal["normal", "low"]
+# What a status update's paper can be on the desk. It's what the agent said, until Peter chooses
+# one from the list on the paper: his stands whatever the agent posts afterwards. Only he can
+# make a paper urgent.
+PaperPriority = Literal["urgent", "normal", "low"]
 
 
 @dataclass(frozen=True)
@@ -314,10 +318,15 @@ class PaperPrefs:
     muted_until: float | None = None
     # A paper put away stays off the desk until it changes after this time.
     put_away_at: float | None = None
+    # The priority Peter chose for a status update. None: he hasn't chosen one that differs from
+    # what its agent said, so it's what the agent says.
+    priority: PaperPriority | None = None
 
 
-PrefsField = Literal["minimised", "muted_until", "put_away_at"]
-ActionKind = Literal["mute", "unmute", "contract", "expand", "put_away", "take_out"]
+PrefsField = Literal["minimised", "muted_until", "put_away_at", "priority"]
+ActionKind = Literal[
+    "mute", "unmute", "contract", "expand", "put_away", "take_out", "make_urgent", "make_normal", "make_low_priority"
+]
 
 
 @dataclass(frozen=True)
@@ -325,8 +334,8 @@ class PrefsChange:
     """One field of a paper's `PaperPrefs`, as an action found it and as it left it."""
 
     field: PrefsField
-    before: bool | float | None
-    after: bool | float | None
+    before: bool | float | str | None
+    after: bool | float | str | None
 
 
 @dataclass(frozen=True)

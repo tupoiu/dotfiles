@@ -5,6 +5,8 @@
 // `latest`), and which revision a paper is pinned to.
 
 type Flag = { level: "important" | "urgent"; label: string };
+// One priority in the list a status update's priority is chosen from. `selected`: it's the paper's now.
+type PriorityOption = { id: "urgent" | "normal" | "low"; label: string; short_label: string; selected: boolean };
 type Volatile = {
   age: string;
   wait_note: string;
@@ -61,6 +63,9 @@ type Paper = {
   entries_under_title?: Entry[];
   flag: Flag | null;
   tone: "" | "urgent" | "done" | "failed";
+  // The priorities Peter can choose for the paper. Missing when the server is older than this
+  // list, and empty on a paper whose priority can't be chosen.
+  priority_options?: PriorityOption[];
   minimised: boolean;
   can_minimise: boolean;
   mute_groups: MuteGroup[];
@@ -186,6 +191,19 @@ function disclosure(paperId: string, position: string, title: string, ...content
   return details;
 }
 
+/**
+ * An arrow key on a closed list chooses the next item, which would act at once with no way to
+ * reach the others. This opens the list instead.
+ */
+function openListOnArrowKey(select: HTMLSelectElement): void {
+  select.addEventListener("keydown", (event) => {
+    const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+    if (!arrow || !CAN_SEE_OPEN_LIST || select.matches(":open")) return;
+    event.preventDefault();
+    select.showPicker();
+  });
+}
+
 function button(label: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", "", label);
   node.type = "button";
@@ -222,20 +240,41 @@ function muteControl(paper: Paper, group: MuteGroup): HTMLElement | null {
     // If the mute failed the paper is still here: show the heading again.
     select.selectedIndex = 0;
   });
-  select.addEventListener("keydown", (event) => {
-    // An arrow key on a closed list chooses the next duration, which would mute at once
-    // with no way to reach the others. Open the list instead.
-    const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
-    if (!arrow || !CAN_SEE_OPEN_LIST || select.matches(":open")) return;
-    event.preventDefault();
-    select.showPicker();
-  });
+  openListOnArrowKey(select);
   // The wrapper carries the caret (desk.css), which a select can't draw itself.
   const dropdown = el("span", "dropdown");
   dropdown.append(select);
   const control = el("span", "mute-control");
   control.append(mute, dropdown);
   return control;
+}
+
+/**
+ * The list a status update's priority is chosen from. Closed, it reads the paper's priority now.
+ * Choosing another changes the paper straight away, which can move it to another part of the desk.
+ */
+function priorityControl(paper: Paper, options: PriorityOption[]): HTMLElement {
+  const select = el("select");
+  select.setAttribute("aria-label", `Priority: ${paper.title}`);
+  for (const option of options) {
+    const choice = new Option(option.short_label, option.id, option.selected, option.selected);
+    choice.setAttribute("aria-label", option.label);
+    select.append(choice);
+  }
+  const selectedId = select.value;
+  select.addEventListener("change", async () => {
+    await act("priority", { paper_id: paper.id, priority: select.value });
+    // The tablet was rebuilt: put the keyboard back on its list, or on its corner button if it's
+    // now one line, which has no list.
+    const rebuilt = built.get(paper.id)?.el;
+    (rebuilt?.querySelector<HTMLElement>(".priority-control select") ?? rebuilt?.querySelector<HTMLElement>(".tablet-control"))?.focus();
+    // If the change failed the tablet is still this one: show the priority it has.
+    select.value = selectedId;
+  });
+  openListOnArrowKey(select);
+  const dropdown = el("span", "dropdown priority-control");
+  dropdown.append(select);
+  return dropdown;
 }
 
 /**
@@ -695,6 +734,10 @@ function buildPaper(paper: Paper): HTMLElement {
   if (paper.flag) summary.append(el("span", `priority ${paper.flag.level}`, paper.flag.label));
   // In the flag's place, which a low-priority paper never has.
   if (paper.priority_label) summary.append(el("span", "priority low", paper.priority_label));
+  // Beside the corner button, on an open paper. One line has no room for it. Where it's drawn it
+  // says the paper's priority, so the low-priority label isn't shown as well (desk.css).
+  const priorityOptions = paper.priority_options ?? [];
+  if (open && priorityOptions.length) summary.append(priorityControl(paper, priorityOptions));
   summary.append(control);
 
   const body = el("div", "paper-body");

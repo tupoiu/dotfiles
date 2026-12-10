@@ -47,6 +47,7 @@ from desk.papers import (
     DeskView,
     EditableNote,
     Entry,
+    Flag,
     PaperView,
     RevisionOption,
     ShownRevision,
@@ -56,6 +57,7 @@ from desk.papers import (
     delivery_line,
     note_at_revision,
     note_revision_options,
+    prefs_for_priority,
     status_at_revision,
     status_revision_options,
 )
@@ -940,3 +942,97 @@ def test_the_line_is_one_line_of_printable_text_whatever_the_agent_wrote(unsafe:
     assert delivery_line(key, Choice("Merge\x1b[2J\n now")) == (
         '[desk] Peter chose "Merge [2J now" on your status update fix-auth.'
     )
+
+
+# --- the priority Peter chooses ---------------------------------------------------
+
+STATUS_ID = "status:able-crane/t"
+
+
+def with_priority(priority: str | None, **prefs) -> dict[str, PaperPrefs]:
+    """The prefs of the one status update, with the priority Peter chose for it."""
+    return {STATUS_ID: PaperPrefs(priority=priority, **prefs)}
+
+
+@pytest.mark.parametrize("state", [Working(), Waiting(on="CI"), Done(), Failed(), NeedsInput(NeedsKind.QUESTION, "?")])
+def test_an_update_peter_made_urgent_is_flagged_and_needs_him_whatever_its_state(state: AgentState) -> None:
+    paper = only(statuses=[status(state)], prefs=with_priority("urgent", minimised=True))
+    assert (paper.section, paper.flag, paper.tone) == ("needs_me", Flag("urgent", "URGENT"), "urgent")
+    assert (paper.minimised, paper.can_minimise) == (False, False)  # like any urgent paper
+    assert paper.volatile.wait_note == ""  # nothing was ignored
+    assert paper.priority_label == ""
+
+
+def test_an_update_peter_made_urgent_comes_before_one_that_only_needs_an_answer() -> None:
+    desk = view(
+        statuses=[
+            status(NeedsInput(NeedsKind.QUESTION, "?"), task="asks"),
+            status(Working(), task="t"),
+            status(Failed(), task="failed"),
+        ],
+        prefs=with_priority("urgent"),
+    )
+    assert [p.id.split("/")[1] for p in papers_in(desk, "needs_me")] == ["t", "failed", "asks"]
+    assert desk.tab_title == "(3) Desk"
+
+
+def test_an_update_peter_made_low_priority_reads_like_one_its_agent_posted_as_low_priority() -> None:
+    asked_long_ago = status(NeedsInput(NeedsKind.QUESTION, "Which one?"), posted_ago=5 * DAY)
+    paper = only(statuses=[asked_long_ago], prefs=with_priority("low"))
+    assert (paper.section, paper.flag, paper.tone, paper.minimised) == ("low_priority", None, "", True)
+    assert (paper.priority_label, paper.mute_groups) == ("Low priority", ())
+
+
+def test_peters_priority_stands_over_what_the_agent_says() -> None:
+    posted_low = low_priority(status(Done()))
+    assert only(statuses=[posted_low]).section == "low_priority"
+    normal = only(statuses=[posted_low], prefs=with_priority("normal"))
+    assert (normal.section, normal.priority_label, normal.minimised) == ("agents", "", False)
+    assert only(statuses=[posted_low], prefs=with_priority("urgent")).section == "needs_me"
+
+
+@pytest.mark.parametrize(
+    ("posted_low", "peters", "selected"),
+    [(False, None, "normal"), (True, None, "low"), (False, "urgent", "urgent"), (True, "normal", "normal"), (False, "low", "low")],
+)
+def test_a_status_update_lists_the_three_priorities_with_its_own_selected(
+    posted_low: bool, peters: str | None, selected: str
+) -> None:
+    update = low_priority(status(Working())) if posted_low else status(Working())
+    paper = only(statuses=[update], prefs=with_priority(peters))
+    assert [(option.id, option.label, option.short_label) for option in paper.priority_options] == [
+        ("urgent", "Urgent", "Urgent"), ("normal", "Normal", "Normal"), ("low", "Low priority", "Low"),
+    ]
+    assert [option.id for option in paper.priority_options if option.selected] == [selected]
+
+
+def test_only_the_latest_revision_of_a_status_update_lists_priorities() -> None:
+    assert only(prs=[pr()]).priority_options == ()
+    assert only(notes=[note()]).priority_options == ()
+    first = status(Done(), posted_ago=HOUR)
+    latest = only(statuses=[replace(status(Working()), revision=2)], prefs=with_priority("low"))
+    earlier = status_at_revision(latest, 2, first, NOW)
+    assert latest.priority_options and earlier.priority_options == ()
+    # The paper stays where its priority puts it. The label is the revision's own, and it wasn't posted as low priority.
+    assert (earlier.section, earlier.minimised, earlier.priority_label) == ("low_priority", True, "")
+
+
+def test_the_priority_is_part_of_the_fingerprint() -> None:
+    update = status(Working())
+    fingerprints = {only(statuses=[update], prefs=with_priority(p)).fingerprint for p in (None, "urgent", "low")}
+    assert len(fingerprints) == 3
+
+
+@pytest.mark.parametrize(
+    ("chosen", "agents", "changes"),
+    [
+        ("urgent", "normal", {"priority": "urgent"}),
+        ("normal", "low", {"priority": "normal"}),
+        ("low", "normal", {"priority": "low", "minimised": None}),
+        # Choosing what the agent says takes Peter's own priority off.
+        ("normal", "normal", {"priority": None}),
+        ("low", "low", {"priority": None, "minimised": None}),
+    ],
+)
+def test_what_choosing_a_priority_changes_in_the_papers_prefs(chosen: str, agents: str, changes: dict) -> None:
+    assert prefs_for_priority(chosen, agents) == changes

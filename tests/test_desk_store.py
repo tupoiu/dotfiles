@@ -167,7 +167,7 @@ def test_a_version_6_database_opens_and_keeps_its_pull_requests(tmp_path: Path, 
 
     store = Store(path)
 
-    assert user_version(path) == 7
+    assert user_version(path) == len(store_module._MIGRATIONS)
     snapshot = store.pr_snapshot()
     # The same pull requests in the same order, with what the HUD says not known yet.
     assert snapshot.prs == tuple(PullRequest(**row) for row in rows)
@@ -431,3 +431,30 @@ def test_the_latest_press_of_a_choice_replaces_the_one_before_on_that_revision(t
         assert db.execute("SELECT COUNT(*) FROM choice_attempts").fetchone() == (1,)
         # The revision's own row is as it was posted: a choice doesn't change it.
         assert db.execute("SELECT revision, posted_at, pane_id FROM status_revisions").fetchall() == [(1, 100.0, "w7:pF")]
+
+
+# --- the priority Peter chose ---------------------------------------------------
+
+
+def test_the_priority_peter_chose_is_read_back_with_a_papers_other_prefs(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    store.save_prefs("status:able-crane/t", PaperPrefs(minimised=True, priority="urgent"))
+    store.save_prefs("status:able-crane/other", PaperPrefs(put_away_at=90.5))
+    assert Store(path).all_prefs() == {
+        "status:able-crane/t": PaperPrefs(minimised=True, priority="urgent"),
+        "status:able-crane/other": PaperPrefs(put_away_at=90.5),
+    }
+
+
+def test_a_version_7_database_keeps_its_prefs_and_none_has_a_priority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "desk.db"
+    with monkeypatch.context() as before_migration_8:
+        before_migration_8.setattr(store_module, "_MIGRATIONS", store_module._MIGRATIONS[:7])
+        Store(path)
+    assert user_version(path) == 7
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("INSERT INTO paper_prefs VALUES ('note:n1', 1, 3710.0, 90.5)")
+
+    assert Store(path).all_prefs() == {"note:n1": PaperPrefs(minimised=True, muted_until=3710.0, put_away_at=90.5)}
+    assert user_version(path) == len(store_module._MIGRATIONS)

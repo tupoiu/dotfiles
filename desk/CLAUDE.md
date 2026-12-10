@@ -89,6 +89,11 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     the small "Low priority" on its paper. (`.priority` in the page is older
     than this: it's the flag's element, and the priority label is drawn in
     its place as `.priority.low`.)
+  - The **paper's priority** (`PaperPriority`) is urgent, normal or low: the
+    one Peter chose from the paper's **priority list** (`.priority-control`),
+    else the agent's. His is one of the paper's prefs, not content, and
+    choosing one is an action. Only he can make a paper urgent, and it's then
+    flagged like a paper that was ignored.
 - **Write each word in full** (`revision`, not `rev`), except known terms and
   unit symbols (`pr`, `html`, `ms`).
 - **Don't repeat the object's name in its property**: `paper.title`, not

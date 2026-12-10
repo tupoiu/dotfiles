@@ -667,6 +667,39 @@ td { font-variant-numeric: tabular-nums; }
   pointer-events: none;
 }
 
+/* The list a status update's priority is chosen from: beside the corner button, and drawn like it.
+   Its width is fixed, so that the flag can sit clear of it. */
+.tablet-summary { --priority-list-width: 80px; }
+
+.priority-control {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+}
+
+/* The flag goes to the left of the list. The list is 7px from the corner button's 44px. */
+.tablet-summary:has(.priority-control) > .priority { right: calc(51px + var(--priority-list-width) + 6px); }
+/* The list reads "Low" on a low-priority paper, so the label would say it twice. */
+.tablet-summary:has(.priority-control) > .priority.low { display: none; }
+
+.priority-control select {
+  appearance: none;
+  width: var(--priority-list-width);
+  height: 30px;
+  padding: 0 24px 0 9px;
+  border: 1px solid #a9aca0;
+  border-radius: 5px;
+  background: #ecefe6;
+  box-shadow: 0 1px #fffefa inset;
+  color: var(--mine);
+  font: 600 .72rem/1 var(--mono);
+  cursor: pointer;
+}
+
+.priority-control select:hover { background: #dce5d9; }
+.priority-control option { background: var(--paper); color: var(--ink); font-weight: 500; }
+.priority-control::after { right: 10px; }
+
 .muted-paper button {
   min-height: 32px;
   padding: 0 8px;

@@ -151,6 +151,10 @@ UPDATE pr_snapshot SET prs = (
     )
 );
 """,
+    # 8: the priority Peter chose for a status update's paper.
+    """
+ALTER TABLE paper_prefs ADD COLUMN priority TEXT;  -- 'urgent', 'normal' or 'low'; NULL: he hasn't chosen one
+""",
 )
 
 _SELECT_STATUSES = """
@@ -308,14 +312,17 @@ class Store:
 
     def all_prefs(self) -> dict[str, PaperPrefs]:
         with self._db() as db:
-            rows = db.execute("SELECT paper_id, minimised, muted_until, put_away_at FROM paper_prefs").fetchall()
+            rows = db.execute(
+                "SELECT paper_id, minimised, muted_until, put_away_at, priority FROM paper_prefs"
+            ).fetchall()
         return {
             paper_id: PaperPrefs(
                 minimised=None if minimised is None else bool(minimised),
                 muted_until=muted_until,
                 put_away_at=put_away_at,
+                priority=priority,
             )
-            for paper_id, minimised, muted_until, put_away_at in rows
+            for paper_id, minimised, muted_until, put_away_at, priority in rows
         }
 
     def save_prefs(self, paper_id: str, prefs: PaperPrefs) -> None:
@@ -425,8 +432,9 @@ def _migrate(path: Path) -> None:
 
 def _save_prefs(db: sqlite3.Connection, paper_id: str, prefs: PaperPrefs) -> None:
     db.execute(
-        "INSERT OR REPLACE INTO paper_prefs VALUES (?, ?, ?, ?)",
-        (paper_id, prefs.minimised, prefs.muted_until, prefs.put_away_at),
+        "INSERT OR REPLACE INTO paper_prefs (paper_id, minimised, muted_until, put_away_at, priority)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (paper_id, prefs.minimised, prefs.muted_until, prefs.put_away_at, prefs.priority),
     )
 
 
