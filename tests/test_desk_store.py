@@ -21,11 +21,13 @@ from desk.domain import (
     ChoiceOutcome,
     Delivered,
     DeliveryFailed,
+    LocalWorktree,
     NotConfirmed,
     NotEntered,
     Note,
     PaneClosed,
     PaperPrefs,
+    PrActivity,
     PrefsChange,
     PrSnapshot,
     PullRequest,
@@ -125,6 +127,11 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
     assert (update.content.choices, update.pane_id, update.choice_attempt) == ((), None, None)
     # Migration 6: nor is the agent session that posted it known.
     assert update.agent_session_id is None
+    # Migration 7: nor is what diffweb's HUD says about the pull request it had.
+    (pull_request,) = store.pr_snapshot().prs
+    assert (pull_request.ready_at, pull_request.last_activity, pull_request.needs_reply, pull_request.worktree) == (
+        None, None, False, None,
+    )
 
     migrated = path.read_bytes()
     Store(path)
@@ -142,6 +149,49 @@ def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     assert store.latest_statuses() == [] and store.latest_notes() == []
     assert store.last_looked_at() is None
     assert store.action_log() == ActionLog()
+
+
+def test_a_version_6_database_opens_and_keeps_its_pull_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "desk.db"
+    with monkeypatch.context() as before_migration_7:
+        before_migration_7.setattr(store_module, "_MIGRATIONS", store_module._MIGRATIONS[:6])
+        Store(path)
+    assert user_version(path) == 6
+    # As version 6 stored them: without what diffweb's HUD says about each.
+    rows = [PR_ROW, {**PR_ROW, "number": 9, "title": 'Say "hello", {world}', "mine": True, "body_html": "<p>It's null.</p>"}]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "INSERT INTO pr_snapshot (id, prs, fetched_at, error, first_fetched_at) VALUES (1, ?, 150.0, 'gh timed out', ?)",
+            (json.dumps(rows), json.dumps({"pr:acme/widgets#9": 140.0})),
+        )
+
+    store = Store(path)
+
+    assert user_version(path) == 7
+    snapshot = store.pr_snapshot()
+    # The same pull requests in the same order, with what the HUD says not known yet.
+    assert snapshot.prs == tuple(PullRequest(**row) for row in rows)
+    assert [(pr.ready_at, pr.last_activity, pr.needs_reply, pr.worktree) for pr in snapshot.prs] == [(None, None, False, None)] * 2
+    assert (snapshot.fetched_at, snapshot.error) == (150.0, "gh timed out")
+    assert snapshot.first_fetched_at_by_paper_id == {"pr:acme/widgets#9": 140.0}
+    # And the next fetch's pull requests are stored and read back with it.
+    fetched = replace(
+        snapshot.prs[0],
+        ready_at=120.0,
+        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=145.0),
+        needs_reply=True,
+        worktree=LocalWorktree(id="ab12", name="widgets.retry"),
+    )
+    store.save_pr_snapshot(replace(snapshot, prs=(fetched, snapshot.prs[1])))
+    assert store.pr_snapshot().prs == (fetched, snapshot.prs[1])
+
+
+def test_a_version_6_database_with_no_pull_requests_opens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "desk.db"
+    with monkeypatch.context() as before_migration_7:
+        before_migration_7.setattr(store_module, "_MIGRATIONS", store_module._MIGRATIONS[:6])
+        Store(path).save_pr_snapshot(PrSnapshot(prs=(), fetched_at=150.0))
+    assert Store(path).pr_snapshot() == PrSnapshot(prs=(), fetched_at=150.0)
 
 
 def test_a_migration_that_fails_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

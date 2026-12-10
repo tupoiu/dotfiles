@@ -54,7 +54,24 @@ query($mine: String!, $closed: String!, $review: String!, $reviewed: String!, $l
     + _PR_FIELDS
 )
 
-DETAILS_QUERY = """
+# A PR's recent activity, as `activity_summary` reads it. It's a fragment of its
+# own so that another query can ask for the same: desk's does, to get the last
+# activity with the PRs in one request.
+ACTIVITY_FRAGMENT = """
+fragment activity on PullRequest {
+  activity: timelineItems(last: 15, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
+    nodes {
+      __typename
+      ... on PullRequestCommit { commit { committedDate author { user { login } } } }
+      ... on IssueComment { createdAt author { __typename login } }
+      ... on PullRequestReview { submittedAt state author { __typename login } }
+    }
+  }
+}
+"""
+
+DETAILS_QUERY = (
+    """
 query($ids: [ID!]!) {
   nodes(ids: $ids) {
     ... on PullRequest {
@@ -70,18 +87,13 @@ query($ids: [ID!]!) {
         ... on Bot { login }
         ... on Mannequin { login }
       } } }
-      activity: timelineItems(last: 15, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
-        nodes {
-          __typename
-          ... on PullRequestCommit { commit { committedDate author { user { login } } } }
-          ... on IssueComment { createdAt author { __typename login } }
-          ... on PullRequestReview { submittedAt state author { __typename login } }
-        }
-      }
+      ...activity
     }
   }
 }
 """
+    + ACTIVITY_FRAGMENT
+)
 
 CHECKS_QUERY = """
 query($ids: [ID!]!) {
@@ -307,18 +319,25 @@ def reviewed_by(node: dict[str, Any]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _detail(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
-    requests = (node.get("reviewRequests") or {}).get("nodes") or []
-    pending = [r for r in (_reviewer(n.get("requestedReviewer")) for n in requests if n) if r]
+def activity_summary(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
+    """The last thing that happened on a PR, and whether it waits on the viewer's reply.
+
+    `node` is a PR that was asked for the fields of ACTIVITY_FRAGMENT.
+    """
     items = [i for i in (_activity_item(n) for n in (node.get("activity") or {}).get("nodes") or [] if n) if i]
     dated = [i for i in items if i["at"] is not None]
     last = max(dated, key=lambda i: i["at"]) if dated else None
+    return {"last_activity": last, "needs_reply": needs_reply(items, viewer)}
+
+
+def _detail(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
+    requests = (node.get("reviewRequests") or {}).get("nodes") or []
+    pending = [r for r in (_reviewer(n.get("requestedReviewer")) for n in requests if n) if r]
     return {
         "decision": node.get("reviewDecision"),
         "pending": pending,
         "reviewed": reviewed_by(node),
-        "last_activity": last,
-        "needs_reply": needs_reply(items, viewer),
+        **activity_summary(node, viewer),
     }
 
 

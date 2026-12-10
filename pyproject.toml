@@ -74,7 +74,7 @@ _desk-serve = {cmd = "python -m desk serve", executor = "uv" }
 _desk-dev = {parallel = ["_desk-watch", "_desk-serve-reload"]}
 _desk-watch = "bun run --cwd desk watch"
 _desk-serve-reload = {cmd = "python -m desk serve --reload", executor = "uv" }
-_desk-pytest = {cmd = "pytest tests/test_desk_statusdoc.py tests/test_desk_notedoc.py tests/test_desk_papers.py tests/test_desk_store.py tests/test_desk_delivery.py tests/test_desk_api.py tests/test_desk_browser.py -q", executor = "uv" }
+_desk-pytest = {cmd = "pytest tests/test_desk_statusdoc.py tests/test_desk_notedoc.py tests/test_desk_papers.py tests/test_desk_store.py tests/test_desk_prsource.py tests/test_desk_delivery.py tests/test_desk_api.py tests/test_desk_browser.py -q", executor = "uv" }
 
 [tool.uv]
 default-groups = ["dev", "diffweb", "desk"]

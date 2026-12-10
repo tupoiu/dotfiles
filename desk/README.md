@@ -23,7 +23,10 @@ the browser tab to pick up a rebuilt page.
 Pull requests come from the repos in diffweb's HUD config (`hud.repos` in
 `~/.config/diffweb.yaml`) unless desk's own config names some. If neither
 names any, the search covers every repo you can see. Each of the two searches
-(review requests, your own PRs) stops at `github.limit` PRs.
+(review requests, your own PRs) stops at `github.limit` PRs. A refresh is one
+`gh api graphql` request, every `github.refresh_seconds`: the two searches,
+with what a row of diffweb's HUD says about each PR. The worktrees are matched
+on this machine at each refresh, as diffweb finds them, with no request.
 
 ## Post a status update (for agents)
 
@@ -136,8 +139,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   nothing held it reads "Up to date" and can't be pressed. Papers that only
   changed their order within a section aren't counted, and move at the next
   update. Six things keep up without the button: the text that tells the time
-  ("updated 40s ago", "back in 52 min") and the revision label ("r5"), both on
-  a paper with no held change, the browser tab's title, the count in the
+  ("updated 40s ago", "back in 52 min", the ages on a pull request's second
+  line) and the revision label ("r5"), both on a paper with no held change, the browser tab's title, the count in the
   heading, the notices, and what the undo and redo buttons would do. What you do
   to a paper yourself (mute, put away, take out, contract, expand, save a
   note, choose a revision, press a choice, undo, redo) is drawn at once, on that paper only:
@@ -159,6 +162,35 @@ sources of remote images are removed. Pictures must be attached, not linked.
   status updates that need input or failed, and urgent reviews. "Reviews"
   holds the other review requests and your own PRs. "Agents at work" holds the
   other status updates.
+- **Pull requests**: a pull request's paper starts with two lines that say
+  what its row on diffweb's HUD says, in the HUD's order. They're the same on
+  a contracted paper and on an open one.
+  - The first line is the repo, the number, diffweb's icon, then the title in
+    full, on as many lines as it needs. The number is green for an open pull
+    request and grey for a draft, and links to GitHub. The icon links to
+    diffweb's page for the pull request.
+  - The second line is the rest of the row. "worktree" is there when a
+    worktree on this machine is on the pull request's branch, and links to
+    its diff on diffweb; its tooltip names the worktree, and so does a link
+    on the open paper. Then the author ("By me" on your own). Then, on a
+    review request, "ready for 3h": how long since it became ready for
+    review, or "draft". Then the last activity, by anyone: "amy approved ·
+    2h", "you commented · 5m". The author of someone else's pull request is
+    "author" there ("author committed · 2h"), because the line has already
+    named them. On your own pull requests, "↩ needs your reply" follows when
+    someone other than you spoke last and it wasn't an approval; bots don't
+    count.
+  - The line is one line where it fits. Where it doesn't (two long logins in
+    a narrow section), it wraps between entries, and nothing is cut short.
+  - Ages are short: "40s", "5m", "3h", "2d". A new last activity is a change
+    to the paper, held like any other until you press the update button.
+  - "ready for" counts from when the pull request became ready. The flags,
+    and "Waiting 3 hours for your review" on the open paper, count from when
+    your review was last asked for, so the two can differ.
+  - A worktree made since the last refresh shows up at the next one.
+  - Not shown: CI and the reviews of your own pull requests (the review
+    decision, who has reviewed and who's still asked), which the HUD gets
+    from two further requests.
 - **Notes**: "Write a note" in "My notes" opens a new note to type in. It's
   markdown: the first line is the title (leading `#`s are taken off) and the
   rest is the body. "Save", or Ctrl+Enter (Cmd+Enter), puts it on the desk;
@@ -245,7 +277,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   same content again doesn't bring it back. Put-away papers are listed under
   the heading too, with "Take out". A note that's put away stays away until
   you take it out.
-- **Corner button**: expands or contracts a paper to one line. A contracted
+- **Corner button**: expands or contracts a paper to one line (a pull
+  request: to its first two). A contracted
   status update opens again when its agent asks for something else or changes
   state.
 - **Undo and redo**: muting, unmuting, contracting, expanding, putting away
@@ -336,7 +369,14 @@ The backend holds the logic; the page draws what it's given.
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 
-desk imports diffweb (its GitHub runner and config). diffweb doesn't import desk.
+desk imports diffweb: its GitHub runner, the fragment and the function its HUD
+reads a PR's last activity with, its worktree discovery and its config.
+diffweb doesn't import desk.
+
+The pull requests are stored as they were last fetched (`pr_snapshot`), each
+with what its entries are built from: when it became ready, its last
+activity, whether it needs a reply, and the worktree on its branch. So a desk
+that's started again draws them before its first fetch.
 
 The database's schema is the list of migration scripts in `store.py`
 (`_MIGRATIONS`), and SQLite's `PRAGMA user_version` says how many of them a
@@ -362,6 +402,7 @@ The API:
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision. It changes nothing else, unless a choice had been pressed on the revision before: the new revision offers the choices afresh, which is a change to `desk_choice` and so to the fingerprint.
+- In `GET /api/desk`, a pull request's `entries_before_title` and `entries_under_title` are its entries: what a row of diffweb's HUD says about it, worded and ordered by the server, for the title's line and for the line under it. Both are empty on a status update and on a note. Each entry has an `id` (`repo`, `number`, `diffweb`, `worktree`, `author`, `ready_for`, `last_activity` or `needs_reply`), a `label` that's drawn before its text ("ready for"; "" when it needs none), its `text` ("widgets", "#412", "amy approved ·"), a `tooltip`, the `url` it links to (null when it isn't a link), an `icon` ("diffweb" when it's drawn as that icon with `text` as the icon's name, else ""), and a `tone` for its colour ("open" or "draft" on the number, "mine" or "theirs" on the author, else ""). The age that follows an entry's text is in `volatile.entry_age_by_id` (`{"ready_for": "3h", "last_activity": "2h"}`), so the ages aren't part of the `fingerprint` and everything else about the entries is.
 - In `GET /api/desk`, each paper's `desk_choice` is its desk choice, or null when the revision shown offers no choices and none was chosen on it. It has a `caption` ("Send able-crane one of these"); the `choices`, each with its `label`, the `delivery_line` that pressing it types, `send_text`, the end of that line that the agent wrote ("" when the line is only the label's), and `is_chosen`; `can_choose`, which is false when the buttons are to be drawn disabled; and `problem`, one line that says why no choice can be pressed, or what went wrong with the last one pressed: why nothing was typed, or what to look for in the agent's pane when the line was typed ("" when neither). `volatile.choice_outcome_label` says which choice Peter pressed last on the revision, and how long ago: 'You chose "Merge now" · delivered 12s ago', or 'Tried "Merge now" 12s ago' ("" when none). At an earlier revision, `caption` and `problem` are "", `choices` is empty, and `desk_choice` is there only when a choice was delivered on it.
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /attachments/{id}`: an attached picture.

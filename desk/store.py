@@ -26,6 +26,7 @@ from .domain import (
     Done,
     Failed,
     Link,
+    LocalWorktree,
     NeedsInput,
     NeedsKind,
     NotConfirmed,
@@ -33,6 +34,7 @@ from .domain import (
     Note,
     PaneClosed,
     PaperPrefs,
+    PrActivity,
     PrefsChange,
     PrSnapshot,
     PullRequest,
@@ -133,6 +135,21 @@ CREATE TABLE choice_attempts (
     # session is still the one in the pane.
     """
 ALTER TABLE status_revisions ADD COLUMN agent_session_id TEXT;  -- herdr's id for it; NULL when not known
+""",
+    # 7: what a row of diffweb's HUD says about a pull request. Each stored pull request gets the
+    # new keys, as not known, until the next fetch fills them in. In `json_patch` the stored pull
+    # request is the patch, so every key it has is kept as it is.
+    """
+UPDATE pr_snapshot SET prs = (
+    SELECT json_group_array(json(pull_request))
+    FROM (
+        SELECT json_patch(
+            '{"ready_at": null, "last_activity": null, "needs_reply": false, "worktree": null}', stored.value
+        ) AS pull_request
+        FROM json_each(pr_snapshot.prs) AS stored
+        ORDER BY stored.key
+    )
+);
 """,
 )
 
@@ -359,7 +376,7 @@ class Store:
             return PrSnapshot(prs=(), fetched_at=None)
         prs, fetched_at, error, first_fetched_at = row
         return PrSnapshot(
-            prs=tuple(PullRequest(**pr) for pr in json.loads(prs)),
+            prs=tuple(_pull_request(pr) for pr in json.loads(prs)),
             fetched_at=fetched_at,
             error=error,
             first_fetched_at_by_paper_id=json.loads(first_fetched_at),
@@ -410,6 +427,18 @@ def _save_prefs(db: sqlite3.Connection, paper_id: str, prefs: PaperPrefs) -> Non
     db.execute(
         "INSERT OR REPLACE INTO paper_prefs VALUES (?, ?, ?, ?)",
         (paper_id, prefs.minimised, prefs.muted_until, prefs.put_away_at),
+    )
+
+
+def _pull_request(raw: dict[str, Any]) -> PullRequest:
+    """A pull request from its JSON in `pr_snapshot`, which is `asdict` of it."""
+    last_activity, worktree = raw["last_activity"], raw["worktree"]
+    return PullRequest(
+        **{
+            **raw,
+            "last_activity": PrActivity(**last_activity) if last_activity else None,
+            "worktree": LocalWorktree(**worktree) if worktree else None,
+        }
     )
 
 

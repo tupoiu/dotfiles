@@ -12,6 +12,20 @@ type Volatile = {
   freshness_tone: "live" | "stale" | "idle";
   // Which choice Peter pressed last, and how long ago. Missing when the server is older than desk choices.
   choice_outcome_label?: string;
+  // The age that follows each entry that has one, by the entry's id. Missing when the server is older than entries.
+  entry_age_by_id?: Record<string, string>;
+};
+// One thing diffweb's HUD says about a pull request. The server words it and puts the entries in
+// order; the page draws the label, the text and the age (`Volatile.entry_age_by_id`) in that order.
+// `icon` names the icon it's drawn as, with `text` as the icon's name ("": it's drawn as text).
+type Entry = {
+  id: string;
+  label: string;
+  text: string;
+  tooltip: string;
+  url: string | null;
+  icon: string;
+  tone: string;
 };
 type MuteOption = { id: string; label: string; short_label: string };
 type MuteGroup = { label: string; options: MuteOption[]; default_option_id: string };
@@ -41,6 +55,10 @@ type Paper = {
   links: { label: string; url: string }[];
   source_label: string;
   agent_label: string;
+  // A pull request's entries: the ones before its title, on the title's line, and the ones on the
+  // line under it. Missing when the server is older than entries, and empty on other papers.
+  entries_before_title?: Entry[];
+  entries_under_title?: Entry[];
   flag: Flag | null;
   tone: "" | "urgent" | "done" | "failed";
   minimised: boolean;
@@ -579,6 +597,38 @@ function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoic
   return menu;
 }
 
+/**
+ * One entry of a pull request's paper, worded by the server: its label, its text, and its age if
+ * `ageByEntryId` has one for it. updateVolatile() fills the age in, because it tells the time.
+ */
+function entryElement(entry: Entry, ageByEntryId: Record<string, string>): HTMLElement {
+  const node = entry.url ? el("a") : el("span");
+  node.className = `entry entry-${entry.id}`;
+  if (entry.tone) node.classList.add(`entry-tone-${entry.tone}`);
+  if (entry.tooltip) node.title = entry.tooltip;
+  if (node instanceof HTMLAnchorElement && entry.url) {
+    node.href = entry.url;
+    node.target = "_blank";
+    node.rel = "noopener noreferrer";
+  }
+  if (entry.icon) {
+    node.setAttribute("aria-label", entry.text);
+    node.append(icon(`${entry.icon}-icon`, "entry-icon"));
+    return node;
+  }
+  const parts: HTMLElement[] = [];
+  if (entry.label) parts.push(el("span", "entry-label", entry.label));
+  if (entry.text) parts.push(el("span", "entry-text", entry.text));
+  if (entry.id in ageByEntryId) {
+    const age = el("span", "entry-age");
+    age.dataset.entryId = entry.id;
+    parts.push(age);
+  }
+  // Spaces between the parts, so that the entry reads as words when it's copied or read out.
+  node.append(...parts.flatMap((part, i) => (i ? [" ", part] : [part])));
+  return node;
+}
+
 function tiltClass(id: string): string {
   let sum = 0;
   for (const char of id) sum = (sum * 31 + char.charCodeAt(0)) % 997;
@@ -609,14 +659,35 @@ function buildPaper(paper: Paper): HTMLElement {
     // The tablet was rebuilt: put the keyboard back on its corner button.
     built.get(paper.id)?.el.querySelector<HTMLElement>(".tablet-control")?.focus();
   });
-  summary.append(
-    // What the outline says, for a screen reader. updateChangedMark() shows and hides it.
-    el("span", "changed-text visually-hidden", "New or changed since you last looked."),
-    kind,
-    el("span", `chip ${paper.ownership}`, paper.ownership_label),
-    rich(paper.title_html, "tablet-title"),
-    el("span", "compact-age"),
-  );
+  // What the outline says, for a screen reader. updateChangedMark() shows and hides it.
+  summary.append(el("span", "changed-text visually-hidden", "New or changed since you last looked."));
+  const entriesBeforeTitle = paper.entries_before_title ?? [];
+  const entriesUnderTitle = paper.entries_under_title ?? [];
+  const hasEntries = entriesBeforeTitle.length + entriesUnderTitle.length > 0;
+  if (hasEntries) {
+    // A pull request: its first line is the entries before the title and then the title, in full.
+    // Its second, added below, is the rest of the entries. They're the same contracted and open.
+    tablet.classList.add("has-entries");
+    const ageByEntryId = paper.volatile.entry_age_by_id ?? {};
+    const titleLine = el("div", "title-line");
+    titleLine.append(
+      kind,
+      " ",
+      ...entriesBeforeTitle.flatMap((entry) => [entryElement(entry, ageByEntryId), " "]),
+      rich(paper.title_html, "tablet-title"),
+    );
+    const entryLine = el("div", "entry-line");
+    // The spaces aren't drawn (desk.css spaces the entries): they're for when the line is copied or read out.
+    entryLine.append(...entriesUnderTitle.flatMap((entry, i) => [...(i ? [" "] : []), entryElement(entry, ageByEntryId)]));
+    summary.append(titleLine, entryLine);
+  } else {
+    summary.append(
+      kind,
+      el("span", `chip ${paper.ownership}`, paper.ownership_label),
+      rich(paper.title_html, "tablet-title"),
+      el("span", "compact-age"),
+    );
+  }
   if (paper.flag) summary.append(el("span", `priority ${paper.flag.level}`, paper.flag.label));
   summary.append(control);
 
@@ -705,6 +776,9 @@ function updateVolatile(tablet: HTMLElement, volatile: Volatile): void {
   }
   const choiceOutcome = tablet.querySelector<HTMLElement>(".choice-outcome");
   if (choiceOutcome) choiceOutcome.textContent = volatile.choice_outcome_label ?? "";
+  for (const age of tablet.querySelectorAll<HTMLElement>(".entry-age")) {
+    age.textContent = volatile.entry_age_by_id?.[age.dataset.entryId ?? ""] ?? "";
+  }
 }
 
 /**

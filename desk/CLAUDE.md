@@ -49,7 +49,11 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     while it shows that one in place of the latest.
   - **Muted** means off the desk until a time. **Put away** means off the desk
     until the paper changes (a note: until Peter takes it out). **Minimised**
-    means contracted to one line.
+    means contracted to one line (a pull request: to its first two).
+  - An **entry** is one thing that a row of diffweb's HUD says about a pull
+    request: its repo, its number, its last activity. A pull request's paper
+    starts with its entries, on the title's line and on the line under it.
+    An entry's **age** is the part of it that tells the time.
   - A paper's **place** is where it is: on the desk, muted or put away.
   - An **action** is something Peter did to one paper that changed it: mute,
     unmute, contract, expand, put away or take out. The **action log** is the

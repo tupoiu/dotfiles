@@ -10,6 +10,7 @@ import base64
 import sqlite3
 import subprocess
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
@@ -29,6 +30,7 @@ from desk.domain import (
     NotConfirmed,
     NotEntered,
     PaneClosed,
+    PrActivity,
     PrefsChange,
     PullRequest,
 )
@@ -827,7 +829,7 @@ def test_a_status_update_at_an_earlier_revision_says_what_it_said_then_with_no_a
     assert asked["revision"] == {"number": 2, "label": "r2 of 3", "is_latest": False, "previous_number": 1}
     assert asked["volatile"] == {
         "age": "3d", "wait_note": "", "freshness": "posted 3 days ago", "freshness_tone": "idle",
-        "choice_outcome_label": "",
+        "choice_outcome_label": "", "entry_age_by_id": {},
     }
     assert (asked["flag"], asked["tone"]) == (None, "")
     assert (asked["mute_groups"], asked["can_put_away"], asked["editable_note"]) == ([], False, None)
@@ -979,6 +981,27 @@ def test_a_pull_request_is_marked_when_desk_first_fetched_it_after_the_last_look
     fx.desk.refresh_prs()  # fetching it again doesn't make it new again
     assert look(fx) == {old: False, new: True}
     assert look(fx) == {old: False, new: False}
+
+
+def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: Fixture) -> None:
+    activity = PrActivity(kind="comment", review_state=None, actor="amy", by_me=False, happened_at=fx.clock.now - 2 * HOUR)
+    fx.source.prs = [replace(fx.pr(412, ready_ago=3 * HOUR), ready_at=fx.clock.now - 3 * HOUR, last_activity=activity)]
+    fx.desk.refresh_prs()
+    paper = fx.papers()["pr:acme/widgets#412"]
+    assert paper["entries_before_title"] == [
+        {"id": "repo", "label": "", "text": "widgets", "tooltip": "acme/widgets", "url": None, "icon": "", "tone": ""},
+        {
+            "id": "number", "label": "", "text": "#412", "tooltip": "open on GitHub",
+            "url": "https://github.com/acme/widgets/pull/412", "icon": "", "tone": "open",
+        },
+    ]
+    assert [(entry["id"], entry["label"], entry["text"]) for entry in paper["entries_under_title"]] == [
+        ("author", "", "jon"), ("ready_for", "ready for", ""), ("last_activity", "", "amy commented ·"),
+    ]
+    assert paper["volatile"]["entry_age_by_id"] == {"ready_for": "3h", "last_activity": "2h"}
+    # The pull requests are stored with what the entries are built from, so a desk that's started
+    # again has them before its first fetch.
+    assert Store(fx.db_path).pr_snapshot().prs == tuple(fx.source.prs)
 
 
 def test_a_pull_request_from_before_desk_kept_when_it_first_fetched_each_is_not_new(fx: Fixture) -> None:

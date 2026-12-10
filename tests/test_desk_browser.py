@@ -18,13 +18,23 @@ import re
 import socket
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import uvicorn
 
 from desk.app import create_app
-from desk.domain import AgentNotWaiting, Delivered, DeliveryOutcome, NotConfirmed, PullRequest, StatusKey
+from desk.domain import (
+    AgentNotWaiting,
+    Delivered,
+    DeliveryOutcome,
+    LocalWorktree,
+    NotConfirmed,
+    PrActivity,
+    PullRequest,
+    StatusKey,
+)
 from desk.papers import Rules, UrgencyRule
 from desk.service import Desk
 from desk.store import Store
@@ -35,7 +45,10 @@ expect = sync_api.expect
 BUNDLE = Path(__file__).parent.parent / "desk" / "static" / "dist" / "desk.js"
 pytestmark = pytest.mark.skipif(not BUNDLE.exists(), reason="needs the built page script (poe desk-build)")
 
-DAY = 24 * 3600.0
+HOUR = 3600.0
+DAY = 24 * HOUR
+# Where the papers' links to diffweb go. No test follows one.
+DIFFWEB_URL = "http://diffweb.test"
 
 
 class FakePrSource:
@@ -99,7 +112,7 @@ def desk(tmp_path: Path, pr_source: FakePrSource, delivery: FakeDelivery) -> Des
         store=Store(tmp_path / "desk.db"),
         pr_source=pr_source,
         delivery=delivery,
-        rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None),
+        rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=DIFFWEB_URL),
         clock=lambda: float(next(seconds)),
     )
 
@@ -535,6 +548,142 @@ def test_a_pull_request_has_no_revision_label(
     expect(paper.locator(".signature")).to_be_visible()
     expect(paper.locator(".signature")).to_have_text("acme/widgets")
     expect(paper.locator(".revision-corner")).to_have_count(0)
+
+
+# --- a pull request's first two lines: what a row of diffweb's HUD says ----------
+
+LONG_TITLE = "Add retry to the waveform upload when the server answers 503, and say so in the run's log"
+
+
+def review_request(ready_ago: float = 3.5 * HOUR) -> PullRequest:
+    """A review request as desk fetches it, with what the HUD's row says. The desk's clock starts at 1,000,000."""
+    return PullRequest(
+        repo="acme/widgets", number=418, title=LONG_TITLE, url="https://github.com/acme/widgets/pull/418",
+        author="jon", body_html="<p>Body.</p>", mine=False, draft=False,
+        waiting_since=1_000_000 - ready_ago, updated_at=1_000_000 - ready_ago,
+        ready_at=1_000_000 - ready_ago,
+        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=1_000_000 - 2.5 * HOUR),
+        worktree=LocalWorktree(id="ab12", name="widgets.retry-upload"),
+    )
+
+
+def entry_line_count(paper: sync_api.Locator) -> int:
+    """How many lines the entries under a paper's title take."""
+    return paper.locator(".entry-line").evaluate(
+        "line => new Set([...line.children].map((entry) => Math.round((entry.offsetTop + entry.offsetHeight / 2) / 8))).size"
+    )
+
+
+def expect_the_huds_two_lines(paper: sync_api.Locator) -> None:
+    # The first line: the repo, the number, the link to diffweb, and the title in full.
+    expect(paper.locator(".title-line .entry-repo")).to_have_text("widgets")
+    number = paper.get_by_role("link", name="#418", exact=True)
+    expect(number).to_have_attribute("href", "https://github.com/acme/widgets/pull/418")
+    expect(number).to_have_attribute("title", "open on GitHub")
+    expect(paper.get_by_role("link", name="#418 in diffweb")).to_have_attribute("href", f"{DIFFWEB_URL}/pr/acme/widgets/418")
+    title = paper.locator(".tablet-title")
+    expect(title).to_have_text(LONG_TITLE)
+    assert title.evaluate("node => getComputedStyle(node).whiteSpace") == "normal"  # it wraps; it isn't cut
+    # The second line: the rest of the HUD's row, in its order.
+    expect(paper.locator(".entry-line .entry")).to_have_text(["worktree", "jon", "ready for 3h", "amy approved · 2h"])
+    expect(paper.get_by_role("link", name="worktree", exact=True)).to_have_attribute("href", f"{DIFFWEB_URL}/w/ab12")
+    assert entry_line_count(paper) == 1
+
+
+def test_a_contracted_review_request_is_its_title_in_full_and_one_line_of_the_huds_entries(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(url)
+    paper = tablet(page, LONG_TITLE)
+    expect(paper).not_to_have_class(re.compile("is-open"))
+    expect_the_huds_two_lines(paper)
+    # The title takes the lines it needs, in the narrow section.
+    assert paper.locator(".tablet-title").evaluate("node => node.getClientRects().length") > 1
+    expect(paper.locator(".paper-body")).to_be_hidden()
+    # Nothing reaches past the paper's edge.
+    assert paper.evaluate("node => node.scrollWidth <= node.clientWidth")
+
+    # Open, it leads with the same two lines, then what it had: the description, the links and the mute controls.
+    paper.get_by_role("button", name=f"Expand: {LONG_TITLE}").click()
+    expect(paper).to_have_class(re.compile("is-open"))
+    expect_the_huds_two_lines(paper)
+    expect(paper.locator(".wait-note")).to_have_text("Waiting 3 hours for your review")
+    expect(paper.locator("summary", has_text="PR description")).to_be_visible()
+    expect(paper.locator(".links a")).to_have_text(["Open in diffweb", "GitHub PR", "Worktree widgets.retry-upload"])
+    expect(paper.get_by_role("button", name=f"Mute for 1 hour: {LONG_TITLE}")).to_be_visible()
+    expect(paper.get_by_role("button", name=f"Mute for 1 day: {LONG_TITLE}")).to_be_visible()
+
+
+def test_an_urgent_review_request_has_the_two_lines_and_cannot_be_contracted(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request(ready_ago=3 * DAY)]
+    desk.refresh_prs()
+    page.goto(url)
+    paper = page.locator('[data-section="needs_me"] .tablet', has_text=LONG_TITLE)
+    expect(paper).to_have_class(re.compile("is-open"))
+    expect(paper.locator(".priority.urgent")).to_have_text("URGENT")
+    expect(paper.locator(".entry-line .entry")).to_have_text(["worktree", "jon", "ready for 3d", "amy approved · 2h"])
+    expect(paper.get_by_role("button", name=f"Contract: {LONG_TITLE}")).to_be_disabled()
+    expect(paper.locator(".wait-note")).to_have_text("Ignored 3 days")
+
+
+def test_an_entrys_age_keeps_up_without_an_update_and_a_new_last_activity_is_held(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    page.goto(url)
+    paper = tablet(page, LONG_TITLE)
+    entries = paper.locator(".entry-line .entry")
+    expect(entries).to_have_text(["worktree", "jon", "ready for 3h", "amy approved · 2h"])
+    paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+
+    # Only the ages differ: they're drawn in place, and nothing is held.
+    earlier = replace(review_request(), ready_at=1_000_000 - 5.5 * HOUR)
+    pr_source.prs = [earlier]
+    desk.refresh_prs()
+    poll(page)
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "amy approved · 2h"])
+    expect(paper).to_have_attribute("data-mark", "not rebuilt")
+    expect_up_to_date(page)
+
+    # Something happened on the pull request: that's a change, held until the update button is pressed.
+    committed = PrActivity(kind="commit", review_state=None, actor="jon", by_me=False, happened_at=1_000_000 - 1.5 * HOUR)
+    pr_source.prs = [replace(earlier, last_activity=committed)]
+    desk.refresh_prs()
+    poll(page)
+    expect_held(page, "Show 1 update")
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "amy approved · 2h"])
+    update_button(page).click()
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "author committed · 90m"])
+
+
+def test_with_a_server_from_before_entries_a_pull_request_is_drawn_as_one_line(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    def as_before_entries(route: sync_api.Route) -> None:
+        response = route.fetch()
+        view = response.json()
+        for section in view["sections"]:
+            for paper in section["papers"]:
+                del paper["entries_before_title"], paper["entries_under_title"], paper["volatile"]["entry_age_by_id"]
+        route.fulfill(response=response, json=view)
+
+    page.route("**/api/desk", as_before_entries)
+    page.route("**/api/look", as_before_entries)
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    page.goto(url)
+    paper = tablet(page, LONG_TITLE)
+    expect(paper.locator(".tablet-title")).to_have_text(LONG_TITLE)
+    expect(paper.locator(".chip")).to_have_text("From jon")
+    expect(paper.locator(".compact-age")).to_have_text("3h")
+    expect(paper.locator(".entry")).to_have_count(0)
+    assert paper.locator(".tablet-title").evaluate("node => getComputedStyle(node).whiteSpace") == "nowrap"
 
 
 # --- papers stay still, and what changed since the last look ---------------------

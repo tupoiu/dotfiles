@@ -19,6 +19,7 @@ from desk.domain import (
     DeliveryFailed,
     Done,
     Failed,
+    LocalWorktree,
     NeedsInput,
     NeedsKind,
     NotConfirmed,
@@ -27,6 +28,7 @@ from desk.domain import (
     NoteContent,
     PaneClosed,
     PaperPrefs,
+    PrActivity,
     PrefsChange,
     PrSnapshot,
     PullRequest,
@@ -44,6 +46,7 @@ from desk.papers import (
     DeskChoiceView,
     DeskView,
     EditableNote,
+    Entry,
     PaperView,
     RevisionOption,
     ShownRevision,
@@ -177,6 +180,133 @@ def test_my_own_pr_waits_on_reviewers_and_has_no_urgency() -> None:
     assert (paper.section, paper.ownership, paper.note_html, paper.flag) == ("reviews", "mine", "Waiting on reviewers", None)
     assert paper.agent_label == ""  # only a status update names an agent
     assert paper.mute_groups == () and paper.can_put_away
+
+
+# --- a pull request's entries: what a row of diffweb's HUD says about it ---------
+
+
+def activity(
+    kind: str = "commit", actor: str | None = "jon", ago: float = 2 * HOUR, review_state: str | None = None, by_me: bool = False
+) -> PrActivity:
+    return PrActivity(kind=kind, review_state=review_state, actor=actor, by_me=by_me, happened_at=NOW - ago)
+
+
+def review_request(**changes: object) -> PullRequest:
+    """A review request that became ready 3 hours ago, with what the HUD's row would say about it."""
+    return replace(pr(ready_ago=3 * HOUR), **{"ready_at": NOW - 3 * HOUR, "last_activity": activity(), **changes})
+
+
+def entry_words(entries: tuple[Entry, ...], paper: PaperView) -> list[str]:
+    """Each entry as the page draws it: its label, its text and its age."""
+    ages = paper.volatile.entry_age_by_id
+    return [" ".join(part for part in (entry.label, entry.text, ages.get(entry.id, "")) if part) for entry in entries]
+
+
+def under_title(paper: PaperView) -> list[str]:
+    return entry_words(paper.entries_under_title, paper)
+
+
+def test_a_review_request_has_every_entry_of_the_huds_row_in_the_huds_order() -> None:
+    worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
+    paper = only(prs=[review_request(worktree=worktree, last_activity=activity("review", "amy", HOUR, "CHANGES_REQUESTED"))])
+    # The HUD's "pr" column up to the title: these share the title's line.
+    assert paper.entries_before_title == (
+        Entry(id="repo", text="widgets", tooltip="acme/widgets"),
+        Entry(id="number", text="#412", tooltip="open on GitHub", url="https://github.com/acme/widgets/pull/412", tone="open"),
+        Entry(
+            id="diffweb", text="#412 in diffweb", tooltip="Open this PR in diffweb",
+            url="http://127.0.0.1:9765/pr/acme/widgets/412", icon="diffweb",
+        ),
+    )
+    # The rest of the row: the worktree, the author, "ready for" and the last activity.
+    assert paper.entries_under_title == (
+        Entry(
+            id="worktree", text="worktree", url="http://127.0.0.1:9765/w/ab12",
+            tooltip="Open the diff of widgets.retry-upload, the local worktree on this branch",
+        ),
+        Entry(id="author", text="jon", tooltip="Author", tone="theirs"),
+        Entry(id="ready_for", label="ready for"),
+        Entry(id="last_activity", text="amy requested changes ·", tooltip="Last activity"),
+    )
+    assert paper.volatile.entry_age_by_id == {"ready_for": "3h", "last_activity": "60m"}
+    assert under_title(paper) == ["worktree", "jon", "ready for 3h", "amy requested changes · 60m"]
+    # The open paper names the worktree, which the entry is too short to do.
+    assert [(link.label, link.url) for link in paper.links][2:] == [
+        ("Worktree widgets.retry-upload", "http://127.0.0.1:9765/w/ab12")
+    ]
+
+
+def test_a_draft_says_draft_where_a_ready_pull_request_says_how_long_it_has_been_ready() -> None:
+    paper = only(prs=[review_request(draft=True)])
+    number = paper.entries_before_title[1]
+    assert (number.tooltip, number.tone) == ("draft on GitHub", "draft")
+    assert under_title(paper) == ["jon", "draft", "author committed · 2h"]
+    assert "ready_for" not in paper.volatile.entry_age_by_id
+
+
+@pytest.mark.parametrize(
+    ("last_activity", "words"),
+    [
+        (activity("commit", "jon"), "author committed · 2h"),  # the paper names the author once
+        (activity("comment", "amy"), "amy commented · 2h"),
+        (activity("comment", "peter", by_me=True), "you commented · 2h"),
+        (activity("commit", None), "someone committed · 2h"),
+        (activity("review", "amy", review_state="APPROVED"), "amy approved · 2h"),
+        (activity("review", "amy", review_state="COMMENTED"), "amy reviewed · 2h"),
+        (activity("review", "amy", review_state="DISMISSED"), "amy review dismissed · 2h"),
+    ],
+)
+def test_the_last_activity_is_in_the_huds_words(last_activity: PrActivity, words: str) -> None:
+    assert under_title(only(prs=[review_request(last_activity=last_activity)]))[-1] == words
+
+
+def test_a_pull_request_with_nothing_known_of_its_activity_has_the_entries_that_are_known() -> None:
+    # As a pull request reads that was stored before desk kept what the HUD says.
+    paper = only(prs=[pr()])
+    assert [entry.id for entry in paper.entries_before_title] == ["repo", "number", "diffweb"]
+    assert under_title(paper) == ["jon"]
+    assert paper.volatile.entry_age_by_id == {}
+
+
+def test_without_a_diffweb_address_the_entries_have_no_links_to_diffweb() -> None:
+    worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
+    paper = only(prs=[review_request(worktree=worktree)], rules=replace(RULES, diffweb_url=None))
+    assert [entry.id for entry in paper.entries_before_title] == ["repo", "number"]
+    assert paper.entries_under_title[0].id == "worktree" and paper.entries_under_title[0].url is None
+    assert [link.label for link in paper.links] == ["GitHub PR"]
+
+
+def test_my_own_pr_has_the_same_line_and_says_when_it_needs_my_reply() -> None:
+    mine = replace(
+        pr(mine=True), author="peter", ready_at=NOW - 3 * HOUR, last_activity=activity("comment", "amy"), needs_reply=True
+    )
+    paper = only(prs=[mine])
+    assert paper.entries_under_title[0] == Entry(id="author", text="By me", tone="mine")
+    # The HUD has "ready for" on review requests only.
+    assert under_title(paper) == ["By me", "amy commented · 2h", "↩ needs your reply"]
+    # And it marks a reply as needed on my own pull requests only.
+    assert under_title(only(prs=[review_request(needs_reply=True)])) == ["jon", "ready for 3h", "author committed · 2h"]
+
+
+def test_an_entrys_age_is_not_in_the_fingerprint_and_what_the_entry_says_is() -> None:
+    first = only(prs=[review_request()])
+    later = only(prs=[review_request()], now=NOW + HOUR)
+    assert later.volatile.entry_age_by_id == {"ready_for": "4h", "last_activity": "3h"}
+    assert later.fingerprint == first.fingerprint
+    for changed in (
+        review_request(last_activity=activity("comment", "amy")),
+        review_request(draft=True),
+        review_request(worktree=LocalWorktree(id="ab12", name="widgets.retry-upload")),
+    ):
+        assert only(prs=[changed]).fingerprint != first.fingerprint
+    replied = replace(pr(mine=True), needs_reply=True)
+    assert only(prs=[replied]).fingerprint != only(prs=[pr(mine=True)]).fingerprint
+
+
+def test_a_status_update_and_a_note_have_no_entries() -> None:
+    for paper in (only(statuses=[status(Working())]), only(notes=[note()])):
+        assert (paper.entries_before_title, paper.entries_under_title) == ((), ())
+        assert paper.volatile.entry_age_by_id == {}
 
 
 def test_a_working_update_is_live_until_it_is_two_minutes_old() -> None:

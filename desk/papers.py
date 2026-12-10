@@ -10,7 +10,7 @@ import hashlib
 import json
 from html import escape
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Literal, get_args
 
 from .domain import (
@@ -28,6 +28,7 @@ from .domain import (
     Failed,
     LineTyped,
     Link,
+    LocalWorktree,
     NeedsInput,
     NotConfirmed,
     NotEntered,
@@ -35,6 +36,7 @@ from .domain import (
     NoteContent,
     PaneClosed,
     PaperPrefs,
+    PrActivity,
     PrSnapshot,
     PullRequest,
     StatusKey,
@@ -121,6 +123,32 @@ class Volatile:
     # The choice Peter pressed last on this revision, and how long ago: 'You chose "Merge now" ·
     # delivered 12s ago', or 'Tried "Merge now" 12s ago' when it wasn't delivered. "": he pressed none.
     choice_outcome_label: str = ""
+    # The age that follows the text of each entry that has one, by the entry's id: {"ready_for": "3h"}.
+    entry_age_by_id: Mapping[str, str] = field(default_factory=dict)
+
+
+# How an entry is coloured, where entries with one id differ: a pull request's number by whether
+# it's open or a draft, and its author by whether that's Peter.
+EntryTone = Literal["", "open", "draft", "mine", "theirs"]
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One thing that a row of diffweb's HUD says about a pull request, as a part of its paper's
+    first two lines. The page draws the label, the text and the age in that order."""
+
+    # Which entry it is: "repo", "number", "diffweb", "worktree", "author", "ready_for",
+    # "last_activity" or "needs_reply".
+    id: str
+    label: str = ""  # what the text or the age is, shown before it: "ready for". "": it needs none
+    # What it says, apart from any age: "ionics", "#412", "jon committed ·". The age, for an entry
+    # that has one, is `Volatile.entry_age_by_id`. "": the label and the age say it all.
+    text: str = ""
+    tooltip: str = ""  # more about it, or where its link goes. "": none
+    url: str | None = None  # where it links to. None: it isn't a link
+    # The icon it's drawn as, with `text` as the icon's name for a screen reader. "": it's drawn as text.
+    icon: Literal["", "diffweb"] = ""
+    tone: EntryTone = ""
 
 
 @dataclass(frozen=True)
@@ -198,6 +226,10 @@ class PaperView:
     # Who posted a status update, and the herdr tab it came from when that's known:
     # "vivid-ibis · desk 1", or "vivid-ibis". "" on a pull request or a note.
     agent_label: str
+    # What diffweb's HUD says about a pull request, in the HUD's order: the entries drawn before the
+    # title, on its line, and the ones on the line under it. Both empty on a status update or a note.
+    entries_before_title: tuple[Entry, ...]
+    entries_under_title: tuple[Entry, ...]
     flag: Flag | None
     tone: Literal["", "urgent", "done", "failed"]
     minimised: bool
@@ -480,6 +512,8 @@ def _status_view(
         links=content.links,
         source_label=f"- {agent_label}",
         agent_label=agent_label,
+        entries_before_title=(),
+        entries_under_title=(),
         flag=flag,
         tone=tone,
         minimised=minimised,
@@ -604,9 +638,12 @@ def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:
 def _pr_paper(
     pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float, changed_since_look: bool
 ) -> tuple[PaperView, float, tuple[float, ...]]:
+    diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
     links = [Link("GitHub PR", pr.url)]
-    if rules.diffweb_url:
-        links.insert(0, Link("Open in diffweb", f"{rules.diffweb_url.rstrip('/')}/pr/{pr.repo}/{pr.number}"))
+    if diffweb_url:
+        links.insert(0, Link("Open in diffweb", _diffweb_pr_url(diffweb_url, pr)))
+        if pr.worktree:
+            links.append(Link(f"Worktree {pr.worktree.name}", _diffweb_worktree_url(diffweb_url, pr.worktree)))
     if pr.mine:
         flag = None
         note = "Draft" if pr.draft else "Waiting on reviewers"
@@ -622,6 +659,7 @@ def _pr_paper(
         age = _duration_short(ignored_for)
         rank = (_flag_rank(flag), -ignored_for)
     urgent = flag is not None and flag.level == "urgent"
+    entries_under_title, entry_age_by_id = _entries_under_title(pr, diffweb_url, now)
     paper = PaperView(
         id=pr.paper_id,
         kind="pr",
@@ -639,6 +677,8 @@ def _pr_paper(
         links=tuple(links),
         source_label=pr.repo,
         agent_label="",
+        entries_before_title=_entries_before_title(pr, diffweb_url),
+        entries_under_title=entries_under_title,
         flag=flag,
         tone="urgent" if urgent else "",
         minimised=_minimised(prefs, default=flag is None, urgent=urgent),
@@ -649,9 +689,118 @@ def _pr_paper(
         desk_choice=None,
         revision=None,
         changed_since_look=changed_since_look,
-        volatile=Volatile(age=age, wait_note=wait_note, freshness="", freshness_tone="idle"),
+        volatile=Volatile(
+            age=age, wait_note=wait_note, freshness="", freshness_tone="idle", entry_age_by_id=entry_age_by_id
+        ),
     )
     return paper, pr.updated_at, rank
+
+
+# The entries of a pull request's paper are what a row of diffweb's HUD says about the pull
+# request, in the HUD's order and in its words: the repo, the number (which links to GitHub and is
+# coloured by whether it's a draft), the link to diffweb's page for it, the title, the local
+# worktree, the author, how long it has been ready, and the last activity.
+
+
+def _diffweb_pr_url(diffweb_url: str, pr: PullRequest) -> str:
+    return f"{diffweb_url}/pr/{pr.repo}/{pr.number}"
+
+
+def _diffweb_worktree_url(diffweb_url: str, worktree: LocalWorktree) -> str:
+    """diffweb's page for the diff of a local worktree."""
+    return f"{diffweb_url}/w/{worktree.id}"
+
+
+def _entries_before_title(pr: PullRequest, diffweb_url: str | None) -> tuple[Entry, ...]:
+    """The entries of the HUD's "pr" column that come before the title: they share the title's line."""
+    status = "draft" if pr.draft else "open"
+    entries = [
+        # Like the HUD, the repo without its owner. The tooltip has both.
+        Entry(id="repo", text=pr.repo.split("/")[-1], tooltip=pr.repo),
+        Entry(id="number", text=f"#{pr.number}", tooltip=f"{status} on GitHub", url=pr.url, tone=status),
+    ]
+    if diffweb_url:
+        entries.append(
+            Entry(
+                id="diffweb",
+                text=f"#{pr.number} in diffweb",
+                tooltip="Open this PR in diffweb",
+                url=_diffweb_pr_url(diffweb_url, pr),
+                icon="diffweb",
+            )
+        )
+    return tuple(entries)
+
+
+def _entries_under_title(
+    pr: PullRequest, diffweb_url: str | None, now: float
+) -> tuple[tuple[Entry, ...], dict[str, str]]:
+    """The rest of the HUD's row, for the line under the title, and the age of each entry that has one."""
+    entries: list[Entry] = []
+    age_by_id: dict[str, str] = {}
+    if pr.worktree:
+        # The word, not the worktree's name, which can be as long as the line. The tooltip has the
+        # name, and so has the link to the worktree on the open paper.
+        entries.append(
+            Entry(
+                id="worktree",
+                text="worktree",
+                tooltip=f"Open the diff of {pr.worktree.name}, the local worktree on this branch",
+                url=_diffweb_worktree_url(diffweb_url, pr.worktree) if diffweb_url else None,
+            )
+        )
+    if pr.mine:
+        entries.append(Entry(id="author", text="By me", tone="mine"))
+    else:
+        entries.append(Entry(id="author", text=pr.author, tooltip="Author", tone="theirs"))
+    if pr.draft:
+        # What the HUD's "ready for" column says of a draft.
+        entries.append(Entry(id="ready_for", text="draft"))
+    elif not pr.mine and pr.ready_at is not None:
+        # The HUD has this column for review requests only.
+        entries.append(Entry(id="ready_for", label="ready for"))
+        age_by_id["ready_for"] = _duration_short(now - pr.ready_at)
+    if pr.last_activity:
+        # The dot is the HUD's, between what happened and how long ago.
+        entries.append(Entry(id="last_activity", text=f"{_activity_label(pr.last_activity, pr)} ·", tooltip="Last activity"))
+        age_by_id["last_activity"] = _duration_short(now - pr.last_activity.happened_at)
+    if pr.mine and pr.needs_reply:
+        # The HUD marks this on my own pull requests only.
+        entries.append(Entry(id="needs_reply", text="↩ needs your reply"))
+    return tuple(entries), age_by_id
+
+
+# What a review did, by GitHub's state of it, in the HUD's words.
+_REVIEW_VERBS = {
+    "APPROVED": "approved",
+    "CHANGES_REQUESTED": "requested changes",
+    "COMMENTED": "reviewed",
+    "DISMISSED": "review dismissed",
+}
+
+
+def _activity_label(activity: PrActivity, pr: PullRequest) -> str:
+    """Who did the last thing on a pull request, and what: "jon committed", "you approved".
+
+    The HUD's words, but for "author": on a paper that already names the author, the login
+    isn't said a second time.
+    """
+    if activity.actor is None:
+        who = "someone"
+    elif activity.by_me:
+        who = "you"
+    elif activity.actor == pr.author:
+        who = "author"
+    else:
+        who = activity.actor
+    match activity.kind:
+        case "commit":
+            verb = "committed"
+        case "comment":
+            verb = "commented"
+        case "review":
+            verb = _REVIEW_VERBS.get(activity.review_state or "", "reviewed")
+    return f"{who} {verb}"
 
 
 # --- notes --------------------------------------------------------------------
@@ -678,6 +827,8 @@ def _note_paper(
         links=(),
         source_label="",
         agent_label="",
+        entries_before_title=(),
+        entries_under_title=(),
         flag=None,
         tone="",
         minimised=_minimised(prefs, default=False, urgent=False),

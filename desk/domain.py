@@ -238,6 +238,27 @@ class NoteContent:
 
 
 @dataclass(frozen=True)
+class PrActivity:
+    """The last thing that happened on a pull request: a commit, a comment or a review."""
+
+    kind: Literal["commit", "comment", "review"]
+    # GitHub's state of the review: "APPROVED", "CHANGES_REQUESTED", "COMMENTED" or "DISMISSED".
+    # None: it isn't a review.
+    review_state: str | None
+    actor: str | None  # the login of whoever did it. None: GitHub doesn't say
+    by_me: bool  # I did it
+    happened_at: float
+
+
+@dataclass(frozen=True)
+class LocalWorktree:
+    """A git worktree on this machine that's on a pull request's branch, as diffweb knows it."""
+
+    id: str  # diffweb's id for it, which names its page there
+    name: str  # diffweb's name for it
+
+
+@dataclass(frozen=True)
 class PullRequest:
     repo: str  # owner/name
     number: int
@@ -252,6 +273,15 @@ class PullRequest:
     # counted from here. For my own PR, when it became ready.
     waiting_since: float
     updated_at: float
+    # When it became ready for review: when it was opened, if it was never a draft.
+    # None: not known, as for a pull request that was stored before desk kept this.
+    ready_at: float | None = None
+    # None: nothing has happened on it that GitHub puts a time to, or it's not known.
+    last_activity: PrActivity | None = None
+    # Someone else spoke last on it, and it wasn't an approval. Bots don't count (diffweb's rule).
+    needs_reply: bool = False
+    # None: no worktree on this machine is on its branch.
+    worktree: LocalWorktree | None = None
 
     @property
     def paper_id(self) -> str:

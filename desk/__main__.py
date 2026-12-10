@@ -118,7 +118,7 @@ def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
     from .app import create_app
     from .delivery import HerdrDelivery
     from .papers import Rules, UrgencyRule
-    from .prsource import GhPrSource
+    from .prsource import GhPrSource, diffweb_worktrees
     from .service import Desk
     from .store import Store
 
@@ -136,6 +136,7 @@ def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
             limit=config.github.limit,
             gh_path=diffweb.tools.gh_path,
             timeout=config.github.timeout_seconds,
+            find_worktrees=lambda: diffweb_worktrees(diffweb),
         ),
         delivery=HerdrDelivery(
             herdr_path=herdr_path,
