@@ -7,6 +7,7 @@ and time, so nothing here touches the network, types into a pane or waits.
 from __future__ import annotations
 
 import base64
+import re
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -140,6 +141,13 @@ def test_the_page_loads_with_a_content_security_policy(fx: Fixture) -> None:
 def test_a_browser_is_told_not_to_keep_the_page(fx: Fixture) -> None:
     # A restored tab once showed yesterday's page with today's script: a button whose icon wasn't in that page.
     assert fx.client.get("/").headers["cache-control"] == "no-store"
+
+
+def test_the_page_has_desks_icon_for_the_browser_tab(fx: Fixture) -> None:
+    (href,) = re.findall(r'<link rel="icon" type="image/svg\+xml" href="([^"]+)">', fx.client.get("/").text)
+    assert href.startswith("/static/favicon.svg?v=")
+    icon = fx.client.get(href)
+    assert (icon.status_code, icon.headers["content-type"]) == (200, "image/svg+xml")
 
 
 def test_posting_puts_a_paper_on_the_desk_and_posting_again_replaces_it(fx: Fixture) -> None:
