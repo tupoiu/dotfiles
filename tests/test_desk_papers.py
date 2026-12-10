@@ -355,6 +355,81 @@ def test_waiting_done_and_failed() -> None:
     assert (failed.section, failed.tone) == ("needs_me", "failed")
 
 
+def low_priority(update: StatusUpdate) -> StatusUpdate:
+    """`update` as it is when its agent posts it with `priority: low`."""
+    return replace(update, content=replace(update.content, priority="low"))
+
+
+@pytest.mark.parametrize("state", [Working(), NeedsInput(NeedsKind.QUESTION, "Which one?"), Waiting("Jon"), Done(), Failed()])
+def test_a_low_priority_update_is_a_contracted_line_in_low_priority_whatever_its_state(state: AgentState) -> None:
+    desk = view(statuses=[low_priority(status(state))])
+    (paper,) = papers_in(desk, "low_priority")
+    assert (paper.minimised, paper.can_minimise, paper.priority_label) == (True, True, "Low priority")
+    assert (paper.flag, paper.mute_groups, paper.can_put_away) == (None, (), True)
+    assert desk.sections[-1].id == "low_priority"  # the bottom of the desk
+    assert desk.tab_title == "Desk"
+
+
+def test_a_low_priority_update_is_never_flagged_however_long_it_has_asked() -> None:
+    asked_for = dict(posted_ago=5 * DAY, in_state_for=5 * DAY)
+    normal = only(statuses=[status(NeedsInput(NeedsKind.QUESTION, "Which one?"), **asked_for)])
+    assert (normal.section, normal.flag and normal.flag.level, normal.minimised) == ("needs_me", "urgent", False)
+    low = only(statuses=[low_priority(status(NeedsInput(NeedsKind.QUESTION, "Which one?"), **asked_for))])
+    assert (low.section, low.flag, low.tone, low.minimised) == ("low_priority", None, "", True)
+    assert (low.volatile.wait_note, low.volatile.freshness) == ("", "asked 5 days ago")
+    assert low.note_html == "Needs your answer: Which one?"  # it still says what it asks
+
+
+def test_low_priority_updates_are_not_counted_among_the_papers_that_need_peter() -> None:
+    desk = view(
+        statuses=[
+            low_priority(status(NeedsInput(NeedsKind.QUESTION, "?"), task="low-question")),
+            low_priority(status(Failed(), task="low-failed")),
+            status(NeedsInput(NeedsKind.QUESTION, "?"), task="question"),
+        ]
+    )
+    assert [p.id for p in papers_in(desk, "needs_me")] == ["status:able-crane/question"]
+    assert len(papers_in(desk, "low_priority")) == 2
+    assert desk.tab_title == "(1) Desk"
+    assert desk.count_label == "3 papers on the desk"  # they're on the desk, so that count has them
+
+
+def test_peter_can_open_a_low_priority_update_and_put_it_away() -> None:
+    update = low_priority(status(Done(), posted_ago=40))
+    assert only(statuses=[update], prefs={"status:able-crane/t": PaperPrefs(minimised=False)}).minimised is False
+    away = view(statuses=[update], prefs={"status:able-crane/t": PaperPrefs(put_away_at=NOW - 10)})
+    assert (papers_in(away, "low_priority"), [p.id for p in away.put_away]) == ((), ["status:able-crane/t"])
+
+
+def test_low_priority_updates_are_in_the_order_they_last_said_something_new() -> None:
+    desk = view(
+        statuses=[
+            low_priority(status(Failed(), posted_ago=3 * HOUR, task="oldest")),
+            low_priority(status(Done(), posted_ago=60, task="newest")),
+            low_priority(status(NeedsInput(NeedsKind.QUESTION, "?"), posted_ago=HOUR, task="middle")),
+        ]
+    )
+    assert [p.id.split("/")[1] for p in papers_in(desk, "low_priority")] == ["newest", "middle", "oldest"]
+
+
+def test_only_a_low_priority_update_has_a_priority_label_and_it_is_part_of_the_fingerprint() -> None:
+    update = status(Done())
+    normal, low = only(statuses=[update]), only(statuses=[low_priority(update)])
+    assert (normal.priority_label, normal.section) == ("", "agents")
+    assert normal.fingerprint != low.fingerprint
+    assert only(prs=[pr()]).priority_label == ""
+    assert only(notes=[note()]).priority_label == ""
+
+
+def test_an_earlier_revision_has_the_priority_label_if_it_was_low_priority_then() -> None:
+    first = low_priority(status(Done(), posted_ago=HOUR))
+    second = replace(status(Done(), posted_ago=60), revision=2)
+    latest = only(statuses=[second])
+    earlier = status_at_revision(latest, 2, first, NOW)
+    assert (latest.priority_label, earlier.priority_label) == ("", "Low priority")
+    assert (earlier.section, earlier.minimised) == ("agents", False)  # where the paper is now
+
+
 def test_a_muted_paper_leaves_the_desk_until_the_mute_ends() -> None:
     prefs = {"pr:acme/widgets#412": PaperPrefs(muted_until=NOW + 52 * 60)}
     muted = view(prs=[pr()], prefs=prefs)
@@ -401,6 +476,7 @@ def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
 def test_my_notes_is_the_first_section_and_the_others_are_as_they_were() -> None:
     assert [(s.id, s.title) for s in view().sections] == [
         ("my_notes", "My notes"), ("needs_me", "Needs me"), ("reviews", "Reviews"), ("agents", "Agents at work"),
+        ("low_priority", "Low priority"),
     ]
 
 

@@ -363,6 +363,30 @@ def test_a_status_update_is_read_back_with_its_choices_and_the_pane_and_session_
     assert store.latest_statuses() == [second]
 
 
+def test_a_status_update_is_read_back_with_its_priority(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    normal = status_update(1)
+    low = replace(status_update(2), content=replace(normal.content, priority="low"))
+    store.save_status(normal, "# raw")
+    store.save_status(low, "# raw")
+    assert [update.content.priority for update in store.status_revisions(normal.key)] == ["normal", "low"]
+    assert store.latest_statuses() == [low]
+
+
+def test_a_status_update_stored_before_priorities_reads_as_normal(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    Store(path)
+    assert "priority" not in STATUS_CONTENT
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "INSERT INTO status_revisions (agent, task, revision, posted_at, changed_at, state_since, content, raw_markdown)"
+            " VALUES ('able-crane', 'fix-auth', 1, 100.0, 100.0, 100.0, ?, '# raw')",
+            (json.dumps(STATUS_CONTENT),),
+        )
+    (update,) = Store(path).latest_statuses()
+    assert update.content.priority == "normal"
+
+
 @pytest.mark.parametrize(
     "outcome",
     [

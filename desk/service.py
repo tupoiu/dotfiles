@@ -160,7 +160,14 @@ class Desk:
         with self._writing:
             now = self._clock()
             previous = self._store.latest_status(content.key)
-            continues = previous is not None and _same_wait(previous.content.state, content.state)
+            # A change of priority starts the wait again: how long a low-priority update asked for
+            # isn't time Peter ignored it for, so it doesn't count once the update is normal.
+            continues = (
+                previous is not None
+                and previous.content.priority == content.priority
+                and _same_wait(previous.content.state, content.state)
+            )
+            stays_low_priority = previous is not None and previous.content.priority == content.priority == "low"
             update = StatusUpdate(
                 content=content,
                 tab_name=tab_name,
@@ -172,7 +179,9 @@ class Desk:
                 agent_session_id=agent_session_id,
             )
             self._store.save_status(update, markdown)
-            if previous and not continues:
+            # An update that stays low priority keeps what Peter did to it: nothing it says has to
+            # show, so its paper stays contracted or open, as he left it.
+            if previous and not continues and not stays_low_priority:
                 # Muting and minimising were for the old request. A failure or a new question must show.
                 # It's the agent's doing, not Peter's, so it isn't in the action log. And what Peter
                 # did to the paper before comes out of the log, so that no undo or redo can put back

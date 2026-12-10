@@ -80,6 +80,7 @@ choices with "another session is in the pane".
   - `waiting`: you're waiting on someone who isn't Peter (a reviewer, CI). Name them in `waiting_on`.
   - `done`: finished, with nothing left for you or for Peter.
   - `failed`: you've stopped and can't finish. The lead says why.
+- **`priority: low`**: for something Peter can look at whenever he has time: an idea to consider, a nice-to-have. It goes in "Low priority" at the bottom of his desk, as one line, and it's never flagged. Don't use it for something that blocks you. Keep `state` true as well: `priority: low` is what keeps the paper from being flagged, so there's no need to post `done` for that.
 - Peter: "Putting a status update on my desk isn't the same as being done, if there's stuff you can do, let me give you a kick with a desk choice". If there's a next step you could take, offer it in `choices` (see the format below), then end your turn: a choice is only delivered while you're waiting for input. When he presses one, a line like this is typed into your session, followed by that choice's `send` text if it has one: `[desk] Peter chose "Merge now" on your status update fix-flaky-auth-test.` Act on it. He can choose once for each post, so post again to offer more.
 - **Post again when something changes.** A `working` update is marked stale after 2 minutes.
 
@@ -100,6 +101,7 @@ choices with "another session is in the pane".
       what: "Merge now, or wait for Jon?"
     ```
 
+  - `priority`: optional, with any `state`. `low`, or `normal`, which is the same as leaving it out. Any other value is rejected.
   - `waiting_on: "..."`: optional with `waiting`. Who or what you're waiting on, when it isn't Peter.
   - `links`: a list of `- Label: https://...`. Local links (127.0.0.1) are fine.
   - `choices`: optional, with any `state`. A desk choice: up to 6 choices, which desk draws as a row of buttons under your lead. Each is a label of up to 60 characters, which is what its button says. Pressing one types a line that names the label into your session; `send` adds up to 500 characters after it, and the paper shows Peter that text under the buttons. Each label and each `send` is one line, and no two choices have the same label. Put `Yes`, `No` and numbers in double quotes.
@@ -161,7 +163,21 @@ sources of remote images are removed. Pictures must be attached, not linked.
 - **Sections**: "My notes", across the top, holds your notes. "Needs me" holds
   status updates that need input or failed, and urgent reviews. "Reviews"
   holds the other review requests and your own PRs. "Agents at work" holds the
-  other status updates.
+  other status updates. "Low priority", across the bottom, holds every status
+  update that its agent posted with `priority: low`, whatever its state: none
+  of those is in "Needs me" or "Agents at work".
+- **Low priority**: a low-priority status update is one line until you expand
+  it, and it stays as you left it. It has a small label with a dashed border,
+  "Low priority", on its top edge, contracted or open. It's never flagged,
+  and it isn't counted in the browser tab's title or in the update button's
+  "needs you". The count in the heading is of every paper on the desk, so it
+  has them. In the section, the update that last said something new comes
+  first.
+  Its desk choices, "Put away" and its revisions work as on any status
+  update; it has no mute controls. Its priority is part of what the agent
+  said, so a post that changes it is a change like any other: the paper is
+  outlined, and it comes back if it was put away. A paper that goes from low
+  priority to normal moves to the section its state gives it, open.
 - **Pull requests**: a pull request's paper starts with two lines that say
   what its row on diffweb's HUD says, in the HUD's order. They're the same on
   a contracted paper and on an open one.
@@ -265,8 +281,12 @@ sources of remote images are removed. Pictures must be attached, not linked.
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
   asked; a different question starts again. An urgent paper can't be minimised.
+  A low-priority status update is never flagged, however long it has asked.
+  If its agent posts it again without `priority: low`, the count starts at
+  that post: the time it asked as low priority isn't time you ignored it.
 - **Mute**: review requests and status updates that need input have two mute
-  controls, each one button in two parts: "Mute | 1h" and "Mute | 1d". "Mute"
+  controls, each one button in two parts: "Mute | 1h" and "Mute | 1d". (A
+  low-priority status update has none: put it away instead.) "Mute"
   mutes for the duration beside it. The duration opens a list (1h, 2h, 6h,
   12h; or 1d, 2d, 3d, 5d, 7d, 14d), and choosing from it mutes for that long.
   Either way the paper is muted straight away. Muted papers are listed under
@@ -280,7 +300,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
 - **Corner button**: expands or contracts a paper to one line (a pull
   request: to its first two). A contracted
   status update opens again when its agent asks for something else or changes
-  state.
+  state. A low-priority one doesn't: it stays contracted, or open if you
+  opened it.
 - **Undo and redo**: muting, unmuting, contracting, expanding, putting away
   and taking out are **actions**, and desk keeps the last 200 of them in its
   action log. The two arrows in the bottom right corner, left of the update
@@ -303,6 +324,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   - When an agent asks for something else or changes state, what you did to
     its paper before then is taken out of the log. So undo and redo can't put
     a mute or a contraction that was for the old request onto the new one.
+    The same happens when a post changes the paper's priority. It doesn't
+    happen to a paper that stays low priority, which stays as you left it.
   - An action names its paper by the title it had then, and while it's in the
     log it can be undone. That may change nothing you can see: a mute that has already run
     out, a put-away paper that has since changed and come back, a pull request
@@ -404,6 +427,7 @@ The API:
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision. It changes nothing else, unless a choice had been pressed on the revision before: the new revision offers the choices afresh, which is a change to `desk_choice` and so to the fingerprint.
 - In `GET /api/desk`, a pull request's `entries_before_title` and `entries_under_title` are its entries: what a row of diffweb's HUD says about it, worded and ordered by the server, for the title's line and for the line under it. Both are empty on a status update and on a note. Each entry has an `id` (`repo`, `number`, `diffweb`, `worktree`, `author`, `ready_for`, `last_activity` or `needs_reply`), a `label` that's drawn before its text ("ready for"; "" when it needs none), its `text` ("widgets", "#412", "amy approved ·"), a `tooltip`, the `url` it links to (null when it isn't a link), an `icon` ("diffweb" when it's drawn as that icon with `text` as the icon's name, else ""), and a `tone` for its colour ("open" or "draft" on the number, "mine" or "theirs" on the author, else ""). The age that follows an entry's text is in `volatile.entry_age_by_id` (`{"ready_for": "3h", "last_activity": "2h"}`), so the ages aren't part of the `fingerprint` and everything else about the entries is.
 - In `GET /api/desk`, each paper's `desk_choice` is its desk choice, or null when the revision shown offers no choices and none was chosen on it. It has a `caption` ("Send able-crane one of these"); the `choices`, each with its `label`, the `delivery_line` that pressing it types, `send_text`, the end of that line that the agent wrote ("" when the line is only the label's), and `is_chosen`; `can_choose`, which is false when the buttons are to be drawn disabled; and `problem`, one line that says why no choice can be pressed, or what went wrong with the last one pressed: why nothing was typed, or what to look for in the agent's pane when the line was typed ("" when neither). `volatile.choice_outcome_label` says which choice Peter pressed last on the revision, and how long ago: 'You chose "Merge now" · delivered 12s ago', or 'Tried "Merge now" 12s ago' ("" when none). At an earlier revision, `caption` and `problem` are "", `choices` is empty, and `desk_choice` is there only when a choice was delivered on it.
+- In `GET /api/desk`, each paper's `section` is `low_priority` for a status update whose latest revision was posted with `priority: low`, and its `priority_label` is the label the page draws on it ("Low priority"). `priority_label` is "" on every other paper. At an earlier revision it says what that revision's priority was, while `section` is where the paper is now.
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /attachments/{id}`: an attached picture.
 

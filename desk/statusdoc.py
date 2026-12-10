@@ -3,7 +3,7 @@
 The format (see examples/status-update.md):
 
 - YAML frontmatter: `agent`, `task`, `state`, `needs` (with `needs_input`),
-  and optionally `waiting_on`, `links`, `choices`, `html` and `attach`.
+  and optionally `priority`, `waiting_on`, `links`, `choices`, `html` and `attach`.
 - The `#` heading is the headline.
 - The text between the heading and the first `##` is the lead, shown whenever
   the paper is open. A checklist in it is the TODO list.
@@ -33,6 +33,7 @@ from .domain import (
     Link,
     NeedsInput,
     NeedsKind,
+    Priority,
     StatusContent,
     StatusKey,
     Todo,
@@ -83,6 +84,8 @@ class _Frontmatter(BaseModel):
     task: str = Field(pattern=_NAME_PATTERN)
     state: Literal["working", "needs_input", "waiting", "done", "failed"]
     needs: _Needs | None = None
+    # `low` or `normal`. `_priority` checks it, to say what to fix.
+    priority: Any = "normal"
     waiting_on: str | None = None
     links: list[dict[str, str]] = Field(default_factory=list)
     # Each is a label, or a mapping with `label` and `send`. `_choices` checks them, to say what to fix.
@@ -143,6 +146,7 @@ def parse(markdown: str, fragments: Mapping[str, str], attachment_urls: Mapping[
         blocks=tuple(Block(title=title, html=_render(text, html_by_placeholder)) for title, text in sections),
         links=tuple(_link(raw) for raw in front.links),
         choices=_choices(front.choices),
+        priority=_priority(front.priority),
     )
 
 
@@ -189,6 +193,16 @@ def _state(front: _Frontmatter) -> AgentState:
             return Done()
         case "failed":
             return Failed()
+
+
+def _priority(raw: object) -> Priority:
+    if raw == "low":
+        return "low"
+    if raw == "normal":
+        return "normal"
+    raise StatusDocError(
+        f"priority: {raw!r} isn't a priority desk knows; it's `low` or `normal`, and leaving it out means `normal`"
+    )
 
 
 def _link(raw: dict[str, str]) -> Link:

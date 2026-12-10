@@ -529,6 +529,7 @@ def _content_to_json(content: StatusContent) -> dict[str, Any]:
         "blocks": [asdict(block) for block in content.blocks],
         "links": [asdict(link) for link in content.links],
         "choices": [asdict(choice) for choice in content.choices],
+        "priority": content.priority,
     }
 
 
@@ -551,6 +552,8 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
             links=tuple(Link(**link) for link in raw["links"]),
             # A status update from before desk choices has none.
             choices=tuple(Choice(**choice) for choice in raw.get("choices", [])),
+            # A status update from before priorities has none, and reads as normal.
+            priority=raw.get("priority", "normal"),
         ),
         tab_name=tab_name,
         revision=revision,

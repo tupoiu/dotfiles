@@ -271,7 +271,7 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
     page.goto(url)
     expect(tablet(page, "Tests in progress")).to_be_visible()
     assert page.locator(".area").evaluate_all("areas => areas.map(area => area.dataset.section)") == [
-        "needs_me", "reviews", "agents",
+        "needs_me", "reviews", "agents", "low_priority",
     ]
     expect(page.get_by_role("button", name="Write a note")).to_have_count(0)
 
@@ -1636,3 +1636,110 @@ def test_the_desk_choice_sits_under_the_lead_and_fits_the_paper(
         assert row["y"] + row["height"] <= found["y"]
         assert paper["x"] <= found["x"] and found["x"] + found["width"] <= paper["x"] + paper["width"]
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
+# --- low priority -------------------------------------------------------------
+
+LOW_PRIORITY_CHOICES = f"{CHOICES}\npriority: low"
+
+
+def low_priority_area(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator('.area[data-section="low_priority"]')
+
+
+def priority_label(page: sync_api.Page) -> sync_api.Locator:
+    return status_tablet(page).locator(".priority.low")
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_a_low_priority_update_is_a_labelled_line_across_the_bottom_of_the_desk_that_opens_and_works(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    post_choices(desk, headline="Consider the option D flow, which is an idea for whenever you have time", choices=LOW_PRIORITY_CHOICES)
+    post(desk, "Other work", "Its lead.", task="other")
+    page.goto(url)
+
+    def box(locator: sync_api.Locator) -> dict[str, float]:
+        found = locator.bounding_box()
+        assert found
+        return found
+
+    # The section is the last one, below "Agents at work", and as wide as the desk.
+    expect(low_priority_area(page).locator(".area-title")).to_have_text("Low priority")
+    expect(status_tablet(page)).to_be_visible()  # the desk is drawn, so it can be measured
+    assert page.locator(".area").evaluate_all("areas => areas.map(area => area.dataset.section)")[-1] == "low_priority"
+    area, agents, surface = box(low_priority_area(page)), box(page.locator('.area[data-section="agents"]')), box(page.locator("#surface"))
+    assert agents["y"] + agents["height"] <= area["y"]
+    assert abs(area["width"] - surface["width"]) < 1
+    # Its paper is one line, with its priority label, and the papers that need Peter don't count it.
+    expect(low_priority_area(page).locator(".tablet")).to_have_count(1)
+    expect(status_tablet(page)).not_to_contain_class("is-open")
+    expect(priority_label(page)).to_have_text("Low priority")
+    expect(priority_label(page)).to_be_visible()
+    expect(status_tablet(page).locator(".priority.urgent, .priority.important")).to_have_count(0)
+    expect(page).to_have_title("Desk")
+    paper, label = box(status_tablet(page)), box(priority_label(page))
+    assert paper["height"] < 60
+    assert paper["x"] <= label["x"] and label["x"] + label["width"] <= paper["x"] + paper["width"]
+
+    status_tablet(page).get_by_role("button", name=re.compile("^Expand: Consider the option D flow")).click()
+
+    # Open, it still has the label, and it's still in "Low priority". It has "Put away" and no mute controls.
+    expect(status_tablet(page)).to_contain_class("is-open")
+    expect(low_priority_area(page).locator(".tablet")).to_have_count(1)
+    expect(priority_label(page)).to_be_visible()
+    expect(status_tablet(page).locator(".paper-note")).to_have_text("Needs your answer: Merge now?")
+    expect(status_tablet(page).get_by_role("button", name="Put away")).to_be_visible()
+    expect(status_tablet(page).locator(".mute-control")).to_have_count(0)
+    # The label is clear of the corner button, and the page doesn't scroll sideways.
+    assert not overlap(box(priority_label(page)), box(status_tablet(page).locator(".tablet-control")))
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    # Its choices are delivered like any other paper's.
+    choice(page, "Merge now").click()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Merge now" \u00b7 delivered \d+s ago$'))
+    assert delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+
+    # Peter's choice to open it is kept, and undo contracts it again.
+    page.reload()
+    expect(status_tablet(page)).to_contain_class("is-open")
+    undo_button(page).click()
+    expect(status_tablet(page)).not_to_contain_class("is-open")
+    expect(priority_label(page)).to_be_visible()
+
+
+def test_a_held_low_priority_update_is_not_counted_as_needing_peter(page: sync_api.Page, desk: Desk, url: str) -> None:
+    page.goto(url)
+    expect(low_priority_area(page).locator(".empty")).to_have_text("Nothing here.")
+    post_choices(desk, choices=LOW_PRIORITY_CHOICES)
+    poll(page)
+    expect_held(page, "Show 1 update")
+    expect(page).to_have_title("Desk")
+    post(desk, "Which one?", "Its lead.", state=NEEDS_AN_ANSWER, task="other")
+    poll(page)
+    expect_held(page, "Show 2 updates, 1 needs you")
+    expect(page).to_have_title("(1) Desk")
+    update_button(page).click()
+    expect(low_priority_area(page).locator(".tablet-title")).to_have_text(["Merge the fix?"])
+    expect(page.locator('.area[data-section="needs_me"] .tablet-title')).to_have_text(["Which one?"])
+    expect(low_priority_area(page).locator(".empty")).to_have_count(0)
+
+
+def test_with_a_server_from_before_priorities_the_page_draws_no_low_priority_section_and_no_priority_label(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    def as_before_priorities(route: sync_api.Route) -> None:
+        response = route.fetch()
+        view = response.json()
+        view["sections"] = [section for section in view["sections"] if section["id"] != "low_priority"]
+        for section in view["sections"]:
+            for paper in section["papers"]:
+                del paper["priority_label"]
+        route.fulfill(response=response, json=view)
+
+    page.route(re.compile(r"/api/(desk|look)$"), as_before_priorities)
+    post(desk, "Tests in progress", "Its lead.")
+    page.goto(url)
+    expect(status_tablet(page)).to_contain_text("Its lead.")
+    expect(low_priority_area(page)).to_have_count(0)
+    expect(page.locator(".priority")).to_have_count(0)

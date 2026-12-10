@@ -739,6 +739,7 @@ def test_notes_leave_the_rest_of_the_desk_as_it_was(fx: Fixture) -> None:
         ("needs_me", []),
         ("reviews", ["pr:acme/widgets#418"]),
         ("agents", ["status:able-crane/fix-auth"]),
+        ("low_priority", []),
     ]
     assert all(p["editable_note"] is None for s in view["sections"] for p in s["papers"])
 
@@ -1822,3 +1823,99 @@ def test_the_line_delivered_is_one_printable_line_whatever_the_agent_wrote(fx: F
     assert pane_id == PANE_ID
     assert line == '[desk] Peter chose "Merge [2J now" on your status update fix-auth. Do it now please'
     assert line.isprintable()
+
+
+# --- low priority -------------------------------------------------------------
+
+LOW = "priority: low"
+LOW_QUESTION = f"{NEEDS_AN_ANSWER}\n{LOW}"
+
+
+def section_of(fx: Fixture, paper_id: str = STATUS_PAPER_ID) -> str:
+    return fx.papers()[paper_id]["section"]
+
+
+def test_a_low_priority_update_is_a_contracted_line_in_low_priority_and_is_not_counted(fx: Fixture) -> None:
+    fx.put(doc(LOW_QUESTION, body=LEGEND))
+    fx.clock.now += 5 * DAY
+    view = fx.client.get("/api/desk").json()
+    assert [(s["id"], [p["id"] for p in s["papers"]]) for s in view["sections"]][-1] == ("low_priority", [STATUS_PAPER_ID])
+    paper = fx.papers()[STATUS_PAPER_ID]
+    assert (paper["minimised"], paper["flag"], paper["priority_label"]) == (True, None, "Low priority")
+    assert (paper["mute_groups"], paper["can_put_away"]) == ([], True)
+    assert view["tab_title"] == "Desk"
+    refused = fx.client.post("/api/papers/mute", json={"paper_id": STATUS_PAPER_ID, "duration": "1h"})
+    assert refused.status_code == 409  # it has no mute controls: put it away instead
+
+
+def test_a_priority_that_desk_does_not_know_is_rejected_with_what_to_fix(fx: Fixture) -> None:
+    reply = fx.put(doc("state: done\npriority: high"))
+    assert reply.status_code == 422
+    assert "priority: 'high' isn't a priority desk knows; it's `low` or `normal`" in reply.json()["error"]
+    assert fx.papers() == {}
+
+
+def test_a_low_priority_update_stays_as_peter_left_it_when_its_agent_asks_for_something_else(fx: Fixture) -> None:
+    fx.put(doc(f"state: working\n{LOW}"))
+    fx.put(doc(LOW_QUESTION))
+    assert standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID) == ("on the desk", True)  # still one line
+    expanded = act(fx, "minimise", STATUS_PAPER_ID, minimised=False)
+    fx.put(doc(f"state: failed\n{LOW}"))
+    view = fx.client.get("/api/desk").json()
+    assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)  # and open once he has opened it
+    assert section_of(fx) == "low_priority"
+    # What he did to it is still his to undo.
+    assert view["undo"] == expanded["undo"]
+    assert standing(undo(fx), STATUS_PAPER_ID) == ("on the desk", True)
+    assert standing(redo(fx), STATUS_PAPER_ID) == ("on the desk", False)
+
+
+def test_changing_the_priority_is_a_change_of_what_the_update_says(fx: Fixture) -> None:
+    fx.put(doc(f"state: done\n{LOW}"))
+    fx.clock.now += 60
+    look(fx)
+    act(fx, "put-away", STATUS_PAPER_ID)
+    fx.clock.now += 60
+    fx.put(doc(f"state: done\n{LOW}"))  # the same again: it stays away
+    assert fx.papers() == {}
+    fx.put(doc("state: done"))
+    # It's back, in the section its state gives it and open, with a new revision that's marked as changed.
+    paper = fx.papers()[STATUS_PAPER_ID]
+    assert (paper["section"], paper["minimised"], paper["priority_label"]) == ("agents", False, "")
+    assert (paper["revision"]["label"], paper["changed_since_look"]) == ("r3", True)
+    # The revision from when it was low priority still says so.
+    assert at_revision(fx, STATUS_PAPER_ID, 1).json()["priority_label"] == "Low priority"
+
+
+def test_an_update_that_goes_from_low_to_normal_counts_how_long_it_has_asked_from_then(fx: Fixture) -> None:
+    fx.put(doc(LOW_QUESTION))
+    fx.clock.now += 3 * DAY
+    assert (section_of(fx), fx.papers()[STATUS_PAPER_ID]["flag"]) == ("low_priority", None)
+    fx.put(doc(NEEDS_AN_ANSWER))  # the same question, no longer low priority
+    paper = fx.papers()[STATUS_PAPER_ID]
+    assert (paper["section"], paper["flag"], paper["minimised"]) == ("needs_me", None, False)
+    assert paper["volatile"]["freshness"] == "asked 0s ago"
+    assert [group["default_option_id"] for group in paper["mute_groups"]] == ["1h", "1d"]
+    fx.clock.now += DAY + HOUR
+    assert fx.papers()[STATUS_PAPER_ID]["flag"] == {"level": "important", "label": "IMPORTANT"}
+
+
+def test_an_update_that_goes_from_normal_to_low_leaves_needs_me_and_its_mute_ends(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER))
+    fx.clock.now += 2 * DAY + HOUR
+    assert fx.papers()[STATUS_PAPER_ID]["flag"]["level"] == "urgent"
+    act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    fx.put(doc(LOW_QUESTION))
+    view = fx.client.get("/api/desk").json()
+    assert standing(view, STATUS_PAPER_ID) == ("on the desk", True)
+    assert (section_of(fx), fx.papers()[STATUS_PAPER_ID]["flag"], view["tab_title"]) == ("low_priority", None, "Desk")
+    assert (view["undo"], view["redo"]) == (None, None)  # the mute was for the paper as it was
+
+
+def test_a_choice_on_a_low_priority_update_is_delivered(fx: Fixture) -> None:
+    fx.put(doc(f"{OFFERS_CHOICES}{LOW}"), **FROM_PANE)
+    assert desk_choice(fx)["can_choose"] is True
+    assert choose(fx, "Merge now").status_code == 200
+    assert fx.delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+    assert chosen_labels(fx) == ["Merge now"]
+    assert standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID) == ("on the desk", True)  # still one line

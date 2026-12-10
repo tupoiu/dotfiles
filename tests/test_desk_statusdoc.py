@@ -54,6 +54,17 @@ def test_states() -> None:
     assert parse(doc("state: done"), {}, {}).state == Done()
 
 
+@pytest.mark.parametrize("state", ["working", "needs_input\nneeds: {kind: auth, what: Log in}", "waiting", "done", "failed"])
+def test_an_update_of_any_state_can_be_low_priority(state: str) -> None:
+    assert parse(doc(f"state: {state}\npriority: low"), {}, {}).priority == "low"
+
+
+def test_priority_is_normal_when_the_document_says_so_or_leaves_it_out() -> None:
+    assert parse(doc("state: done\npriority: normal"), {}, {}).priority == "normal"
+    assert parse(doc("state: done"), {}, {}).priority == "normal"
+    assert parse(doc("state: done\npriority: normal"), {}, {}) == parse(doc("state: done"), {}, {})
+
+
 @pytest.mark.parametrize(
     ("markdown", "message"),
     [
@@ -64,6 +75,8 @@ def test_states() -> None:
         (doc("state: working\nneeds: {kind: auth, what: Log in}"), "only goes with `state: needs_input`"),
         (doc("state: working\nwaiting_on: Jon"), "only goes with `state: waiting`"),
         (doc("state: working\nsurprise: 1"), "surprise isn't a key desk knows"),
+        (doc("state: working\npriority: high"), "priority: 'high' isn't a priority desk knows; it's `low` or `normal`"),
+        (doc("state: working\npriority:"), "priority: None isn't a priority desk knows"),
         (doc("state: working", "No headline here\n"), "must be the headline"),
         (doc("state: working", "# Headline\n\n{{chart}}\n"), "{{chart}} isn't a key"),
         (doc("state: working\nhtml: {chart: chart.html}"), "didn't include the file for chart"),

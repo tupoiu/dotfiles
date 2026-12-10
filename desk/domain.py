@@ -50,6 +50,10 @@ class Failed:
 
 AgentState = Working | NeedsInput | Waiting | Done | Failed
 
+# What an agent says of how soon Peter should look at its status update. "low": whenever he has
+# time. It's about the paper, not the agent's state: an update of any state can be low priority.
+Priority = Literal["normal", "low"]
+
 
 @dataclass(frozen=True)
 class Todo:
@@ -105,6 +109,7 @@ class StatusContent:
     blocks: tuple[Block, ...]
     links: tuple[Link, ...]
     choices: tuple[Choice, ...] = ()  # its desk choice; empty when it offers none
+    priority: Priority = "normal"
 
 
 # --- what became of a choice Peter pressed -------------------------------------

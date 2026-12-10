@@ -74,6 +74,8 @@ type Paper = {
   // Missing when the server is older than looks.
   changed_since_look?: boolean;
   volatile: Volatile;
+  // What a low-priority status update says of its priority ("": it isn't one). Missing when the server is older than priorities.
+  priority_label?: string;
   fingerprint: string;
 };
 type OffDeskPaper = { id: string; title: string; label: string };
@@ -100,6 +102,8 @@ const KIND_ICON: Record<Paper["kind"], string> = { pr: "pr-icon", status: "statu
 const NOTES_SECTION_ID = "my_notes";
 // The section that holds the papers that wait for Peter.
 const NEEDS_ME_SECTION_ID = "needs_me";
+// The section that holds the low-priority status updates, across the bottom of the desk.
+const LOW_PRIORITY_SECTION_ID = "low_priority";
 
 // The desk as the page shows it: what the server answered at Peter's last look (see look()), with
 // what he has done on this page since. null: nothing is drawn yet.
@@ -689,6 +693,8 @@ function buildPaper(paper: Paper): HTMLElement {
     );
   }
   if (paper.flag) summary.append(el("span", `priority ${paper.flag.level}`, paper.flag.label));
+  // In the flag's place, which a low-priority paper never has.
+  if (paper.priority_label) summary.append(el("span", "priority low", paper.priority_label));
   summary.append(control);
 
   const body = el("div", "paper-body");
@@ -817,8 +823,14 @@ function setChildren(parent: HTMLElement, nodes: Node[]): void {
 function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
   const existing = surface.querySelector<HTMLElement>(`:scope > [data-section="${section.id}"]`);
   if (existing) return existing;
-  // The agents' section is the wide one, drawn as a desk blotter. Notes go across the top of the desk.
-  const look = section.id === "agents" ? "blotter" : section.id === NOTES_SECTION_ID ? "inlay notes-area" : "inlay";
+  // The agents' section is the wide one, drawn as a desk blotter. Notes go across the top of the desk,
+  // and the low-priority status updates across the bottom.
+  const lookBySectionId: Record<string, string> = {
+    agents: "blotter",
+    [NOTES_SECTION_ID]: "inlay notes-area",
+    [LOW_PRIORITY_SECTION_ID]: "inlay low-priority-area",
+  };
+  const look = lookBySectionId[section.id] ?? "inlay";
   const area = el("section", `area ${look}`);
   area.dataset.section = section.id;
   const title = el("h2", "area-title", section.title);

@@ -82,6 +82,13 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     Choosing isn't an action: it can't be undone.
   - **Important** and **urgent** are the two flag levels. "Stale" is only for
     a working agent that hasn't posted in time.
+  - A status update's **priority** is what its agent says of how soon Peter
+    should look at it: **low priority** (`priority: low`: whenever he has
+    time) or **normal**. It's part of the update's content, and it isn't a
+    flag: a low-priority update is never flagged. Its **priority label** is
+    the small "Low priority" on its paper. (`.priority` in the page is older
+    than this: it's the flag's element, and the priority label is drawn in
+    its place as `.priority.low`.)
 - **Write each word in full** (`revision`, not `rev`), except known terms and
   unit symbols (`pr`, `html`, `ms`).
 - **Don't repeat the object's name in its property**: `paper.title`, not

@@ -47,7 +47,7 @@ from .domain import (
     Working,
 )
 
-SectionId = Literal["my_notes", "needs_me", "reviews", "agents"]
+SectionId = Literal["my_notes", "needs_me", "reviews", "agents", "low_priority"]
 # Where a paper is: drawn on the desk, or listed under the heading as muted or put away.
 PaperPlace = Literal["on_desk", "muted", "put_away"]
 SECTIONS: tuple[tuple[SectionId, str], ...] = (
@@ -55,6 +55,7 @@ SECTIONS: tuple[tuple[SectionId, str], ...] = (
     ("needs_me", "Needs me"),
     ("reviews", "Reviews"),
     ("agents", "Agents at work"),
+    ("low_priority", "Low priority"),
 )
 
 # Every duration a paper can be muted for. Each is also the id of its option
@@ -244,6 +245,9 @@ class PaperView:
     # a different outline. Never true of a note, which he wrote himself.
     changed_since_look: bool
     volatile: Volatile
+    # What the paper of a low-priority status update says of its priority, in small: "Low priority".
+    # "": the revision shown isn't low priority.
+    priority_label: str = ""
     # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
@@ -372,6 +376,7 @@ def _status_paper(
     update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float, looked_at: float | None
 ) -> tuple[PaperView, float, tuple[float, ...]]:
     state = update.content.state
+    is_low_priority = update.content.priority == "low"
     posted_ago = now - update.posted_at
     in_state_for = now - update.state_since
     flag = None
@@ -384,7 +389,8 @@ def _status_paper(
             age = f"{_duration_short(posted_ago)} stale" if stale else f"{_duration_short(posted_ago)} ago"
             rank = (1, posted_ago)
         case NeedsInput():
-            flag = _flag(rules.status_needs_input, in_state_for)
+            # A low-priority update is never flagged, however long it has asked.
+            flag = None if is_low_priority else _flag(rules.status_needs_input, in_state_for)
             wait_note = f"Ignored {_duration_words(in_state_for)}" if flag else ""
             freshness, freshness_tone, age = f"asked {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (_flag_rank(flag), -in_state_for)
@@ -397,14 +403,23 @@ def _status_paper(
         case Failed():
             freshness, freshness_tone, age = f"failed {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (0, -in_state_for)
+    if is_low_priority:
+        # "Low priority" holds every state, and none of them waits on Peter. So there's one order
+        # for them all: the update that last said something new comes first.
+        section: SectionId = "low_priority"
+        rank = (now - update.changed_at,)
+    else:
+        section = "needs_me" if isinstance(state, NeedsInput | Failed) else "agents"
     urgent = flag is not None and flag.level == "urgent"
     paper = _status_view(
         update,
-        section="needs_me" if isinstance(state, NeedsInput | Failed) else "agents",
+        section=section,
         flag=flag,
-        minimised=_minimised(prefs, default=False, urgent=urgent),
+        # A low-priority update is one line until Peter opens it.
+        minimised=_minimised(prefs, default=is_low_priority, urgent=urgent),
         can_minimise=not urgent,
-        mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) else (),
+        # Muting is for a paper that would otherwise be flagged, which a low-priority one never is.
+        mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) and not is_low_priority else (),
         can_put_away=True,
         desk_choice=_desk_choice(update),
         volatile=Volatile(
@@ -525,6 +540,7 @@ def _status_view(
         revision=revision,
         changed_since_look=changed_since_look,
         volatile=volatile,
+        priority_label="Low priority" if content.priority == "low" else "",
     )
 
 
