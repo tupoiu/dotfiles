@@ -381,3 +381,6 @@ Format - one entry per session, newest first:
   that way during this session and looked like a bug in the new code.
   **Improve:** `poe diffweb-dev` could print a line when it restarts, or the
   screenshot script could fail fast on a connect timeout instead of waiting.
+- `shot.ts` with `--wait`, `--click` and `--selector` on a PR page (rendering
+  its description as markdown) - one command, worked first time, and the
+  element shot was exactly what needed checking. No change wanted.

@@ -749,4 +749,18 @@ tr.dw-target > td { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--acce
 .viewbar label[hidden] { display: none; }
 .pr-desc { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
 .pr-desc summary { cursor: pointer; color: var(--dim); }
-.pr-desc-body { margin: 8px 0 0; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pr-desc-body { margin: 8px 0 0; max-width: 80ch; overflow-wrap: anywhere; line-height: 1.5; }
+.pr-desc-body > :first-child { margin-top: 0; }
+.pr-desc-body > :last-child { margin-bottom: 0; }
+.pr-desc-body h1, .pr-desc-body h2, .pr-desc-body h3 { font-size: 1.05em; margin: 1em 0 0.4em; }
+.pr-desc-body p, .pr-desc-body ul, .pr-desc-body ol, .pr-desc-body pre, .pr-desc-body blockquote, .pr-desc-body table { margin: 0.5em 0; }
+.pr-desc-body ul, .pr-desc-body ol { padding-left: 1.6em; }
+.pr-desc-body code { font-family: ui-monospace, monospace; font-size: 0.9em; background: var(--panel); padding: 0 3px; border-radius: 3px; }
+.pr-desc-body pre { background: var(--panel); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
+.pr-desc-body pre code { background: none; padding: 0; }
+.pr-desc-body blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--dim); }
+.pr-desc-body table { border-collapse: collapse; }
+.pr-desc-body th, .pr-desc-body td { border: 1px solid var(--line); padding: 3px 8px; }
+.pr-desc-body img { max-width: 100%; }
+.pr-desc-body details { margin: 0.5em 0; }
+.pr-desc-body input[type="checkbox"] { margin: 0 4px 0 0; vertical-align: -1px; }

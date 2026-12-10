@@ -9,6 +9,7 @@
 
 import { age, age2, ago } from "./age.ts";
 import { esc } from "./diff/render.ts";
+import { markdownHtml } from "./markdown.ts";
 
 // --- what the server sends --------------------------------------------------
 
@@ -187,7 +188,7 @@ export function initPr(host: PrHost): PrPage {
     drawHeadNote();
     const desc = byId("pr-desc");
     desc.hidden = !pr.body.trim();
-    byId("pr-desc-body").textContent = pr.body.replace(/\r\n/g, "\n").trim();
+    byId("pr-desc-body").innerHTML = markdownHtml(pr.body);
   }
 
   function drawHeadNote(): void {
