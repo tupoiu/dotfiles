@@ -39,6 +39,7 @@ The smallest desk that's useful every day.
 
   It takes 24 words to say that nothing is needed and that the agent will merge on approval.
 - Written on 9 December 2026. Nothing in the CLI enforces them.
+- So that agents don't have to ask how to post: a `desk-post` skill, at `~/.claude/skills/desk-post/SKILL.md` (outside this repo), written on 10 December 2026 after three sessions asked. It gives a plain example and points at the README.
 - They say to make clear what has been dealt with and what hasn't, with a checklist and with "Fixed:", "Not done:" and "Needs you:" at the start of an item. Not built: colour-coding the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
 
 ## Seeing a paper bigger
