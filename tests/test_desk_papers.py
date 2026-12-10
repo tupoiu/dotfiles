@@ -11,6 +11,7 @@ from desk.domain import (
     ActionLog,
     AgentNotWaiting,
     AgentState,
+    AnotherSession,
     Choice,
     ChoiceAttempt,
     ChoiceOutcome,
@@ -21,6 +22,7 @@ from desk.domain import (
     NeedsInput,
     NeedsKind,
     NotConfirmed,
+    NotEntered,
     Note,
     NoteContent,
     PaneClosed,
@@ -526,11 +528,17 @@ def offering(
     pane_id: str | None = "w7:pF",
     attempt: ChoiceAttempt | None = None,
     revision: int = 1,
+    agent_session_id: str | None = "session-1",
 ) -> StatusUpdate:
     """A status update that needs an answer and offers `choices`, with Peter's last press of one, if any."""
     update = status(NeedsInput(NeedsKind.QUESTION, "Merge now?"))
     return replace(
-        update, content=replace(update.content, choices=choices), pane_id=pane_id, choice_attempt=attempt, revision=revision
+        update,
+        content=replace(update.content, choices=choices),
+        pane_id=pane_id,
+        agent_session_id=agent_session_id,
+        choice_attempt=attempt,
+        revision=revision,
     )
 
 
@@ -550,8 +558,14 @@ def test_a_status_update_offers_its_choices_with_the_line_each_one_types() -> No
     assert paper.desk_choice == DeskChoiceView(
         caption="Send able-crane one of these",
         choices=(
-            ChoiceView(label="Merge now", delivery_line=MERGE_NOW_LINE, is_chosen=False),
-            ChoiceView(label="Something else", delivery_line=SOMETHING_ELSE_LINE, is_chosen=False),
+            ChoiceView(label="Merge now", delivery_line=MERGE_NOW_LINE, send_text="", is_chosen=False),
+            ChoiceView(
+                label="Something else",
+                delivery_line=SOMETHING_ELSE_LINE,
+                # What the agent asked to have sent with the choice, for the paper to show under the buttons.
+                send_text="Stop and wait; Peter will come to your pane.",
+                is_chosen=False,
+            ),
         ),
         can_choose=True,
         problem="",
@@ -559,7 +573,9 @@ def test_a_status_update_offers_its_choices_with_the_line_each_one_types() -> No
     assert paper.volatile.choice_outcome_label == ""
     # Choices go with any state, and don't move the paper.
     working = status(Working())
-    working = replace(working, content=replace(working.content, choices=CHOICES), pane_id="w7:pF")
+    working = replace(
+        working, content=replace(working.content, choices=CHOICES), pane_id="w7:pF", agent_session_id="session-1"
+    )
     assert only(statuses=[working]).desk_choice == paper.desk_choice
     assert only(statuses=[working]).section == "agents"
 
@@ -570,6 +586,26 @@ def test_choices_posted_outside_herdr_cannot_be_pressed_and_the_paper_says_why()
     assert [choice.label for choice in desk_choice.choices] == ["Merge now", "Something else"]
     assert desk_choice.can_choose is False
     assert desk_choice.problem == "able-crane posted this outside herdr, so there's no pane to deliver a choice to."
+
+
+def test_choices_posted_without_the_agents_session_cannot_be_pressed_and_the_paper_says_why() -> None:
+    # A status update from before desk kept the session, or one whose `desk post` couldn't ask herdr for it.
+    desk_choice = only(statuses=[offering(agent_session_id=None)]).desk_choice
+    assert desk_choice is not None
+    assert [choice.label for choice in desk_choice.choices] == ["Merge now", "Something else"]
+    assert desk_choice.can_choose is False
+    assert desk_choice.problem == (
+        "desk doesn't know which session of able-crane posted this, "
+        "so it can't tell whether that session is the one in the pane now."
+    )
+
+
+def test_the_text_a_choice_sends_is_shown_as_it_is_typed() -> None:
+    choices = (Choice("Go on", send_text="Do it\tnow \x1b[2J please\n"),)
+    desk_choice = only(statuses=[offering(choices=choices)]).desk_choice
+    assert desk_choice is not None
+    assert desk_choice.choices[0].send_text == "Do it now [2J please"
+    assert desk_choice.choices[0].delivery_line.endswith(". Do it now [2J please")
 
 
 def test_a_delivered_choice_is_marked_and_no_other_can_be_pressed() -> None:
@@ -599,12 +635,14 @@ def test_a_delivered_choice_is_marked_and_no_other_can_be_pressed() -> None:
             AgentNotWaiting("unknown"),
             "Not delivered: herdr can't see able-crane waiting for input in its pane. It may have exited.",
         ),
-        (PaneClosed(), "Not delivered: able-crane's pane is closed."),
-        (DeliveryFailed("herdr didn't answer within 2 seconds"), "Not delivered: herdr didn't answer within 2 seconds."),
         (
-            NotConfirmed(),
-            "Typed into able-crane's pane, but able-crane hasn't started on it. Look at its pane before you choose again.",
+            # Only with a config that doesn't deliver to an agent herdr reports as idle.
+            AgentNotWaiting("idle"),
+            "Not delivered: herdr reports able-crane as idle, and this desk's config doesn't deliver to an agent in that status.",
         ),
+        (PaneClosed(), "Not delivered: able-crane's pane is closed."),
+        (AnotherSession(), "Not delivered: another session is in able-crane's pane now."),
+        (DeliveryFailed("herdr didn't answer within 2 seconds"), "Not delivered: herdr didn't answer within 2 seconds."),
         (
             Superseded(),
             'Not delivered: able-crane posted again after it offered "Merge now". These are its choices now.',
@@ -616,6 +654,30 @@ def test_a_choice_that_was_not_delivered_says_why_and_can_be_pressed_again(outco
     assert paper.desk_choice is not None
     assert paper.desk_choice.problem == problem
     assert paper.desk_choice.can_choose is True
+    assert not any(choice.is_chosen for choice in paper.desk_choice.choices)
+    assert paper.volatile.choice_outcome_label == 'Tried "Merge now" 12s ago'
+
+
+@pytest.mark.parametrize(
+    ("outcome", "problem"),
+    [
+        (
+            NotConfirmed(),
+            "Typed into able-crane's pane, but desk couldn't confirm able-crane started on it. Look at its pane.",
+        ),
+        (
+            NotEntered("the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
+            "Not entered: the line was typed into the pane, but Enter wasn't pressed (herdr said: no). "
+            "Look at able-crane's pane.",
+        ),
+    ],
+)
+def test_once_the_line_is_typed_no_choice_can_be_pressed_on_that_revision_again(outcome: ChoiceOutcome, problem: str) -> None:
+    paper = only(statuses=[offering(attempt=pressed(outcome))])
+    assert paper.desk_choice is not None
+    assert paper.desk_choice.problem == problem
+    # A second press would type the whole line into the pane again.
+    assert paper.desk_choice.can_choose is False
     assert not any(choice.is_chosen for choice in paper.desk_choice.choices)
     assert paper.volatile.choice_outcome_label == 'Tried "Merge now" 12s ago'
 

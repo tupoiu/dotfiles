@@ -259,7 +259,7 @@ def _split_body(body: str) -> tuple[str, str, list[tuple[str, bool]], list[tuple
         raise StatusDocError("the headline is empty")
     if len(headline) > MAX_HEADLINE_CHARS:
         raise StatusDocError(
-            f"the headline is {len(headline)} characters; keep it under {MAX_HEADLINE_CHARS} and put the rest in the lead"
+            f"the headline is {len(headline)} characters; keep it to {MAX_HEADLINE_CHARS} and put the rest in the lead"
         )
 
     lead: list[str] = []

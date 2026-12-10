@@ -108,18 +108,23 @@ class StatusContent:
 
 
 # --- what became of a choice Peter pressed -------------------------------------
+#
+# Each outcome says whether the choice's line was typed into the agent's pane. After one that
+# says it was, or may have been, no choice is typed for that revision again (`LineTyped`).
 
 
 @dataclass(frozen=True)
 class Delivered:
-    """The choice was typed into the agent's pane and entered."""
+    """The line was typed into the agent's pane and entered, and herdr saw the agent start on it."""
 
 
 @dataclass(frozen=True)
 class AgentNotWaiting:
-    """Nothing was typed: herdr didn't report the pane's agent as waiting for input."""
+    """Nothing was typed: herdr reported a status for the pane's agent that desk doesn't deliver to."""
 
-    agent_status: str  # what herdr reported: "working", "blocked", "unknown"
+    # What herdr reported. With the default config that's "working", "blocked" or "unknown";
+    # a config that doesn't deliver to "idle" or "done" can be refused with those too.
+    agent_status: str
 
 
 @dataclass(frozen=True)
@@ -128,15 +133,27 @@ class PaneClosed:
 
 
 @dataclass(frozen=True)
+class AnotherSession:
+    """Nothing was typed: herdr reports another agent session in the pane than the one that posted."""
+
+
+@dataclass(frozen=True)
 class DeliveryFailed:
-    """Nothing was entered: herdr couldn't be asked, or it failed."""
+    """Nothing was typed: herdr couldn't be asked, or it failed, before the line was typed."""
 
     reason: str  # for Peter, to follow "Not delivered: "; no full stop
 
 
 @dataclass(frozen=True)
+class NotEntered:
+    """The line was typed into the pane, or may have been, and Enter wasn't pressed."""
+
+    reason: str  # for Peter: what's known of the line, and what went wrong; no full stop
+
+
+@dataclass(frozen=True)
 class NotConfirmed:
-    """The choice was typed and Enter was pressed, but the agent wasn't seen to start on it."""
+    """The line was typed and Enter was pressed, but desk couldn't confirm that the agent started on it."""
 
 
 @dataclass(frozen=True)
@@ -144,13 +161,16 @@ class Superseded:
     """Nothing was typed: the agent had posted a later revision than the one Peter chose on."""
 
 
-DeliveryOutcome = Delivered | AgentNotWaiting | PaneClosed | DeliveryFailed | NotConfirmed
+DeliveryOutcome = Delivered | AgentNotWaiting | PaneClosed | AnotherSession | DeliveryFailed | NotEntered | NotConfirmed
 ChoiceOutcome = DeliveryOutcome | Superseded
+# The outcomes after which the line is in the agent's pane, or may be.
+LineTyped = Delivered | NotEntered | NotConfirmed
 
 
 @dataclass(frozen=True)
 class ChoiceAttempt:
-    """Peter's latest press of a choice on one revision of a status update, and what became of it."""
+    """Peter's latest press of a choice that's kept with one revision of a status update, and what
+    became of it. A press of an earlier revision's choice is kept with the latest revision, as `Superseded`."""
 
     label: str  # the choice he pressed
     attempted_at: float
@@ -175,6 +195,9 @@ class StatusUpdate:
     # The herdr pane it was posted from, where a choice is delivered. None: it wasn't posted
     # from one. Like `tab_name`, it's not part of `content`.
     pane_id: str | None = None
+    # herdr's id for the agent session that posted it, so that a choice is only typed while that
+    # session is still the one in the pane. None: not known, so no choice is delivered.
+    agent_session_id: str | None = None
     # None: Peter hasn't pressed a choice on this revision.
     choice_attempt: ChoiceAttempt | None = None
 

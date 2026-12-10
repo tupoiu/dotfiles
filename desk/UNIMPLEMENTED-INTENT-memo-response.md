@@ -17,8 +17,8 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > Desk is a tool for showing status, it doesn't need to manage pushing agents. Maybe we'll need to add a line "Putting a status update on my desk isn't the same as being done, if there's stuff you can do, let me give you a kick with a desk choice" <- a desk choice is a HTML that let's me feed back to agents.
 
 - desk shows status. It doesn't start, pause or queue agents. Codex's "Pause new starts" switch is out.
-- The quoted line belongs in the guidelines for agents (the "Guidelines for writing status updates" item in the roadmap).
-- "Desk choice" is now a term: HTML in a status update that lets Peter send something back to the agent that posted it.
+- The quoted line belongs in the guidelines for agents (the "Guidelines for writing status updates" item in the roadmap). It's in them now: "What to write" in the [README](README.md).
+- "Desk choice" is now a term: a small menu on a status update that lets Peter send something back to the agent that posted it. He described it as HTML. It's built as a list of choices that the agent names and desk draws.
 
 ## To build
 
@@ -30,16 +30,16 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 
 - An agent can put a small menu in its status update. Choosing an item sends that choice back to the agent.
 - A paper is not a chat. A desk choice is a choice from what the agent offered, not a thread of messages.
-- Constraint: agent HTML is cleaned before it's shown, and forms and scripts are removed today. A desk choice needs a form the cleaner allows and desk itself draws, not agent-written script.
-- Open (Peter): which route carries the choice back to the agent: herdr, ACP, or Claude Code?
+- Constraint: agent HTML is cleaned before it's shown, and forms and scripts are removed. So a desk choice isn't HTML that the agent writes: the agent names its choices, and desk itself draws the buttons.
+- The route that carries the choice back to the agent is herdr. Peter hadn't confirmed herdr when it was built: the last he said was that he was heavily considering it (his words are under "Answers to Claude's questions").
 - The roadmap's "respond inline like plannotator" item (select text, write a reply) is free text going to the agent. Answered below: that's fine as long as the paper stays dense.
-- Built on 9 December 2026, with herdr as the route, behind one delivery function (`delivery.py`) so that the route can change. The agent declares its choices in the status document's frontmatter and desk draws the menu. A choice is typed into the agent's pane only while herdr reports the agent as waiting for input, and it's one choice for each revision. See "Desk choices" in the [README](README.md).
+- Built on 9 December 2026, with herdr as the route, behind one delivery function (`delivery.py`) so that the route can change. The agent declares its choices in the status document's frontmatter and desk draws the menu. A choice is typed into the agent's pane only while herdr reports that the pane still holds the agent session that posted and that the agent is waiting for input (idle or done), and it's one choice for each revision. See "Desk choices" in the [README](README.md).
 
 ### 2. Papers are an append-only log, with their revisions on show
 
 > Papers should be an append only log (but we shouldn't worry about old papers needing to stay working), and the bottom left and bottom left of the paper should have a revision e.g. "r2" for the 2nd revision which when you click it opens a dropdown to see the prev revisions (with titles shown in the dropdown), plus a little button right above that to let you go back one revision if you're on the latest revision. Old status updates should have a dithered background to show they aren't latest.
 
-- Every post is kept and never rewritten. (The prototype already stores every revision; it only shows the latest.)
+- Every post is kept and never rewritten. (The prototype stored every revision before this was built.)
 - The paper shows its revision, such as "r2". Clicking it opens a dropdown of the earlier revisions, each with its title.
 - Right above that, a small button goes back one revision when the latest is showing.
 - A revision that isn't the latest has a dithered background.
@@ -53,9 +53,8 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 
 - A new post doesn't change a paper under him. The page holds what it's showing until he asks.
 - One button, fixed in the bottom right of the page whatever the scroll position, brings the desk up to the latest state.
-- Today the page redraws a paper as soon as its agent posts, so this replaces that behaviour.
-- The zoom control already sits in the bottom right, so the two need arranging together.
-- Open (Peter): does the button update every paper at once, or only the ones that changed? Should it say how many have changed?
+- Before this was built, the page redrew a paper as soon as its agent posted. This replaced that.
+- The zoom control already sat in the bottom right, so the two are arranged together.
 - Built on 9 December 2026. The button updates the whole desk at once, and says how many papers that would change and how many of them need him. What he does to a paper himself is drawn at once, on that paper only. See "Papers stay still" in the [README](README.md).
 
 ### 4. A new status update looks for a matching dossier
@@ -86,7 +85,6 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > Since you last looked seems nice, perhaps just a different outline for the status update? like different colour maybe?
 
 - A status update that changed since Peter last looked gets a different outline, perhaps a different colour.
-- Open (Claude to propose): what "looked" means (the tab was visible, or he opened that paper) and when the mark clears.
 - Built on 9 December 2026, with Claude's proposal as the definition. A look is the page showing him a state: it loads, or he presses the update button. A paper that changed since the look before his last one is outlined until his next look. See "Since you last looked" in the [README](README.md).
 
 ### 8. One paper Peter writes himself
@@ -117,7 +115,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > include herdr tab names as part of the by "bold-crane" bit of the updates. We may want to decouple this later but I'm not worried too much abt it now.
 
 - Wherever a status update says which agent posted it, it also names the herdr tab the agent posted from.
-- Being built now, alongside this document.
+- Built on 9 December 2026. See "Agent's name" in the [README](README.md).
 
 ## Not doing
 
@@ -168,28 +166,25 @@ Peter's answers to the first four open questions, 9 December 2026, in his words.
 
   > Is ACP really easy? does claude code host ACP
 
-  Not decided. What Claude found, from the Claude Code and ACP docs on 9 December 2026:
+  Peter hadn't decided when desk choices were built. What Claude found, from the Claude Code and ACP docs on 9 December 2026:
 
   - **ACP doesn't fit.** The Claude Code CLI has no documented ACP mode; ACP reaches it through Zed's adapter. An ACP client starts the agent as its own subprocess and owns the session, so it can't attach to a session already running in a herdr pane.
   - **herdr** can type into a pane (`herdr pane send-text`), for any agent. Each agent session has `$HERDR_PANE_ID`, so `desk post` can record the pane the way it records the tab. What's typed counts as Peter's own input.
   - **Claude Code's session inbox socket** is the documented way into a running Claude session. Each session has `$CLAUDE_CODE_MESSAGING_SOCKET` and `$CLAUDE_CODE_MESSAGING_TOKEN`. A message sent this way arrives as a message from another session, never as Peter's consent, and a session that bypasses permission prompts holds it for approval. The docs show the authentication line but not the format of the message after it, so that needs testing first. The token is a credential desk would have to keep.
   - Channels must be chosen when a session is launched, Remote Control is for claude.ai, and resuming an open session from another process can lose messages.
 
-  Claude's proposal: use herdr for the trial week, behind one "deliver this to the agent" function in the backend, so the inbox socket can replace it later without touching the rest. Waiting for Peter's decision.
+  Claude's proposal: use herdr for the trial week, behind one "deliver this to the agent" function in the backend, so the inbox socket can replace it later without touching the rest. That's what was built (`delivery.py`).
 
   Peter's reply, after hearing that Claude sessions see each other through built-in tools and an inbox socket, not ACP:
 
   > I'm heavily considering herdr as the communication layer for this
 
-  Leaning towards herdr; not yet decided. Two things to design for if so: deliver only when herdr reports the agent as idle, and accept that a desk choice on a paper whose pane has closed has nowhere to go.
+  That's the last he said on it. He was leaning towards herdr and hadn't confirmed it when desk choices were built with herdr, on 9 December 2026. Two things the design allows for: a choice is delivered only while herdr reports the agent as idle or done, and a desk choice on a paper whose pane has closed has nowhere to go, which the paper says.
 
 ## Open questions, in one place
 
 | Question | Who answers |
 | --- | --- |
-| Which route carries a desk choice back to the agent: herdr, ACP or Claude Code? | Claude to propose, after checking what Claude Code supports (built as: herdr, behind one delivery function) |
-| Does the update button refresh everything, and does it show a count? | Peter (built as: everything, with a count) |
 | What makes a status update match a dossier, and does it join by itself? | Peter |
 | Where do his own PRs go? | Peter (thinking about it) |
-| What counts as "looked", and when does the outline clear? | Claude proposed and built: loading the page or pressing the update button; at the next look |
 | Slack: attach to existing papers, agent-selected new papers, or both? | Peter |

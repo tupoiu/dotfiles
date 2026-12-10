@@ -9,13 +9,13 @@ Two rules apply to every stage:
 - The backend and frontend are split cleanly, and the backend holds as much of the business logic as it can.
 - Status updates are brunty: the brunt of the message comes first, and less relevant detail is hidden in collapsible blocks.
 
-- A status update is never more than 2 minutes out of date, apart from in exceptional circumstances. Papers are reactive: they change on the desk as the work changes.
+- A status update is never more than 2 minutes out of date, apart from in exceptional circumstances. The desk always has the latest state, and the page shows it when Peter asks: papers stay still while he reads, and the update button draws the desk as it is now.
 
-## Stage 0 - Choose the MVP layout (in progress)
+## Stage 0 - Choose the MVP layout (done)
 
 - Three mockups of the MVP are on a design canvas: https://claude.ai/artifact/HJJpdKyf2P8ZXbFAwWdnGF
 - Peter comments on the canvas, and each round of comments gets a new mockup.
-- Done when one layout is chosen.
+- Done when one layout is chosen. Peter chose mockup E, the tablets, and the prototype is built from it.
 
 ## Stage 1 - MVP
 
@@ -32,14 +32,14 @@ The smallest desk that's useful every day.
 
 ## Guidelines for writing status updates
 
-- Write guidelines for agents on what to put in a status update, and put them where agents will read them (the README's section for agents, or a skill).
+- Guidelines for agents on what to put in a status update, where agents will read them. They're written: "What to write" in the [README](README.md)'s section for agents.
 - The problem they fix: a status update can be long and say very little. An example from the first day, the lead of a `waiting` update:
 
   > You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked.
 
   It takes 24 words to say that nothing is needed and that the agent will merge on approval.
-- Written on 9 December 2026: "What to write" in the [README](README.md)'s section for agents. Nothing in the CLI enforces it.
-- The guidelines should also make it clear what has been dealt with and what hasn't. One idea: colour-code the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
+- Written on 9 December 2026. Nothing in the CLI enforces them.
+- They say to make clear what has been dealt with and what hasn't, with a checklist and with "Fixed:", "Not done:" and "Needs you:" at the start of an item. Not built: colour-coding the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
 
 ## Stage 2 - Moving papers, and dossiers
 
@@ -80,10 +80,10 @@ The smallest desk that's useful every day.
 Peter's response to the memo of ideas from Claude and Codex is recorded, in his words, in [UNIMPLEMENTED-INTENT-memo-response.md](UNIMPLEMENTED-INTENT-memo-response.md). What it adds to this roadmap:
 
 - **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in the [README](README.md).
-- **Desk choices.** HTML in a status update that lets Peter send a choice back to the agent, without the paper becoming a conversation. Built: see "Desk choices" in the [README](README.md).
-- **Papers as an append-only log.** Each paper shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. Built: see "Revisions" in the [README](README.md).
+- **Desk choices.** A status update lets Peter send a choice back to the agent, without the paper becoming a conversation. Built as a `choices` list in the status document's frontmatter, which desk draws as buttons; it isn't HTML that the agent writes. See "Desk choices" in the [README](README.md).
+- **Papers as an append-only log.** A status update or a note shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. A pull request has no revisions. Built: see "Revisions" in the [README](README.md).
 - **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state. Built: see "Papers stay still" in the [README](README.md).
-- **An action log for undo and redo**, before or with drag and drop.
+- **An action log for undo and redo**, before or with drag and drop. Built, before drag and drop, for the actions that exist: see "Undo and redo" in the [README](README.md).
 - **A new status update looks for a matching dossier** when it's first posted.
 - **A different place for Peter's own PRs**, above all the ones that need nothing from him.
 - **A more lenient staleness threshold**, in place of a heartbeat.
@@ -106,7 +106,7 @@ Asked after the round-2 canvas and the prior-art research (`reports/Agent status
   - `state`, `needs` and `links` are in the frontmatter.
   - `{{key}}` in the body is replaced by the HTML fragment or picture that the frontmatter's `html` or `attach` maps that key to. A key with no matching file is an error the CLI reports to the agent.
 - **How should agent HTML be cleaned?** Use a library and don't worry about it too much. It's a prototype, and it can be fixed once it's clear what's wanted.
-- **Should a mute end early when the paper changes?** Not answered yet.
+- **Should a mute end early when the paper changes?** Not answered by Peter. Built for status updates: a mute ends when the agent asks for something else or changes state. Still open for pull requests.
 - **Which mockup is the prototype built from?** E, the tablets. The dark bezel stays for now; it's easy to change later.
 - **Should there be a state for "waiting on someone who isn't Peter"?** Yes: `waiting`, with an optional note of who or what.
 - **Should the backend stamp each post with its arrival time?** Yes.
@@ -118,11 +118,13 @@ Asked after the round-2 canvas and the prior-art research (`reports/Agent status
 
 ## Open questions
 
-- Should a mute end early when the paper changes?
-
-- Where do PRs to review come from in the MVP: `gh` polling, or diffweb's existing PR data?
+- Should a mute on a pull request end early when the pull request changes? (A mute on a status update does: it ends when the agent asks for something else or changes state.)
 - Is a dossier one type of paperwork, or a container for paperwork?
-- Does the urgent PR go red, get a sticker and refuse to minimise all together (the roadmap assumes yes), or only one of these?
 - Does the surveillance process make its own status updates, or add to the agents' ones?
 - Where is the separate place for below-my-pay-grade status updates?
 - What are "Cooldown", "Warmup" and "Understanding: Code tour 1/2 done" in the dossier drawing: status update titles, tasks, or categories?
+
+Answered by what was built:
+
+- Where do PRs to review come from in the MVP? From GitHub, through diffweb's `gh` runner, polled every `github.refresh_seconds` (2 minutes by default).
+- Does the urgent PR go red, get a sticker and refuse to minimise all together? Yes, all three.

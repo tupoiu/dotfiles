@@ -15,12 +15,14 @@ from desk.domain import (
     Action,
     ActionLog,
     AgentNotWaiting,
+    AnotherSession,
     Choice,
     ChoiceAttempt,
     ChoiceOutcome,
     Delivered,
     DeliveryFailed,
     NotConfirmed,
+    NotEntered,
     Note,
     PaneClosed,
     PaperPrefs,
@@ -121,6 +123,8 @@ def test_a_database_from_before_migrations_is_migrated_and_keeps_its_rows(tmp_pa
     assert store.action_log() == ActionLog()
     # Migration 5: the status update it had offers no choices, has no pane and nothing was chosen on it.
     assert (update.content.choices, update.pane_id, update.choice_attempt) == ((), None, None)
+    # Migration 6: nor is the agent session that posted it known.
+    assert update.agent_session_id is None
 
     migrated = path.read_bytes()
     Store(path)
@@ -278,7 +282,12 @@ def test_prefs_and_the_action_log_are_saved_together_or_not_at_all(tmp_path: Pat
     assert store.action_log() == log
 
 
-def status_update(revision: int, pane_id: str | None = "w7:pF", choices: tuple[Choice, ...] = ()) -> StatusUpdate:
+def status_update(
+    revision: int,
+    pane_id: str | None = "w7:pF",
+    choices: tuple[Choice, ...] = (),
+    agent_session_id: str | None = "session-1",
+) -> StatusUpdate:
     content = StatusContent(
         key=StatusKey("able-crane", "fix-auth"), state=Working(), headline="Merge?", headline_html="Merge?",
         lead_html="", todos=(), blocks=(), links=(), choices=choices,
@@ -286,18 +295,21 @@ def status_update(revision: int, pane_id: str | None = "w7:pF", choices: tuple[C
     at = 100.0 * revision
     return StatusUpdate(
         content=content, tab_name="desk 1", revision=revision, posted_at=at, changed_at=at, state_since=at, pane_id=pane_id,
+        agent_session_id=agent_session_id,
     )
 
 
-def test_a_status_update_is_read_back_with_its_choices_and_the_pane_it_came_from(tmp_path: Path) -> None:
+def test_a_status_update_is_read_back_with_its_choices_and_the_pane_and_session_it_came_from(tmp_path: Path) -> None:
     store = Store(tmp_path / "desk.db")
     choices = (Choice("Merge now"), Choice("Something else", send_text="Stop and wait."))
-    store.save_status(status_update(1, pane_id="w7:pF", choices=choices), "# raw")
-    store.save_status(status_update(2, pane_id=None), "# raw")
+    store.save_status(status_update(1, pane_id="w7:pF", choices=choices, agent_session_id="session-1"), "# raw")
+    store.save_status(status_update(2, pane_id=None, agent_session_id=None), "# raw")
 
     first, second = store.status_revisions(StatusKey("able-crane", "fix-auth"))
-    assert (first.content.choices, first.pane_id, first.choice_attempt) == (choices, "w7:pF", None)
-    assert (second.content.choices, second.pane_id, second.choice_attempt) == ((), None, None)
+    assert (first.content.choices, first.pane_id, first.agent_session_id, first.choice_attempt) == (
+        choices, "w7:pF", "session-1", None,
+    )
+    assert (second.content.choices, second.pane_id, second.agent_session_id, second.choice_attempt) == ((), None, None, None)
     assert store.latest_statuses() == [second]
 
 
@@ -307,7 +319,9 @@ def test_a_status_update_is_read_back_with_its_choices_and_the_pane_it_came_from
         Delivered(),
         AgentNotWaiting(agent_status="working"),
         PaneClosed(),
+        AnotherSession(),
         DeliveryFailed(reason="herdr didn't answer within 2 seconds"),
+        NotEntered(reason="the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
         NotConfirmed(),
         Superseded(),
     ],

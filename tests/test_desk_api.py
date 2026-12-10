@@ -22,10 +22,12 @@ from desk.app import create_app
 from desk.domain import (
     ActionLog,
     AgentNotWaiting,
+    AnotherSession,
     Delivered,
     DeliveryFailed,
     DeliveryOutcome,
     NotConfirmed,
+    NotEntered,
     PaneClosed,
     PrefsChange,
     PullRequest,
@@ -68,9 +70,11 @@ class FakeDelivery:
     def __init__(self) -> None:
         self.outcome: DeliveryOutcome = Delivered()
         self.asked: list[tuple[str, str]] = []  # the pane id and the line of each delivery asked for
+        self.agent_session_ids: list[str] = []  # the agent session each of those was for
 
-    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
+    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
         self.asked.append((pane_id, line))
+        self.agent_session_ids.append(agent_session_id)
         return self.outcome
 
 
@@ -380,6 +384,10 @@ def no_tab_name() -> None:
     return None
 
 
+def no_agent_session() -> None:
+    return None
+
+
 def test_desk_post_sends_the_document_and_the_files_it_names(fx: Fixture, tmp_path: Path) -> None:
     (tmp_path / "timings.html").write_text("<table><tr><td>4 min</td></tr></table>")
     (tmp_path / "shot.png").write_bytes(PNG)
@@ -390,7 +398,7 @@ def test_desk_post_sends_the_document_and_the_files_it_names(fx: Fixture, tmp_pa
             "# Nightly is slower\n\n## Run times\n{{timings}}\n\n## Screenshot\n{{shot}}\n",
         )
     )
-    line = cli.post(status, "http://testserver", send_to(fx), no_tab_name, None)
+    line = cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, no_agent_session)
     assert line == "Posted able-crane/fix-auth (revision 1): http://testserver/#status:able-crane/fix-auth"
     blocks = fx.papers()["status:able-crane/fix-auth"]["blocks"]
     assert "<td>4 min</td>" in blocks[0]["html"]
@@ -400,13 +408,13 @@ def test_desk_post_sends_the_document_and_the_files_it_names(fx: Fixture, tmp_pa
 def test_desk_post_reports_problems_to_the_agent(fx: Fixture, tmp_path: Path) -> None:
     status = tmp_path / "status.md"
     with pytest.raises(cli.PostError, match="can't read"):
-        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None)
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, no_agent_session)
     status.write_text(doc("state: working\nhtml: {timings: missing.html}"))
     with pytest.raises(cli.PostError, match="missing.html"):
-        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None)
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, no_agent_session)
     status.write_text(doc("state: working", "# Headline\n\n{{chart}}\n"))
     with pytest.raises(cli.PostError, match="isn't a key"):
-        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None)
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, no_agent_session)
 
 
 def labels(fx: Fixture) -> tuple[str, str]:
@@ -417,7 +425,7 @@ def labels(fx: Fixture) -> tuple[str, str]:
 def test_desk_post_sends_the_herdr_tab_and_the_paper_names_it(fx: Fixture, tmp_path: Path) -> None:
     status = tmp_path / "status.md"
     status.write_text(doc())
-    cli.post(status, "http://testserver", send_to(fx), lambda: "desk 1", None)
+    cli.post(status, "http://testserver", send_to(fx), lambda: "desk 1", None, no_agent_session)
     assert labels(fx) == ("- able-crane · desk 1", "able-crane · desk 1")
 
 
@@ -439,7 +447,7 @@ def test_desk_post_goes_through_without_a_tab_name(fx: Fixture, tmp_path: Path, 
 
     status = tmp_path / "status.md"
     status.write_text(doc())
-    line = cli.post(status, "http://testserver", send, find_tab_name, None)
+    line = cli.post(status, "http://testserver", send, find_tab_name, None, no_agent_session)
     assert line.startswith("Posted able-crane/fix-auth (revision 1)")
     assert "tab_name" not in sent[0]
     assert labels(fx) == ("- able-crane", "able-crane")
@@ -528,6 +536,69 @@ def test_a_request_for_another_host_name_is_refused(fx: Fixture) -> None:
     assert fx.client.get("/api/desk", headers={"Host": "evil.example"}).status_code == 400
 
 
+# What a browser sends with a request that a page on another site makes.
+FROM_ANOTHER_SITE = [
+    {"Origin": "https://evil.example"},
+    {"Origin": "http://testserver:8788"},  # another port is another origin
+    {"Origin": "null"},  # a sandboxed page, or a redirect across origins
+    {"Sec-Fetch-Site": "cross-site"},
+    {"Sec-Fetch-Site": "same-site"},  # another port of this machine is the same site, and still another page
+    {"Origin": "http://testserver", "Sec-Fetch-Site": "cross-site"},
+]
+
+
+@pytest.mark.parametrize("headers", FROM_ANOTHER_SITE)
+def test_a_request_from_another_site_cannot_change_the_desk(fx: Fixture, headers: dict[str, str]) -> None:
+    paper_id = fx.write_note("# Today")
+    act(fx, "minimise", paper_id, minimised=True)
+    act(fx, "put-away", paper_id)
+    undo(fx)
+    look(fx)
+    fx.clock.now += 60
+    fx.put(doc())
+    before = fx.client.get("/api/desk").json()
+    assert (before["undo"]["label"], before["redo"]["label"]) == ("Undo: contract 'Today'", "Redo: put away 'Today'")
+
+    # The three that take no body, which another site's page could send as a plain form does, and two that take JSON.
+    for method, path, body in [
+        ("POST", "/api/undo", None),
+        ("POST", "/api/redo", None),
+        ("POST", "/api/look", None),
+        ("POST", "/api/papers/put-away", {"paper_id": paper_id}),
+        ("PUT", "/api/status/able-crane/fix-auth", {"markdown": doc("state: failed")}),
+        ("PUT", f"/api/notes/{paper_id.removeprefix('note:')}", {"text": "# Tomorrow"}),
+    ]:
+        refused = fx.client.request(method, path, json=body, headers=headers)
+        assert (refused.status_code, refused.json()) == (
+            403, {"error": "desk only takes changes from its own page, and this request came from another site"},
+        ), path
+    # Nothing was undone, redone, put away, posted or saved, and the look wasn't taken.
+    assert fx.client.get("/api/desk").json() == before
+    assert marked_in(before) == {paper_id: False, "status:able-crane/fix-auth": True}
+    # Reading is still answered: another site's page can't read the answer.
+    assert fx.client.get("/api/desk", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},  # `desk post` and curl send neither header
+        {"Origin": "http://testserver"},
+        {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        {"Sec-Fetch-Site": "none"},  # typed into the address bar, or sent by a browser extension
+    ],
+)
+def test_a_request_from_desks_own_page_or_from_no_page_can_change_the_desk(fx: Fixture, headers: dict[str, str]) -> None:
+    assert fx.client.put(
+        "/api/status/able-crane/fix-auth", json={"markdown": doc(NEEDS_AN_ANSWER)}, headers=headers
+    ).status_code == 200
+    paper_id = "status:able-crane/fix-auth"
+    assert fx.client.post("/api/papers/put-away", json={"paper_id": paper_id}, headers=headers).status_code == 200
+    assert standing(fx.client.post("/api/undo", headers=headers).json(), paper_id)[0] == "on the desk"
+    assert standing(fx.client.post("/api/redo", headers=headers).json(), paper_id)[0] == "put_away"
+    assert fx.client.post("/api/look", headers=headers).status_code == 200
+
+
 def test_desk_post_only_sends_files_from_the_documents_folder(fx: Fixture, tmp_path: Path) -> None:
     (tmp_path / "secret.html").write_text("<p>secret</p>")
     folder = tmp_path / "work"
@@ -535,7 +606,7 @@ def test_desk_post_only_sends_files_from_the_documents_folder(fx: Fixture, tmp_p
     status = folder / "status.md"
     status.write_text(doc("state: working\nhtml: {leak: ../secret.html}", "# Headline\n\n{{leak}}\n"))
     with pytest.raises(cli.PostError, match="outside the status document's folder"):
-        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None)
+        cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, no_agent_session)
 
 
 NOTE = "# Today\n\nShip **notes**.\n"
@@ -1083,16 +1154,54 @@ def test_undo_restores_only_what_the_action_changed(fx: Fixture) -> None:
     muted = act(fx, "mute", STATUS_PAPER_ID, duration="1d")
     assert standing(muted, STATUS_PAPER_ID)[0] == "muted"
     # Undoing the mute brings the paper back still contracted.
-    assert standing(undo(fx), STATUS_PAPER_ID) == ("on the desk", True)
-
-    # The agent asks something else, which opens the paper again. That's not Peter's action, and
-    # redoing and undoing the mute leaves it alone: the paper doesn't go back to contracted.
-    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "Or wait for Jon?"}', body=LEGEND))
-    assert standing(fx.client.get("/api/desk").json(), STATUS_PAPER_ID) == ("on the desk", False)
-    assert standing(redo(fx), STATUS_PAPER_ID)[0] == "muted"
     view = undo(fx)
-    assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)
+    assert standing(view, STATUS_PAPER_ID) == ("on the desk", True)
     assert undo_and_redo_labels(view) == ("Undo: contract 'Flame map legend'", "Redo: mute 'Flame map legend' for 1 day")
+
+
+def test_a_new_question_takes_the_papers_actions_out_of_the_log_so_redo_cannot_mute_it(fx: Fixture) -> None:
+    other = fx.write_note("# Today")
+    act(fx, "minimise", other, minimised=True)
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "A?"}', body=LEGEND))
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    act(fx, "put-away", other)
+    undo(fx)
+    assert [action.kind for action in logged(fx).done] == ["contract", "contract", "mute"]
+    assert [action.kind for action in logged(fx).undone] == ["put_away"]
+
+    fx.clock.now += 60
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "B?"}', body=LEGEND))
+
+    # "B?" is on the desk, open. What Peter did to the paper while it asked "A?" is out of the log,
+    # done and undone, and what he did to the other paper is still there.
+    asked = fx.client.get("/api/desk").json()
+    assert standing(asked, STATUS_PAPER_ID) == ("on the desk", False)
+    assert undo_and_redo_labels(asked) == ("Undo: contract 'Today'", "Redo: put away 'Today'")
+    assert [action.paper_id for action in (*logged(fx).done, *logged(fx).undone)] == [other, other]
+    for view in (undo(fx), redo(fx), redo(fx)):
+        assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)
+    assert asked["sections"][1]["papers"][0]["note_html"] == "Needs your answer: B?"
+
+
+def test_an_undone_mute_of_an_earlier_question_cannot_be_redone_onto_a_new_one(fx: Fixture) -> None:
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "A?"}', body=LEGEND))
+    act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    undo(fx)
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "B?"}', body=LEGEND))
+    view = redo(fx)
+    assert standing(view, STATUS_PAPER_ID)[0] == "on the desk"
+    assert undo_and_redo_labels(view) == (None, None)
+
+
+def test_a_repost_of_the_same_request_leaves_the_papers_actions_in_the_log(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))
+    muted = act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    fx.put(doc(NEEDS_AN_ANSWER, body="# Flame map legend, reworded\n"))  # the same question
+    view = fx.client.get("/api/desk").json()
+    assert standing(view, STATUS_PAPER_ID)[0] == "muted"
+    assert view["undo"] == muted["undo"]
+    assert standing(undo(fx), STATUS_PAPER_ID)[0] == "on the desk"
 
 
 def test_an_action_that_changes_nothing_is_not_logged(fx: Fixture) -> None:
@@ -1136,14 +1245,16 @@ def test_what_is_not_peters_action_on_a_paper_is_not_logged(fx: Fixture) -> None
     assert at_revision(fx, note_paper_id, 1).status_code == 200
     assert logged(fx) == ActionLog()
 
+    act(fx, "minimise", note_paper_id, minimised=True)
     act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
-    muted = act(fx, "mute", STATUS_PAPER_ID, duration="1d")
-    # The agent asks something else, which ends the mute and opens the paper. The log is as it was.
+    act(fx, "mute", STATUS_PAPER_ID, duration="1d")
+    # The agent asks something else, which ends the mute and opens the paper. That isn't an action
+    # of Peter's: nothing is added to the log, and what he did to that paper before is taken out of it.
     fx.put(doc('state: needs_input\nneeds: {kind: question, what: "Or wait for Jon?"}', body="# Another question\n"))
     view = fx.client.get("/api/desk").json()
     assert standing(view, STATUS_PAPER_ID) == ("on the desk", False)
-    assert (view["undo"], view["redo"]) == (muted["undo"], None)
-    assert [action.kind for action in logged(fx).done] == ["contract", "mute"]
+    assert undo_and_redo_labels(view) == ("Undo: contract 'Tomorrow'", None)
+    assert [action.paper_id for action in logged(fx).done] == [note_paper_id]
 
 
 def test_with_nothing_to_undo_or_redo_both_change_nothing_and_answer_with_the_desk(fx: Fixture) -> None:
@@ -1183,7 +1294,7 @@ def test_undoing_put_away_on_a_status_update_that_has_come_back_by_itself_leaves
     fx.clock.now += 60
     act(fx, "put-away", STATUS_PAPER_ID)
     fx.clock.now += 60
-    fx.put(doc(body="# Flame map legend, second go\n"))  # it says something new: it's back on the desk
+    fx.put(doc("state: done", body="# Flame map legend, second go\n"))  # it says something new: it's back on the desk
     back = fx.client.get("/api/desk").json()
     assert standing(back, STATUS_PAPER_ID)[0] == "on the desk"
     assert back["undo"]["label"] == "Undo: put away 'Flame map legend'"  # the title it had when it was put away
@@ -1262,6 +1373,9 @@ def test_the_action_log_is_kept_when_desk_restarts(fx: Fixture) -> None:
 # --- desk choices ---------------------------------------------------------------
 
 PANE_ID = "w7:pF"
+SESSION_ID = "71810d70-5843-4b67-b681-c830bf33dde5"
+# Where `desk post` says a status update came from, when it's run by an agent in a herdr pane.
+FROM_PANE = {"pane_id": PANE_ID, "agent_session_id": SESSION_ID}
 CHOICES = """choices:
   - Merge now
   - Wait for Jon
@@ -1293,15 +1407,99 @@ def stored_status_rows(fx: Fixture) -> list[tuple[Any, ...]]:
         return db.execute("SELECT revision, tab_name, pane_id, changed_at FROM status_revisions ORDER BY revision").fetchall()
 
 
-def test_desk_post_sends_the_pane_and_it_is_kept_with_the_status_update(fx: Fixture, tmp_path: Path) -> None:
+def stored_agent_session_ids(fx: Fixture) -> list[str | None]:
+    with closing(sqlite3.connect(fx.db_path)) as db:
+        return [row[0] for row in db.execute("SELECT agent_session_id FROM status_revisions ORDER BY revision")]
+
+
+def test_desk_post_sends_the_pane_and_the_session_and_they_are_kept_with_the_status_update(
+    fx: Fixture, tmp_path: Path
+) -> None:
     status = tmp_path / "status.md"
     status.write_text(doc(OFFERS_CHOICES))
     posted_at = fx.clock.now
-    cli.post(status, "http://testserver", send_to(fx), lambda: "desk 1", PANE_ID)
+    cli.post(status, "http://testserver", send_to(fx), lambda: "desk 1", PANE_ID, lambda: SESSION_ID)
     assert stored_status_rows(fx) == [(1, "desk 1", PANE_ID, posted_at)]
+    assert stored_agent_session_ids(fx) == [SESSION_ID]
     assert desk_choice(fx)["can_choose"] is True
-    # The paper doesn't show the pane's id: it's where a choice goes, not something to read.
-    assert PANE_ID not in str(fx.papers()[STATUS_PAPER_ID])
+    # The paper shows neither id: they're where a choice goes, not something to read.
+    paper = str(fx.papers()[STATUS_PAPER_ID])
+    assert PANE_ID not in paper and SESSION_ID not in paper
+
+
+def herdr_did_not_answer() -> str:
+    raise subprocess.TimeoutExpired(["herdr", "pane", "get", PANE_ID], cli.HERDR_TIMEOUT_SECONDS)
+
+
+@pytest.mark.parametrize("find_agent_session_id", [no_agent_session, herdr_did_not_answer, herdr_said_something_else])
+def test_desk_post_goes_through_without_the_session_and_the_choices_cannot_be_pressed(
+    fx: Fixture, tmp_path: Path, find_agent_session_id: cli.FindAgentSessionId
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def send(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        sent.append(body)
+        return send_to(fx)(url, body)
+
+    status = tmp_path / "status.md"
+    status.write_text(doc(OFFERS_CHOICES))
+    line = cli.post(status, "http://testserver", send, no_tab_name, PANE_ID, find_agent_session_id)
+    assert line.startswith("Posted able-crane/fix-auth (revision 1)")
+    assert (sent[0]["pane_id"], "agent_session_id" in sent[0]) == (PANE_ID, False)
+    assert stored_agent_session_ids(fx) == [None]
+    # Typing into a pane without knowing whose session is in it isn't safe, so no choice can be pressed.
+    assert desk_choice(fx)["can_choose"] is False
+    assert desk_choice(fx)["problem"] == (
+        "desk doesn't know which session of able-crane posted this, "
+        "so it can't tell whether that session is the one in the pane now."
+    )
+    refused = choose(fx, "Merge now")
+    assert refused.status_code == 409
+    assert "without its agent's session" in refused.json()["error"]
+    assert fx.delivery.asked == []
+
+
+def test_desk_post_outside_a_pane_does_not_ask_herdr_for_a_session(fx: Fixture, tmp_path: Path) -> None:
+    def must_not_be_asked() -> str:
+        raise AssertionError("there's no pane to ask herdr about")
+
+    status = tmp_path / "status.md"
+    status.write_text(doc(OFFERS_CHOICES))
+    cli.post(status, "http://testserver", send_to(fx), no_tab_name, None, must_not_be_asked)
+    assert stored_agent_session_ids(fx) == [None]
+
+
+def test_the_agent_session_is_read_from_herdr(tmp_path: Path) -> None:
+    herdr_path = fake_herdr(
+        tmp_path,
+        """case "$*" in
+  "pane get w7:pF") echo '{"id":"cli:pane:get","result":{"pane":{"agent":"claude","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"71810d70-5843-4b67-b681-c830bf33dde5"},"agent_status":"working","pane_id":"w7:pF"}}}' ;;
+  "pane get w7:pG") echo '{"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","pane_id":"w7:pG"}}}' ;;
+  *) exit 2 ;;
+esac""",
+    )
+    assert cli.herdr_agent_session_id(herdr_path, PANE_ID) == SESSION_ID
+    assert cli.herdr_agent_session_id(herdr_path, "w7:pG") is None  # a pane with no agent session, such as a shell
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.herdr_agent_session_id(herdr_path, "w7:pH")
+
+
+@pytest.mark.parametrize(
+    "script",
+    ["echo 'herdr: no server'", """echo '{"result":{}}'""", """echo '{"result":{"pane":{"agent_session":{"value":7}}}}'"""],
+)
+def test_herdr_answering_oddly_about_the_session_is_an_error_for_the_caller_to_shrug_off(tmp_path: Path, script: str) -> None:
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        cli.herdr_agent_session_id(fake_herdr(tmp_path, script), PANE_ID)
+
+
+@pytest.mark.parametrize("agent_session_id", ["", "s" * 513])
+def test_a_session_id_that_does_not_look_like_one_is_dropped_and_never_fails_the_post(
+    fx: Fixture, agent_session_id: str
+) -> None:
+    assert fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID, agent_session_id=agent_session_id).status_code == 200
+    assert stored_agent_session_ids(fx) == [None]
+    assert desk_choice(fx)["can_choose"] is False
 
 
 def test_desk_post_outside_herdr_sends_no_pane_and_the_choices_cannot_be_pressed(fx: Fixture, tmp_path: Path) -> None:
@@ -1313,7 +1511,7 @@ def test_desk_post_outside_herdr_sends_no_pane_and_the_choices_cannot_be_pressed
 
     status = tmp_path / "status.md"
     status.write_text(doc(OFFERS_CHOICES))
-    cli.post(status, "http://testserver", send, no_tab_name, None)
+    cli.post(status, "http://testserver", send, no_tab_name, None, no_agent_session)
     assert "pane_id" not in sent[0]
     assert [row[2] for row in stored_status_rows(fx)] == [None]
     assert desk_choice(fx)["can_choose"] is False
@@ -1325,7 +1523,7 @@ def test_desk_post_outside_herdr_sends_no_pane_and_the_choices_cannot_be_pressed
 
 
 def test_posting_again_from_another_pane_is_not_a_change(fx: Fixture) -> None:
-    fx.put(doc("state: done"), pane_id=PANE_ID)
+    fx.put(doc("state: done"), **FROM_PANE)
     changed_at = fx.clock.now
     fx.clock.now += 5
     look(fx)
@@ -1342,13 +1540,13 @@ def test_posting_again_from_another_pane_is_not_a_change(fx: Fixture) -> None:
 
 @pytest.mark.parametrize("pane_id", ["--help", "w7:pF; rm -rf ~", "w7:pF\n", "", "w" * 65, "-w7:pF"])
 def test_a_pane_id_that_does_not_look_like_one_is_dropped_and_never_fails_the_post(fx: Fixture, pane_id: str) -> None:
-    assert fx.put(doc(OFFERS_CHOICES), pane_id=pane_id).status_code == 200
+    assert fx.put(doc(OFFERS_CHOICES), pane_id=pane_id, agent_session_id=SESSION_ID).status_code == 200
     assert [row[2] for row in stored_status_rows(fx)] == [None]
     assert desk_choice(fx)["can_choose"] is False
 
 
 def test_choosing_delivers_the_line_to_the_pane_and_the_paper_says_what_was_chosen(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     assert (desk_choice(fx)["can_choose"], desk_choice(fx)["problem"], outcome_label(fx)) == (True, "", "")
     fx.clock.now += 30
 
@@ -1357,6 +1555,7 @@ def test_choosing_delivers_the_line_to_the_pane_and_the_paper_says_what_was_chos
     assert reply.status_code == 200
     assert reply.json() == fx.client.get("/api/desk").json()  # it answers with the whole desk
     assert fx.delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+    assert fx.delivery.agent_session_ids == [SESSION_ID]  # the session that posted, for herdr to find in the pane
     assert chosen_labels(fx) == ["Merge now"]
     assert (desk_choice(fx)["can_choose"], desk_choice(fx)["problem"]) == (False, "")
     assert outcome_label(fx) == 'You chose "Merge now" \u00b7 delivered 0s ago'
@@ -1365,16 +1564,20 @@ def test_choosing_delivers_the_line_to_the_pane_and_the_paper_says_what_was_chos
 
 
 def test_the_text_to_send_follows_the_choice_in_the_line(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     choose(fx, "Something else")
     line = '[desk] Peter chose "Something else" on your status update fix-auth. Stop and wait; Peter will come to your pane.'
     assert fx.delivery.asked == [(PANE_ID, line)]
-    # The paper shows Peter the line before he presses, since it's typed as if he'd typed it.
+    # The paper shows Peter the line before he presses, since it's typed as if he'd typed it,
+    # and which part of it is the agent's own words.
     assert [choice["delivery_line"] for choice in desk_choice(fx)["choices"]][2] == line
+    assert [choice["send_text"] for choice in desk_choice(fx)["choices"]] == [
+        "", "", "Stop and wait; Peter will come to your pane.",
+    ]
 
 
 def test_one_choice_is_delivered_for_each_revision(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     choose(fx, "Merge now")
     fx.clock.now += 60
     again = choose(fx, "Wait for Jon")
@@ -1390,17 +1593,14 @@ def test_one_choice_is_delivered_for_each_revision(fx: Fixture) -> None:
     [
         (AgentNotWaiting("working"), "Not delivered: able-crane is busy. Try again when it's waiting."),
         (PaneClosed(), "Not delivered: able-crane's pane is closed."),
+        (AnotherSession(), "Not delivered: another session is in able-crane's pane now."),
         (DeliveryFailed("herdr said: no herdr server is running"), "Not delivered: herdr said: no herdr server is running."),
-        (
-            NotConfirmed(),
-            "Typed into able-crane's pane, but able-crane hasn't started on it. Look at its pane before you choose again.",
-        ),
     ],
 )
-def test_a_choice_that_is_not_delivered_is_not_an_error_and_can_be_tried_again(
+def test_a_choice_that_is_not_typed_is_not_an_error_and_can_be_tried_again(
     fx: Fixture, outcome: DeliveryOutcome, problem: str
 ) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     fx.delivery.outcome = outcome
 
     reply = choose(fx, "Merge now")
@@ -1420,11 +1620,53 @@ def test_a_choice_that_is_not_delivered_is_not_an_error_and_can_be_tried_again(
     assert outcome_label(fx) == 'You chose "Wait for Jon" \u00b7 delivered 0s ago'
 
 
+@pytest.mark.parametrize(
+    ("outcome", "problem"),
+    [
+        (
+            NotConfirmed(),
+            "Typed into able-crane's pane, but desk couldn't confirm able-crane started on it. Look at its pane.",
+        ),
+        (
+            NotEntered("the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
+            "Not entered: the line was typed into the pane, but Enter wasn't pressed (herdr said: no). "
+            "Look at able-crane's pane.",
+        ),
+        (
+            NotEntered("herdr didn't answer within 2 seconds while it typed the line, so part or all of it may be in the pane"),
+            "Not entered: herdr didn't answer within 2 seconds while it typed the line, "
+            "so part or all of it may be in the pane. Look at able-crane's pane.",
+        ),
+    ],
+)
+def test_once_a_line_is_typed_a_second_press_types_nothing(fx: Fixture, outcome: DeliveryOutcome, problem: str) -> None:
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
+    fx.delivery.outcome = outcome
+
+    reply = choose(fx, "Merge now")
+
+    assert reply.status_code == 200
+    assert (desk_choice(fx)["problem"], desk_choice(fx)["can_choose"], chosen_labels(fx)) == (problem, False, [])
+    fx.clock.now += 20
+    assert outcome_label(fx) == 'Tried "Merge now" 20s ago'
+
+    # The line is in the agent's pane, or may be: pressing again, as a page that's behind can, types nothing more.
+    fx.delivery.outcome = Delivered()
+    for label in ("Merge now", "Wait for Jon"):
+        assert choose(fx, label).status_code == 200
+    assert fx.delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+    assert (desk_choice(fx)["problem"], desk_choice(fx)["can_choose"]) == (problem, False)
+    assert outcome_label(fx) == 'Tried "Merge now" 20s ago'
+    # The agent's next post offers its choices afresh.
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
+    assert (desk_choice(fx)["problem"], desk_choice(fx)["can_choose"]) == ("", True)
+
+
 def test_a_new_revision_offers_its_choices_afresh(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     choose(fx, "Merge now")
     fx.clock.now += 60
-    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), pane_id=PANE_ID)
+    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), **FROM_PANE)
 
     fresh = desk_choice(fx)
     assert [(choice["label"], choice["is_chosen"]) for choice in fresh["choices"]] == [
@@ -1438,21 +1680,21 @@ def test_a_new_revision_offers_its_choices_afresh(fx: Fixture) -> None:
     assert chosen_labels(fx) == ["Keep it"]
 
     # Posting the same content again is a revision too, with nothing chosen on it yet.
-    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), pane_id=PANE_ID)
+    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), **FROM_PANE)
     assert (desk_choice(fx)["can_choose"], chosen_labels(fx), outcome_label(fx)) == (True, [], "")
     # And a revision that offers none has no desk choice.
-    fx.put(doc("state: done", body="# Merged\n"), pane_id=PANE_ID)
+    fx.put(doc("state: done", body="# Merged\n"), **FROM_PANE)
     assert desk_choice(fx) is None
 
 
 def test_an_earlier_revision_does_not_offer_its_choices_but_says_what_was_chosen_on_it(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)  # r1: chosen on
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)  # r1: chosen on
     choose(fx, "Merge now")
-    fx.put(doc(OFFERS_CHOICES, body="# Asking again\n"), pane_id=PANE_ID)  # r2: tried, not delivered
+    fx.put(doc(OFFERS_CHOICES, body="# Asking again\n"), **FROM_PANE)  # r2: tried, not delivered
     fx.delivery.outcome = PaneClosed()
     choose(fx, "Wait for Jon", revision=2)
-    fx.put(doc(OFFERS_CHOICES, body="# And again\n"), pane_id=PANE_ID)  # r3: nothing pressed
-    fx.put(doc("state: done", body="# Merged\n"), pane_id=PANE_ID)  # r4: the latest
+    fx.put(doc(OFFERS_CHOICES, body="# And again\n"), **FROM_PANE)  # r3: nothing pressed
+    fx.put(doc("state: done", body="# Merged\n"), **FROM_PANE)  # r4: the latest
     fx.clock.now += 2 * HOUR
 
     chosen_on = at_revision(fx, STATUS_PAPER_ID, 1).json()
@@ -1468,8 +1710,8 @@ def test_an_earlier_revision_does_not_offer_its_choices_but_says_what_was_chosen
 
 
 def test_a_choice_pressed_on_a_page_that_is_behind_is_not_delivered(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
-    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
+    fx.put(doc(NEEDS_AN_ANSWER + "\nchoices: [Delete the branch, Keep it]", body="# Merged\n"), **FROM_PANE)
 
     # The page still showed revision 1, where "Merge now" was a choice.
     reply = choose(fx, "Merge now", revision=1)
@@ -1485,7 +1727,7 @@ def test_a_choice_pressed_on_a_page_that_is_behind_is_not_delivered(fx: Fixture)
 
 
 def test_a_choice_is_not_an_action_so_it_is_not_in_the_action_log(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     view = choose(fx, "Merge now").json()
     assert undo_and_redo_labels(view) == (None, None)
     assert logged(fx) == ActionLog()
@@ -1494,7 +1736,7 @@ def test_a_choice_is_not_an_action_so_it_is_not_in_the_action_log(fx: Fixture) -
 
 
 def test_a_choice_leaves_where_the_paper_is_as_it_was(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     before = fx.papers()[STATUS_PAPER_ID]
     choose(fx, "Merge now")
     after = fx.papers()[STATUS_PAPER_ID]
@@ -1503,7 +1745,7 @@ def test_a_choice_leaves_where_the_paper_is_as_it_was(fx: Fixture) -> None:
 
 
 def test_what_cannot_be_chosen_is_refused_and_nothing_is_delivered(fx: Fixture) -> None:
-    fx.put(doc(OFFERS_CHOICES), pane_id=PANE_ID)
+    fx.put(doc(OFFERS_CHOICES), **FROM_PANE)
     note_paper_id = fx.write_note(NOTE)
 
     not_offered = choose(fx, "Force push")
@@ -1527,7 +1769,7 @@ def test_the_line_delivered_is_one_printable_line_whatever_the_agent_wrote(fx: F
         'choices:\n  - label: "Merge\\e[2J now\\a"\n'
         '    send: "Do it\\tnow \\u202Eplease\\x03"\n'
     )
-    assert fx.put(doc(NEEDS_AN_ANSWER + "\n" + choices), pane_id=PANE_ID).status_code == 200
+    assert fx.put(doc(NEEDS_AN_ANSWER + "\n" + choices), **FROM_PANE).status_code == 200
     label = desk_choice(fx)["choices"][0]["label"]
     assert "\x1b" in label  # the label is kept as written, and the page shows it as text
 

@@ -454,6 +454,18 @@ td { font-variant-numeric: tabular-nums; }
 .choice-caption, .choice-outcome { color: var(--quiet); font: 500 .74rem/1.35 var(--mono); }
 .choice-problem { color: #813029; font-weight: 600; }
 .choice-problem:empty, .choice-outcome:empty { display: none; }
+/* What a choice sends after its label: small, under the buttons, and whole however long it is. */
+.choice-sends {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--quiet);
+  font: 500 .74rem/1.35 var(--mono);
+  overflow-wrap: anywhere;
+}
+.choice-send-text { color: var(--ink); }
 /* The one Peter chose stands out among the others, which can no longer be pressed. */
 .choices > button[aria-pressed="true"]:disabled { border-color: var(--mine); background: var(--mine); color: var(--paper); }
 .desk-choice.is-sending .choices > button { cursor: progress; }
@@ -717,8 +729,10 @@ td { font-variant-numeric: tabular-nums; }
 /* Room to scroll the last paper clear of the corner, whatever the zoom. */
 body { padding-block-end: 44px; }
 
-/* Fixed in the window's bottom right, however far the page is scrolled. The three
-   are the same height and share one look. */
+/* Fixed in the window's bottom right, however far the page is scrolled. The three controls
+   (undo and redo, the update button, the zoom control) share one look, and in one row they're
+   the same height. Up to 480px wide the update button has a row of its own (see below), and
+   its own height. */
 .desk-corner {
   position: fixed;
   right: 8px;
@@ -820,8 +834,8 @@ body { padding-block-end: 44px; }
 
 .confirmation button:hover { background: #ece3d0; }
 
-/* With nothing held it's a quiet label. With updates held it's the one filled
-   button on the page. */
+/* With nothing held it's a quiet label. With updates held it's filled, as the main
+   button of a form is ("Save" on a note). */
 .update-desk {
   flex: none;
   display: inline-flex;

@@ -4,6 +4,7 @@ herdr is another system. Every command it's given has a timeout, and whatever
 goes wrong is an outcome to report, never an exception.
 
 What's typed arrives as if Peter typed it, so nothing is typed unless herdr
+reports that the pane still holds the agent session the line is for, and
 reports the pane's agent in one of the statuses the delivery was told to
 accept (see `ChoiceDelivery` in config.py for what herdr's statuses mean).
 """
@@ -12,9 +13,18 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Any
+from dataclasses import dataclass
 
-from .domain import AgentNotWaiting, Delivered, DeliveryFailed, DeliveryOutcome, NotConfirmed, PaneClosed
+from .domain import (
+    AgentNotWaiting,
+    AnotherSession,
+    Delivered,
+    DeliveryFailed,
+    DeliveryOutcome,
+    NotConfirmed,
+    NotEntered,
+    PaneClosed,
+)
 
 # How long the pane's program gets to show the typed line before Enter is pressed.
 _ECHO_TIMEOUT_MS = 1000
@@ -37,6 +47,15 @@ class _HerdrTimeout(_HerdrError):
     """herdr didn't answer in time, so whether it did what it was asked isn't known."""
 
 
+@dataclass(frozen=True)
+class _Pane:
+    """What herdr says of a pane."""
+
+    agent_status: str
+    has_agent: bool  # herdr sees an agent in it
+    agent_session_id: str | None  # herdr's id for the agent session in it. None: herdr knows of none
+
+
 class HerdrDelivery:
     def __init__(self, herdr_path: str, deliverable_agent_statuses: frozenset[str], timeout_seconds: float) -> None:
         """`timeout_seconds` is how long each herdr command gets to answer, on top of any wait it's asked to do."""
@@ -44,51 +63,73 @@ class HerdrDelivery:
         self._deliverable_agent_statuses = deliverable_agent_statuses
         self._timeout_seconds = timeout_seconds
 
-    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
-        """Type `line` into the pane and enter it, if herdr says the pane's agent is waiting for input.
+    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
+        """Type `line` into the pane and enter it, if herdr says that the pane holds the agent session
+        `agent_session_id` and that its agent is waiting for input.
 
-        `line` is one line of printable text. `Delivered` means the agent was seen to start on it;
-        in a pane with no agent there's nothing to see, and it means the line was typed and entered.
+        `Delivered` means the agent was seen to start on the line; in a pane where herdr sees no
+        agent there's nothing to see, and it means the line was typed and entered.
         """
+        # The caller makes the line (papers.delivery_line). It's checked again here, where it's
+        # typed: in a terminal a line end would enter the line early, and a control character
+        # could be a key press.
+        if not line or not line.isprintable():
+            return DeliveryFailed("the line to type isn't one line of printable text")
         try:
-            pane_info = self._pane_info(pane_id)
+            pane = self._pane(pane_id)
         except _HerdrError as exc:
             return _not_typed(exc)
-        if pane_info["agent_status"] not in self._deliverable_agent_statuses:
-            return AgentNotWaiting(agent_status=pane_info["agent_status"])
+        refusal = self._refusal(pane, agent_session_id)
+        if refusal:
+            return refusal
         try:
             self._run("pane", "send-text", pane_id, line)
         except _HerdrTimeout as exc:
-            return DeliveryFailed(f"{exc}, so the line may be in the pane, not entered")
+            return NotEntered(f"{exc} while it typed the line, so part or all of it may be in the pane")
         except _HerdrError as exc:
             return _not_typed(exc)
         self._wait_for_echo(pane_id, line)
         try:
             self._press_enter(pane_id)
         except _HerdrError as exc:
-            return DeliveryFailed(f"the line was typed into the pane, but Enter wasn't pressed ({exc})")
-        if "agent" not in pane_info or self._agent_started(pane_id):
-            return Delivered()
-        # The agent's program can take an Enter that comes too soon after the text as part of the
-        # text. If herdr still says the agent is waiting, the line is still in its input: enter it again.
+            return NotEntered(f"the line was typed into the pane, but Enter wasn't pressed ({exc})")
         try:
-            if self._pane_info(pane_id)["agent_status"] in self._deliverable_agent_statuses:
+            if not pane.has_agent or self._agent_started(pane_id):
+                return Delivered()
+            # The agent's program can take an Enter that comes too soon after the text as part of the
+            # text. If herdr still says the agent is waiting, the line is still in its input: enter it again.
+            if self._refusal(self._pane(pane_id), agent_session_id) is None:
                 self._press_enter(pane_id)
                 if self._agent_started(pane_id):
                     return Delivered()
         except _HerdrError:
-            pass
+            pass  # herdr couldn't say whether the agent started
         return NotConfirmed()
 
-    def _pane_info(self, pane_id: str) -> dict[str, Any]:
-        """What herdr says of the pane. It has an `agent_status`, and an `agent` when an agent is in it."""
+    def _refusal(self, pane: _Pane, agent_session_id: str) -> DeliveryOutcome | None:
+        """Why nothing may be typed into `pane`. None: the line may be typed."""
+        if pane.agent_session_id is not None and pane.agent_session_id != agent_session_id:
+            return AnotherSession()
+        if pane.agent_status not in self._deliverable_agent_statuses:
+            return AgentNotWaiting(agent_status=pane.agent_status)
+        if pane.agent_session_id is None:
+            return DeliveryFailed("herdr reports no agent session in the pane")
+        return None
+
+    def _pane(self, pane_id: str) -> _Pane:
         try:
-            pane_info = json.loads(self._run("pane", "get", pane_id))["result"]["pane"]
-            if not isinstance(pane_info["agent_status"], str):
+            raw = json.loads(self._run("pane", "get", pane_id))["result"]["pane"]
+            session = raw.get("agent_session")
+            pane = _Pane(
+                agent_status=raw["agent_status"],
+                has_agent=raw.get("agent") is not None,
+                agent_session_id=None if session is None else session["value"],
+            )
+            if not isinstance(pane.agent_status, str) or not isinstance(pane.agent_session_id, str | None):
                 raise TypeError
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise _HerdrError("", "herdr answered with something desk can't read") from None
-        return pane_info
+        return pane
 
     def _wait_for_echo(self, pane_id: str, line: str) -> None:
         """Wait until the pane shows the start of the typed line, so that its program has taken the line in.
@@ -108,10 +149,15 @@ class HerdrDelivery:
         self._run("pane", "send-keys", pane_id, "enter")
 
     def _agent_started(self, pane_id: str) -> bool:
-        """Whether herdr saw the pane's agent start a turn, or ask something, in the time it's given."""
+        """Whether herdr saw the pane's agent start a turn, or ask something, in the time it's given.
+
+        Raises _HerdrError if herdr couldn't say.
+        """
         try:
             self._run("agent", "wait", pane_id, "--until", "working", "--until", "blocked", wait_ms=_START_TIMEOUT_MS)
-        except _HerdrError:
+        except _HerdrError as exc:
+            if exc.code != "timeout":  # herdr's own code for "it waited that long, and the agent didn't"
+                raise
             return False
         return True
 

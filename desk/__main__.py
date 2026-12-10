@@ -28,7 +28,7 @@ BUNDLE = Path(__file__).parent / "static" / "dist" / "desk.js"
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="desk", description="Paperwork on a desk: PRs to review and agents' status updates.")
+    parser = argparse.ArgumentParser(prog="desk", description="Paperwork on a desk: PRs to review, agents' status updates and your own notes.")
     parser.add_argument("--config", metavar="PATH", help=f"the YAML config (default ${ENV_VAR}, else ~/.config/desk.yaml)")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -50,13 +50,23 @@ def main(argv: list[str] | None = None) -> None:
         in_herdr = os.environ.get(HERDR_ENV_VAR) == "1"
         find_tab_name: cli.FindTabName = (lambda: cli.herdr_tab_name(herdr_path)) if in_herdr else (lambda: None)
         pane_id = os.environ.get(HERDR_PANE_ENV_VAR) if in_herdr else None
-        sys.exit(_post(args.file, args.url or os.environ.get(URL_ENV_VAR) or config.url(), find_tab_name, pane_id))
+        find_agent_session_id: cli.FindAgentSessionId = (
+            (lambda: cli.herdr_agent_session_id(herdr_path, pane_id)) if pane_id else (lambda: None)
+        )
+        url = args.url or os.environ.get(URL_ENV_VAR) or config.url()
+        sys.exit(_post(args.file, url, find_tab_name, pane_id, find_agent_session_id))
     _serve(config, herdr_path, reload=args.reload)
 
 
-def _post(file: Path, url: str, find_tab_name: cli.FindTabName, pane_id: str | None) -> int:
+def _post(
+    file: Path,
+    url: str,
+    find_tab_name: cli.FindTabName,
+    pane_id: str | None,
+    find_agent_session_id: cli.FindAgentSessionId,
+) -> int:
     try:
-        print(cli.post(file, url, cli.http_put, find_tab_name, pane_id))
+        print(cli.post(file, url, cli.http_put, find_tab_name, pane_id, find_agent_session_id))
     except cli.PostError as exc:
         print(f"desk post: {exc}", file=sys.stderr)
         return 1

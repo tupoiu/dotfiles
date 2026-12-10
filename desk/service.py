@@ -24,8 +24,8 @@ from .domain import (
     Attachment,
     ChoiceAttempt,
     ChoiceOutcome,
-    Delivered,
     DeliveryOutcome,
+    LineTyped,
     NeedsInput,
     Note,
     PaperPrefs,
@@ -73,8 +73,9 @@ class PrSource(Protocol):
 
 
 class Delivery(Protocol):
-    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
-        """Deliver one line of text to the agent in a herdr pane, if that agent is waiting for input.
+    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
+        """Deliver one line of text to the agent session `agent_session_id` in a herdr pane, if that
+        session is still the one in the pane and its agent is waiting for input.
 
         It never raises: whatever stops the delivery is the outcome.
         """
@@ -137,12 +138,14 @@ class Desk:
         expected: StatusKey,
         tab_name: str | None,
         pane_id: str | None,
+        agent_session_id: str | None,
     ) -> StatusUpdate:
         """Replace the status update that the document's agent and task name.
 
         `expected` is the key the sender addressed; the document must agree with it.
-        `tab_name` is the herdr tab the post came from, if the sender knew it, and
-        `pane_id` the herdr pane, if it came from one.
+        `tab_name` is the herdr tab the post came from, if the sender knew it,
+        `pane_id` the herdr pane, if it came from one, and `agent_session_id`
+        herdr's id for the agent session in that pane, if the sender knew it.
         """
         pictures = {placeholder: _picture(file) for placeholder, file in attachments.items()}
         urls = {placeholder: ATTACHMENT_PREFIX + picture.id for placeholder, picture in pictures.items()}
@@ -166,13 +169,24 @@ class Desk:
                 changed_at=previous.changed_at if previous and previous.content == content else now,
                 state_since=previous.state_since if previous and continues else now,
                 pane_id=pane_id,
+                agent_session_id=agent_session_id,
             )
             self._store.save_status(update, markdown)
             if previous and not continues:
                 # Muting and minimising were for the old request. A failure or a new question must show.
-                # It's the agent's doing, not Peter's, so it isn't in the action log.
+                # It's the agent's doing, not Peter's, so it isn't in the action log. And what Peter
+                # did to the paper before comes out of the log, so that no undo or redo can put back
+                # a mute or a contraction that was for the old request.
                 paper_id = content.key.paper_id
-                self._store.save_prefs(paper_id, replace(self._prefs(paper_id), muted_until=None, minimised=None))
+                log = self._store.action_log()
+                self._store.save_prefs_and_action_log(
+                    paper_id,
+                    replace(self._prefs(paper_id), muted_until=None, minimised=None),
+                    ActionLog(
+                        done=tuple(action for action in log.done if action.paper_id != paper_id),
+                        undone=tuple(action for action in log.undone if action.paper_id != paper_id),
+                    ),
+                )
         return update
 
     def attachment(self, attachment_id: str) -> Attachment | None:
@@ -333,9 +347,10 @@ class Desk:
         """Peter presses the choice `label` on a status update, where he saw it at `revision`.
 
         The choice is delivered to the agent's pane, and what became of that is kept with the
-        revision for the paper to show. A choice that isn't delivered isn't an error: he can try
-        again. One that's delivered can't be taken back, so it isn't an action and isn't in the
-        action log, and no other is delivered for that revision: pressing again changes nothing.
+        revision for the paper to show. A choice that isn't delivered isn't an error, and while
+        nothing has been typed he can try again. What's typed can't be taken back, so a choice
+        isn't an action and isn't in the action log. And once a choice's line is in the pane, or
+        may be, no other is typed for that revision: pressing again changes nothing.
         """
         with self._choosing:
             self._paper_on_desk(self.view(), paper_id)
@@ -344,7 +359,7 @@ class Desk:
                 raise NotAllowed(f"{paper_id} isn't a status update, so it offers no choices")
             if revision > update.revision:
                 raise UnknownRevision(f"{paper_id} has no revision {revision}")
-            if update.choice_attempt and isinstance(update.choice_attempt.outcome, Delivered):
+            if update.choice_attempt and isinstance(update.choice_attempt.outcome, LineTyped):
                 return
             outcome: ChoiceOutcome
             if revision < update.revision:
@@ -356,7 +371,11 @@ class Desk:
                     raise NotAllowed(f"{paper_id} doesn't offer the choice {label!r}")
                 if update.pane_id is None:
                     raise NotAllowed(f"{paper_id} wasn't posted from a herdr pane, so a choice can't be delivered")
-                outcome = self._delivery.deliver(update.pane_id, papers.delivery_line(update.key, choice))
+                if update.agent_session_id is None:
+                    raise NotAllowed(f"{paper_id} was posted without its agent's session, so a choice can't be delivered")
+                outcome = self._delivery.deliver(
+                    update.pane_id, update.agent_session_id, papers.delivery_line(update.key, choice)
+                )
             attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome)
             self._store.save_choice_attempt(update.key, update.revision, attempt)
 

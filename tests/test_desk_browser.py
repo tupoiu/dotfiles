@@ -24,7 +24,7 @@ import pytest
 import uvicorn
 
 from desk.app import create_app
-from desk.domain import AgentNotWaiting, Delivered, DeliveryOutcome, PullRequest, StatusKey
+from desk.domain import AgentNotWaiting, Delivered, DeliveryOutcome, NotConfirmed, PullRequest, StatusKey
 from desk.papers import Rules, UrgencyRule
 from desk.service import Desk
 from desk.store import Store
@@ -59,7 +59,7 @@ class FakeDelivery:
         self.held = threading.Event()
         self._released = threading.Event()
 
-    def deliver(self, pane_id: str, line: str) -> DeliveryOutcome:
+    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
         self.asked.append((pane_id, line))
         if self.held.is_set():
             assert self._released.wait(10), "the test never released the delivery it held"
@@ -242,7 +242,7 @@ def test_a_poll_leaves_a_new_note_that_is_not_saved_yet_as_it_is(page: sync_api.
 def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: sync_api.Page, desk: Desk, url: str) -> None:
     desk.post_status(
         "---\nagent: able-crane\ntask: fix-auth\nstate: working\n---\n# Tests in progress\n",
-        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name=None, pane_id=None,
+        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name=None, pane_id=None, agent_session_id=None,
     )
 
     def as_before_notes(route: sync_api.Route) -> None:
@@ -271,7 +271,7 @@ PAPER_ID = "status:able-crane/fix-auth"
 def post(desk: Desk, headline: str, lead: str, state: str = "working", task: str = "fix-auth") -> None:
     desk.post_status(
         f"---\nagent: able-crane\ntask: {task}\nstate: {state}\n---\n# {headline}\n\n{lead}\n",
-        fragments={}, attachments={}, expected=StatusKey("able-crane", task), tab_name=None, pane_id=None,
+        fragments={}, attachments={}, expected=StatusKey("able-crane", task), tab_name=None, pane_id=None, agent_session_id=None,
     )
 
 
@@ -655,6 +655,39 @@ def test_what_peter_does_to_a_paper_is_drawn_at_once_and_held_changes_stay_held(
     expect_up_to_date(page)
 
 
+def test_a_look_that_is_answered_before_peter_acts_and_arrives_after_does_not_put_the_paper_back(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    post(desk, "Reading the code", "First lead.")
+    post(desk, "Other work", "Its lead.", task="other")
+    page.goto(url)
+    expect(page.locator(".tablet")).to_have_count(2)
+    post(desk, "Half way", "Second lead.")
+    poll(page)
+    expect_held(page, "Show 1 update")
+
+    # The server answers the look at once, and the answer is slow to reach the page.
+    answered_looks: list[tuple[sync_api.Route, sync_api.APIResponse]] = []
+    page.route("**/api/look", lambda route: answered_looks.append((route, route.fetch())))
+    update_button(page).click()
+    while not answered_looks:
+        page.wait_for_timeout(10)  # lets Playwright call the route
+    # Meanwhile Peter puts a paper away, which is drawn at once.
+    tablet(page, "Other work").get_by_role("button", name="Put away").click()
+    expect(tablet(page, "Other work")).to_have_count(0)
+    expect(page.locator(".muted-paper")).to_contain_text("Other work")
+
+    route, answer = answered_looks[0]
+    route.fulfill(response=answer)
+
+    # The look is drawn, with what it found changed outlined, and the paper he put away stays away.
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Half way")
+    expect(changed_tablets(page).locator(".tablet-title")).to_have_text(["Half way"])
+    expect(page.locator(".tablet")).to_have_count(1)
+    expect(page.locator(".muted-paper")).to_contain_text("Other work")
+    expect_up_to_date(page)
+
+
 def test_what_changed_since_the_last_look_is_outlined_until_the_next_look(page: sync_api.Page, desk: Desk, url: str) -> None:
     post(desk, "Reading the code", "First lead.")
     desk.write_note("# Today\n\nShip notes.")
@@ -699,7 +732,7 @@ def test_what_changed_since_the_last_look_is_outlined_until_the_next_look(page: 
     expect(changed_tablets(page)).to_have_count(0)
 
 
-def test_the_last_look_is_the_servers_so_another_window_marks_the_same_papers(
+def test_there_is_one_last_look_and_a_look_in_another_window_replaces_it(
     page: sync_api.Page, browser: sync_api.Browser, desk: Desk, url: str
 ) -> None:
     post(desk, "Reading the code", "First lead.")
@@ -707,11 +740,19 @@ def test_the_last_look_is_the_servers_so_another_window_marks_the_same_papers(
     expect(status_tablet(page)).to_be_visible()
     post(desk, "Half way", "Second lead.")
 
+    # A window that opens now outlines what changed since the first window's look.
     other_window = browser.new_page()
     other_window.route(re.compile(r"^https://fonts\."), lambda route: route.fulfill(status=200, content_type="text/css", body=""))
     other_window.goto(url)
     expect(changed_tablets(other_window).locator(".tablet-title")).to_have_text(["Half way"])
     other_window.close()
+
+    # Opening it was a look, and the last one: when the first window updates, the change is no longer new.
+    poll(page)
+    expect_held(page, "Show 1 update")
+    update_button(page).click()
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Half way")
+    expect(changed_tablets(page)).to_have_count(0)
 
 
 def test_with_a_server_from_before_looks_nothing_is_outlined_and_the_update_button_works(
@@ -1141,6 +1182,7 @@ def post_choices(
         f"---\nagent: able-crane\ntask: fix-auth\nstate: {NEEDS_AN_ANSWER}\n{choices}\n---\n"
         f"# {headline}\n\n{lead}\n\n- [x] Fix it\n- [ ] Merge it\n\n## Details\n\nThe detail of it.\n",
         fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name="desk 1", pane_id=pane_id,
+        agent_session_id="71810d70-5843-4b67-b681-c830bf33dde5",
     )
 
 
@@ -1174,6 +1216,10 @@ def test_pressing_a_choice_delivers_it_and_the_paper_says_what_was_chosen(
     # Each button says what pressing it types into the agent's pane.
     expect(choice(page, "Merge now")).to_have_attribute("title", MERGE_NOW_LINE)
     expect(choice(page, "Something else")).to_have_attribute("title", re.compile(r"fix-auth\. Stop and wait; Peter will come"))
+    # And under the buttons the paper says, in the agent's own words, what a choice sends after its label.
+    expect(desk_choice(page).locator(".choice-sends li")).to_have_text(
+        ['"Something else" also sends: Stop and wait; Peter will come to your pane.']
+    )
     expect(choice_problem(page)).to_be_hidden()
     expect(choice_outcome(page)).to_be_hidden()
 
@@ -1236,6 +1282,48 @@ def test_a_choice_that_is_not_delivered_says_why_and_can_be_pressed_again(
     expect(choice_problem(page)).to_be_hidden()
     expect(choice(page, "Merge now")).to_be_disabled()
     assert [line for _, line in delivery.asked][2] == '[desk] Peter chose "Wait for Jon" on your status update fix-auth.'
+
+
+def test_a_choice_pressed_after_the_same_content_was_posted_again_is_delivered(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    page.goto(url)
+    expect(revision_label(page)).to_have_text("r1")
+    status_tablet(page).evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
+    post_choices(desk)  # the agent says the same again
+    poll(page)
+    # The paper isn't rebuilt, and shows that it's at the new revision.
+    expect(revision_label(page)).to_have_text("r2")
+    expect(status_tablet(page)).to_have_attribute("data-mark", "not rebuilt")
+
+    choice(page, "Merge now").click()
+
+    # The choice is for the revision the paper shows, so it isn't refused as one from before the post.
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Merge now" \u00b7 delivered \d+s ago$'))
+    expect(choice_problem(page)).to_be_hidden()
+    assert delivery.asked == [(PANE_ID, MERGE_NOW_LINE)]
+
+
+def test_once_a_choice_is_typed_the_buttons_cannot_be_pressed_and_the_paper_says_to_look_at_the_pane(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    delivery.outcome = NotConfirmed()
+    page.goto(url)
+
+    choice(page, "Merge now").click()
+
+    expect(choice_problem(page)).to_have_text(
+        "Typed into able-crane's pane, but desk couldn't confirm able-crane started on it. Look at its pane."
+    )
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^Tried "Merge now" \d+s ago$'))
+    # A second press would type the line into the pane again.
+    for label in ("Merge now", "Wait for Jon", "Something else"):
+        expect(choice(page, label)).to_be_disabled()
+    expect(desk_choice(page).locator('button[aria-pressed="true"]')).to_have_count(0)
+    expect(desk_choice(page)).to_be_focused()
+    assert len(delivery.asked) == 1
 
 
 def test_a_choice_works_from_the_keyboard_and_cannot_be_pressed_twice_while_it_is_delivered(
@@ -1361,7 +1449,13 @@ def test_the_desk_choice_sits_under_the_lead_and_fits_the_paper(
     # The most a desk choice can hold: six choices, each with the longest label.
     labels = [(f"{n} " + "a long label " * 5)[:59] + "." for n in range(1, 7)]
     assert all(len(label) == 60 for label in labels)
-    post_choices(desk, choices="choices:" + "".join(f'\n  - "{label}"' for label in labels))
+    # Two of them send the most a choice can: 500 characters, one of them with nowhere to break.
+    send_texts = ["Then stop and wait for Peter. " * 16 + "Do nothing else now.", "x" * 500]
+    assert all(len(send_text) == 500 for send_text in send_texts)
+    choices = "".join(f'\n  - "{label}"' for label in labels[2:]) + "".join(
+        f'\n  - label: "{label}"\n    send: "{send_text}"' for label, send_text in zip(labels, send_texts)
+    )
+    post_choices(desk, choices="choices:" + choices)
     delivery.outcome = AgentNotWaiting("working")
     page.goto(url)
     expect(desk_choice(page).get_by_role("button")).to_have_count(6)
@@ -1382,5 +1476,14 @@ def test_the_desk_choice_sits_under_the_lead_and_fits_the_paper(
     for button in desk_choice(page).get_by_role("button").all():
         found = box(button)
         assert found["height"] >= put_away["height"]  # as easy to press as desk's own buttons
+        assert paper["x"] <= found["x"] and found["x"] + found["width"] <= paper["x"] + paper["width"]
+    # What the two choices send is listed whole under the buttons, inside the paper.
+    sends = desk_choice(page).locator(".choice-sends li")
+    expect(sends).to_have_count(2)
+    expect(sends.nth(1)).to_contain_text("x" * 500)
+    row = box(desk_choice(page).locator(".choices"))
+    for send in sends.all():
+        found = box(send)
+        assert row["y"] + row["height"] <= found["y"]
         assert paper["x"] <= found["x"] and found["x"] + found["width"] <= paper["x"] + paper["width"]
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")

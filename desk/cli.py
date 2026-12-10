@@ -3,7 +3,8 @@
 It reads the frontmatter to find the files the document names, and sends
 them with it. The server parses the rest, cleans and stores. Run in a herdr
 pane, it also sends the name of the pane's tab, so Peter can find the agent,
-and the pane's id, so desk can deliver a choice of his to it.
+and the pane's id with herdr's id for the agent session in it, so desk can
+deliver a choice of his to that session.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ from .statusdoc import StatusDocError, outline
 Send = Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]]
 # () -> the name of the herdr tab the post comes from; None when it isn't from one
 FindTabName = Callable[[], str | None]
+# () -> herdr's id for the agent session in the pane the post comes from; None when herdr knows of none
+FindAgentSessionId = Callable[[], str | None]
+# How long each herdr command gets to answer.
 HERDR_TIMEOUT_SECONDS = 2
 
 
@@ -31,11 +35,19 @@ class PostError(Exception):
     """The post didn't go through. The message is for the agent."""
 
 
-def post(path: Path, base_url: str, send: Send, find_tab_name: FindTabName, pane_id: str | None) -> str:
+def post(
+    path: Path,
+    base_url: str,
+    send: Send,
+    find_tab_name: FindTabName,
+    pane_id: str | None,
+    find_agent_session_id: FindAgentSessionId,
+) -> str:
     """Post the document at `path`; return the line to print.
 
-    The post goes through without a tab name if `find_tab_name` fails.
-    `pane_id` is the herdr pane the post comes from. None: it isn't from one.
+    `pane_id` is the herdr pane the post comes from. None: it isn't from one, and
+    `find_agent_session_id` isn't asked. The post goes through without a tab name
+    if `find_tab_name` fails, and without the agent session if `find_agent_session_id` does.
     """
     try:
         markdown = path.read_text()
@@ -59,19 +71,27 @@ def post(path: Path, base_url: str, send: Send, find_tab_name: FindTabName, pane
             for placeholder, name in doc.attachment_paths.items()
         },
     }
-    try:
-        tab_name = find_tab_name()
-    except Exception:  # noqa: BLE001 - whatever went wrong, the status update matters more than its tab
-        tab_name = None
+    tab_name = _found(find_tab_name)
     if tab_name:
         body["tab_name"] = tab_name
     if pane_id:
         body["pane_id"] = pane_id
+        agent_session_id = _found(find_agent_session_id)
+        if agent_session_id:
+            body["agent_session_id"] = agent_session_id
     url = f"{base_url.rstrip('/')}/api/status/{quote(doc.key.agent)}/{quote(doc.key.task)}"
     status, reply = send(url, body)
     if status != 200:
         raise PostError(str(reply.get("error") or reply.get("detail") or f"desk answered HTTP {status}"))
     return f"Posted {reply['agent']}/{reply['task']} (revision {reply['revision']}): {reply['url']}"
+
+
+def _found(find: Callable[[], str | None]) -> str | None:
+    """What `find` finds out about where the post comes from. None: nothing, or it failed."""
+    try:
+        return find()
+    except Exception:  # noqa: BLE001 - whatever went wrong, the status update matters more than where it's from
+        return None
 
 
 def _beside(folder: Path, name: str) -> Path:
@@ -103,6 +123,17 @@ def herdr_tab_name(herdr_path: str) -> str:
     if not isinstance(tab_name, str):
         raise TypeError(f"herdr gave {tab_name!r} as the tab's label")
     return tab_name
+
+
+def herdr_agent_session_id(herdr_path: str, pane_id: str) -> str | None:
+    """herdr's id for the agent session in a pane. None: herdr knows of none there. Raises if herdr can't say."""
+    session = _herdr(herdr_path, "pane", "get", pane_id)["pane"].get("agent_session")
+    if session is None:
+        return None
+    agent_session_id = session["value"]
+    if not isinstance(agent_session_id, str):
+        raise TypeError(f"herdr gave {agent_session_id!r} as the agent session's id")
+    return agent_session_id
 
 
 def _herdr(herdr_path: str, *args: str) -> dict[str, Any]:

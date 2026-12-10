@@ -63,7 +63,7 @@ _diffweb-serve-reload = {cmd = "python -m diffweb --reload", executor = "uv" }
 _diffweb-bun-test = "bun test tests/diffweb_age.test.ts tests/diffweb_parse.test.ts tests/diffweb_render.test.ts tests/diffweb_skeleton.test.ts tests/diffweb_tests_view.test.ts tests/diffweb_flame.test.ts"
 _diffweb-pytest = {cmd = "pytest tests/test_diffweb.py tests/test_diffweb_hud.py tests/test_diffweb_rust_tests.py tests/test_diffweb_emphasis.py tests/test_diffweb_skeleton.py tests/test_diffweb_testlist.py tests/test_diffweb_flame.py tests/test_diffweb_pr.py tests/test_diffweb_browser.py -q", executor = "uv" }
 
-# desk - PRs to review and agents' status updates, as paperwork. See desk/README.md
+# desk - PRs to review, agents' status updates and my own notes, as paperwork. See desk/README.md
 # The page script is TypeScript (desk/web/), bundled by bun into the gitignored desk/static/dist/.
 desk = {sequence = ["desk-build", "_desk-serve"]}
 desk-dev = {sequence = ["desk-build", "_desk-dev"]}

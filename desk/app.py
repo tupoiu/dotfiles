@@ -7,7 +7,7 @@ import base64
 import binascii
 import re
 import traceback
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
@@ -40,6 +40,9 @@ MAX_TAB_NAME_LENGTH = 64
 # A herdr pane id, such as "w7:pF". It becomes an argument to herdr's program, so it's one short
 # word that doesn't start like an option.
 _PANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,63}")
+# herdr's id for an agent session is the agent's own, in whatever form that agent uses. desk only
+# compares it with what herdr reports later, so it's kept as it comes, up to this length.
+MAX_AGENT_SESSION_ID_LENGTH = 512
 
 
 class AttachmentPost(BaseModel):
@@ -53,6 +56,14 @@ class StatusPost(BaseModel):
     attachments: dict[str, AttachmentPost] = Field(default_factory=dict)
     tab_name: str | None = None
     pane_id: str | None = None
+    agent_session_id: str | None = None
+
+    @field_validator("agent_session_id")
+    @classmethod
+    def _an_agent_session_id_or_none(cls, agent_session_id: str | None) -> str | None:
+        """Like the pane id, one that can't be an agent session's id is dropped, and the update's
+        choices can't be delivered."""
+        return agent_session_id if agent_session_id and len(agent_session_id) <= MAX_AGENT_SESSION_ID_LENGTH else None
 
     @field_validator("pane_id")
     @classmethod
@@ -97,7 +108,8 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     """`pr_refresh_seconds` None: never fetch pull requests in the background (tests).
 
     `allowed_hosts` are the Host headers answered, so a page on another site
-    that points its own name at 127.0.0.1 can't read the desk.
+    that points its own name at 127.0.0.1 can't read the desk. A page on another
+    site can't change the desk either: see `refuse_changes_from_another_site`.
     """
 
     @asynccontextmanager
@@ -111,6 +123,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     app = FastAPI(title="desk", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    app.middleware("http")(refuse_changes_from_another_site)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["asset"] = _asset_url
@@ -156,6 +169,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
             expected=StatusKey(agent=agent, task=task),
             tab_name=post.tab_name,
             pane_id=post.pane_id,
+            agent_session_id=post.agent_session_id,
         )
         return {
             "agent": update.key.agent,
@@ -238,6 +252,25 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         return "ok"
 
     return app
+
+
+async def refuse_changes_from_another_site(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Refuse a request that changes the desk if a page on another site sent it.
+
+    A browser lets any page send a POST to any address, and sends it before it decides whether
+    that page may read the answer. It says where the request comes from in `Origin` and
+    `Sec-Fetch-Site`. A request with neither isn't from a page: `desk post` and curl send none.
+    """
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        fetch_site = request.headers.get("sec-fetch-site")
+        from_another_origin = origin is not None and origin != str(request.base_url).rstrip("/")
+        if from_another_origin or fetch_site not in {None, "same-origin", "none"}:
+            error = "desk only takes changes from its own page, and this request came from another site"
+            return JSONResponse({"error": error}, status_code=403)
+    return await call_next(request)
 
 
 async def _refresh_forever(desk: Desk, every_seconds: float) -> None:

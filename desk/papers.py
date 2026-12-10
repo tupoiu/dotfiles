@@ -18,6 +18,7 @@ from .domain import (
     ActionKind,
     ActionLog,
     AgentNotWaiting,
+    AnotherSession,
     Block,
     Choice,
     ChoiceAttempt,
@@ -25,9 +26,11 @@ from .domain import (
     DeliveryFailed,
     Done,
     Failed,
+    LineTyped,
     Link,
     NeedsInput,
     NotConfirmed,
+    NotEntered,
     Note,
     NoteContent,
     PaneClosed,
@@ -155,6 +158,8 @@ class ChoiceView:
 
     label: str  # what the button says, and what names the choice to the API
     delivery_line: str  # what pressing it types into the agent's pane, for Peter to check
+    # The end of `delivery_line` that the agent wrote: what it asked to have sent after its label. "": nothing.
+    send_text: str
     is_chosen: bool  # Peter pressed it, and it was delivered
 
 
@@ -165,10 +170,11 @@ class DeskChoiceView:
     `Volatile.choice_outcome_label` says which one Peter pressed last, and when.
     """
 
-    caption: str  # above the buttons: "Send able-crane one of these"
+    caption: str  # above the buttons: "Send able-crane one of these". "" on an earlier revision
     choices: tuple[ChoiceView, ...]  # empty when the revision shown doesn't offer its choices
     can_choose: bool  # False: the buttons are drawn disabled
-    # Why no choice can be pressed, or why the last one pressed wasn't delivered. "": neither.
+    # Why no choice can be pressed, or what went wrong with the last one pressed: why nothing was
+    # typed, or what to look for in the agent's pane when the line was typed. "": neither.
     problem: str
 
 
@@ -499,7 +505,13 @@ def delivery_line(key: StatusKey, choice: Choice) -> str:
     line early and a control character could be a key press.
     """
     line = f'[desk] Peter chose "{_printable_line(choice.label)}" on your status update {key.task}.'
-    return f"{line} {_printable_line(choice.send_text)}" if choice.send_text else line
+    send_text = _typed_send_text(choice)
+    return f"{line} {send_text}" if send_text else line
+
+
+def _typed_send_text(choice: Choice) -> str:
+    """What the agent asked to have sent after the choice's label, as it's typed. "": nothing."""
+    return _printable_line(choice.send_text or "")
 
 
 def _printable_line(text: str) -> str:
@@ -515,12 +527,15 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
         return None
     agent = update.key.agent
     delivered_choice_label = attempt.label if attempt is not None and isinstance(attempt.outcome, Delivered) else None
-    if delivered_choice_label is not None:
-        problem = ""
-    elif update.pane_id is None:
+    if update.pane_id is None:
         problem = f"{agent} posted this outside herdr, so there's no pane to deliver a choice to."
-    elif attempt is not None:
-        problem = _not_delivered_label(attempt, agent, offers_choices=bool(choices))
+    elif update.agent_session_id is None:
+        problem = (
+            f"desk doesn't know which session of {agent} posted this, "
+            "so it can't tell whether that session is the one in the pane now."
+        )
+    elif attempt is not None and delivered_choice_label is None:
+        problem = _problem_label(attempt, agent, offers_choices=bool(choices))
     else:
         problem = ""
     return DeskChoiceView(
@@ -529,31 +544,44 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
             ChoiceView(
                 label=choice.label,
                 delivery_line=delivery_line(update.key, choice),
+                send_text=_typed_send_text(choice),
                 is_chosen=choice.label == delivered_choice_label,
             )
             for choice in choices
         ),
-        # One choice for each revision: a paper isn't a conversation.
-        can_choose=delivered_choice_label is None and update.pane_id is not None,
+        # One choice for each revision: a paper isn't a conversation. And once a choice's line is in
+        # the pane, or may be, another press would type the whole line there again.
+        can_choose=update.pane_id is not None
+        and update.agent_session_id is not None
+        and not (attempt is not None and isinstance(attempt.outcome, LineTyped)),
         problem=problem,
     )
 
 
-def _not_delivered_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> str:
-    """Why the choice Peter pressed last wasn't delivered, and what he can do about it."""
+def _problem_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> str:
+    """What went wrong with the choice Peter pressed last, and what he can do about it."""
     match attempt.outcome:
         case AgentNotWaiting(agent_status="working"):
             return f"Not delivered: {agent} is busy. Try again when it's waiting."
         case AgentNotWaiting(agent_status="blocked"):
             return f"Not delivered: {agent} is asking something in its pane. Answer it there, then try again."
+        case AgentNotWaiting(agent_status="idle" | "done" as agent_status):
+            return (
+                f"Not delivered: herdr reports {agent} as {agent_status}, "
+                "and this desk's config doesn't deliver to an agent in that status."
+            )
         case AgentNotWaiting():
             return f"Not delivered: herdr can't see {agent} waiting for input in its pane. It may have exited."
         case PaneClosed():
             return f"Not delivered: {agent}'s pane is closed."
+        case AnotherSession():
+            return f"Not delivered: another session is in {agent}'s pane now."
         case DeliveryFailed(reason=reason):
             return f"Not delivered: {reason}."
+        case NotEntered(reason=reason):
+            return f"Not entered: {reason}. Look at {agent}'s pane."
         case NotConfirmed():
-            return f"Typed into {agent}'s pane, but {agent} hasn't started on it. Look at its pane before you choose again."
+            return f"Typed into {agent}'s pane, but desk couldn't confirm {agent} started on it. Look at its pane."
         case Superseded():
             problem = f'Not delivered: {agent} posted again after it offered "{attempt.label}".'
             return f"{problem} These are its choices now." if offers_choices else problem

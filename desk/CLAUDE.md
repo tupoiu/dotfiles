@@ -4,7 +4,9 @@ Read [README.md](README.md) for what desk does and how it's layered, and
 [ROADMAP.md](ROADMAP.md) for the plan and the decisions behind it.
 
 Push logic to the backend: `papers.py` decides what's on the desk and how each
-paper reads, and `web/desk.ts` only draws what `GET /api/desk` returns.
+paper reads, and `web/desk.ts` draws the views the API returns. What the page
+decides itself is which view to show: what's held until the update button is
+pressed, and which revision a paper is pinned to.
 
 ### Names
 
@@ -54,18 +56,26 @@ case, `min`/`max`, `previous`/`next`, and action verbs (`add`/`remove`,
     record of his actions, which undo and redo work through. Saving a note,
     choosing a revision, looking and what an agent's post does to a paper
     aren't actions. (Three names in the page are older than this and looser:
-    `act` sends any of the six, the `actions` counter also counts note saves
-    and looks, and `.actions` is a paper's row of buttons.)
+    `act` sends any of the six; the `actions` counter also counts looks, note
+    saves, revision choices and desk choices; and `.actions` is a paper's row
+    of buttons, which a desk choice's row and a note's form use too.)
   - A **tab** is the herdr tab an agent posted from. Its **tab name** is what
     Peter called it there (herdr's word for that is the tab's "label"). A
-    **pane** is the herdr pane an agent's session runs in, inside a tab.
+    **pane** is the herdr pane an agent's session runs in, inside a tab. The
+    browser's tab is always a "browser tab": `tab_title` in the view is the
+    browser tab's title.
+  - An **agent session** is one run of an agent in a pane, and its **agent
+    session id** is herdr's id for it. A pane can hold one session after
+    another, so desk keeps the id with each post.
   - A **desk choice** is the small menu an agent puts on a status update. A
     **choice** is one of its options, and its **label** is what its button
     says. Peter **chooses** by pressing one. The choice is **delivered** when
-    its **delivery line** has been typed into the agent's pane and entered; the
-    **delivery** is the collaborator that does that, through herdr. A
-    **choice attempt** is Peter's latest press on one revision, with its
-    **outcome**. Choosing isn't an action: it can't be undone.
+    its **delivery line** has been typed into the agent's pane and entered,
+    and herdr saw the agent start on it; the **delivery** is the collaborator
+    that does that, through herdr. A **choice attempt** is Peter's latest
+    press on one revision, with its **outcome**. A press on an earlier
+    revision's choice is kept with the latest revision, as superseded.
+    Choosing isn't an action: it can't be undone.
   - **Important** and **urgent** are the two flag levels. "Stale" is only for
     a working agent that hasn't posted in time.
 - **Write each word in full** (`revision`, not `rev`), except known terms and

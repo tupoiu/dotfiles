@@ -1,6 +1,8 @@
-// The desk page. It draws the view the backend returns and sends Peter's
-// actions back. Which papers exist, where they sit, and what they say is all
-// decided by the backend (desk/papers.py).
+// The desk page. It draws the views the backend returns and sends back what
+// Peter does. Which papers exist, where they sit, and what they say is all
+// decided by the backend (desk/papers.py). What the page decides is which view
+// to show: what's held until the update button is pressed (`shown` and
+// `latest`), and which revision a paper is pinned to.
 
 type Flag = { level: "important" | "urgent"; label: string };
 type Volatile = {
@@ -16,9 +18,11 @@ type MuteGroup = { label: string; options: MuteOption[]; default_option_id: stri
 type EditableNote = { note_id: string; text: string };
 type ShownRevision = { number: number; label: string; is_latest: boolean; previous_number: number | null };
 type RevisionOption = { number: number; label: string; title: string; age_label: string; is_latest: boolean };
-// One choice of a desk choice. `delivery_line` is what pressing it types into the agent's pane.
-type Choice = { label: string; delivery_line: string; is_chosen: boolean };
+// One choice of a desk choice. `delivery_line` is what pressing it types into the agent's pane, and
+// `send_text` the end of that line that the agent wrote ("": nothing; missing when the server is older).
+type Choice = { label: string; delivery_line: string; send_text?: string; is_chosen: boolean };
 // A status update's desk choice: the choices its agent offers Peter, and whether one can be pressed.
+// `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 type DeskChoice = { caption: string; choices: Choice[]; can_choose: boolean; problem: string };
 type Paper = {
   id: string;
@@ -94,12 +98,14 @@ const built = new Map<string, { fingerprint: string; el: HTMLElement }>();
 // The collapsible blocks Peter has opened: "paper id\nposition\nblock title".
 const openBlocks = new Set<string>();
 // The papers Peter has turned back to an earlier revision: paper id -> that revision's number.
-// It's this tab's own state. The server isn't told, and a reload shows the latest again.
+// It's this browser tab's own state. The server isn't told, and a reload shows the latest again.
 const pinnedRevisionByPaperId = new Map<string, number>();
 // The revision each tablet shows, as last drawn.
 const drawnRevisions = new WeakMap<HTMLElement, ShownRevision>();
 let firstRender = true;
-// Goes up with every action and every look, so a poll that started before one can't take an older view for the latest.
+// Goes up with everything Peter does on this page that's sent to the server or changes which view a
+// paper shows: an action, a look, a note save, a revision choice, a desk choice, an undo or a redo.
+// A poll or a look that started before one of those can then tell that its answer is older.
 let actions = 0;
 // What went wrong with the last action, kept on screen for a while.
 let failure: { message: string; until: number } | null = null;
@@ -289,7 +295,7 @@ function editNote(tablet: HTMLElement, paper: Paper, note: EditableNote): void {
       const view = await send("PUT", `/api/notes/${encodeURIComponent(note.note_id)}`, { text });
       if (!view) return false;
       close();
-      drawActionResult(view, [paper.id]);
+      drawWhatPeterDid(view, [paper.id]);
       focusEditButton();
       return true;
     },
@@ -319,7 +325,7 @@ function buildNewNote(writeButton: HTMLElement): HTMLElement {
         const view = await send("POST", "/api/notes", { text });
         if (!view) return false;
         tablet.remove();
-        drawActionResult(view, unknownNoteIds(view));
+        drawWhatPeterDid(view, unknownNoteIds(view));
         writeButton.focus();
         return true;
       },
@@ -347,7 +353,7 @@ async function showRevision(paperId: string, revision: number | null, focusClass
     showServerUnreachable();
     return;
   }
-  drawActionResult(await fetchPinnedRevisions(fetched), [paperId]);
+  drawWhatPeterDid(await fetchPinnedRevisions(fetched), [paperId]);
   const tablet = built.get(paperId)?.el;
   if (!tablet) return;
   // The tablet was rebuilt: put the keyboard back in its revision corner.
@@ -509,10 +515,11 @@ function updateRevisionCorner(tablet: HTMLElement, paper: Paper): void {
 /**
  * A status update's desk choice: the choices its agent offers, as a row of buttons under a caption
  * that says who they go to. Pressing one sends it to the server, which types it into the agent's
- * pane. Below the buttons the paper says why a choice can't be pressed or wasn't delivered, and
- * which one Peter pressed last (updateVolatile() fills that in, because it tells the time).
+ * pane. Below the buttons the paper says what each choice sends after its label, if the agent asked
+ * for more than the label; why no choice can be pressed, or what went wrong with the last one
+ * pressed; and which one Peter pressed last (updateVolatile() fills that in, because it tells the time).
  */
-function deskChoiceMenu(paper: Paper, deskChoice: DeskChoice): HTMLElement {
+function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoice): HTMLElement {
   const menu = el("div", "desk-choice");
   menu.tabIndex = -1; // so that the keyboard can be put back here after a choice
   const buttons = deskChoice.choices.map((choice) => {
@@ -530,13 +537,15 @@ function deskChoiceMenu(paper: Paper, deskChoice: DeskChoice): HTMLElement {
     menu.classList.add("is-sending");
     const view = await send("POST", "/api/papers/choose", {
       paper_id: paper.id,
-      revision: paper.revision?.number,
+      // The revision the paper shows now, which isn't always the one it was built with: a post of
+      // the same content moves the revision on and leaves the tablet, with these buttons, as it is.
+      revision: drawnRevisions.get(tablet)?.number,
       label: choice.label,
     });
     menu.classList.remove("is-sending");
     for (const node of buttons) node.disabled = !deskChoice.can_choose;
     if (!view) return;
-    drawActionResult(view, [paper.id]);
+    drawWhatPeterDid(view, [paper.id]);
     // The tablet was rebuilt if the choice changed anything: put the keyboard back on the button
     // if it can be pressed again, and on the menu if it can't.
     const drawnMenu = built.get(paper.id)?.el.querySelector<HTMLElement>(".desk-choice");
@@ -552,6 +561,19 @@ function deskChoiceMenu(paper: Paper, deskChoice: DeskChoice): HTMLElement {
     const row = el("div", "actions choices");
     row.append(...buttons);
     menu.append(el("p", "choice-caption", deskChoice.caption), row);
+    // The agent's own words, which arrive in its pane as if Peter had typed them: he reads them here
+    // before he presses, not only in a tooltip.
+    const sends = deskChoice.choices.flatMap((choice) => {
+      if (!choice.send_text) return [];
+      const item = el("li");
+      item.append(el("span", "", `"${choice.label}" also sends: `), el("span", "choice-send-text", choice.send_text));
+      return [item];
+    });
+    if (sends.length) {
+      const list = el("ul", "choice-sends");
+      list.append(...sends);
+      menu.append(list);
+    }
   }
   menu.append(el("p", "choice-problem", deskChoice.problem), el("p", "choice-outcome"));
   return menu;
@@ -602,7 +624,7 @@ function buildPaper(paper: Paper): HTMLElement {
   if (paper.note_html) body.append(rich(paper.note_html, "paper-note"));
   body.append(el("p", "wait-note"));
   if (paper.lead_html) body.append(rich(paper.lead_html, "rich status-lead"));
-  if (paper.desk_choice) body.append(deskChoiceMenu(paper, paper.desk_choice));
+  if (paper.desk_choice) body.append(deskChoiceMenu(tablet, paper, paper.desk_choice));
   if (paper.todos.length) {
     const progress = el("progress", "todo-progress");
     progress.max = paper.todos.length;
@@ -829,8 +851,9 @@ type HeldUpdates = { count: number; needsMeCount: number };
 /**
  * How much the update button would change: the papers that `latest` has differently from `shown`
  * (new, gone, moved to another section, or saying something else), and how many of those need Peter.
- * One needs him if it's now in "Needs me", or its flag is new or has gone up. Papers that only
- * changed their order in a section aren't counted.
+ * One needs him if it's now in "Needs me", or it has a flag whose level isn't the one shown (so a
+ * flag that went from urgent to important counts too). Papers that only changed their order in a
+ * section aren't counted.
  */
 function countHeldUpdates(shown: DeskView, latest: DeskView): HeldUpdates {
   const shownAppearanceByPaperId = appearanceByPaperId(shown);
@@ -895,8 +918,8 @@ function withPaperAtLatest(shown: DeskView, latest: DeskView, paperId: string): 
   return {
     ...latest,
     sections: latest.sections.map((latestSection) => {
-      const shownPaperById = shown.sections.find((section) => section.id === latestSection.id)?.papers ?? [];
-      return { ...latestSection, papers: withItemAtLatest(shownPaperById, latestSection.papers, paperId).map(withChangedMark) };
+      const shownPapers = shown.sections.find((section) => section.id === latestSection.id)?.papers ?? [];
+      return { ...latestSection, papers: withItemAtLatest(shownPapers, latestSection.papers, paperId).map(withChangedMark) };
     }),
     muted: withItemAtLatest(shown.muted, latest.muted, paperId),
     put_away: withItemAtLatest(shown.put_away, latest.put_away, paperId),
@@ -945,10 +968,11 @@ function draw(): void {
 }
 
 /**
- * Draw what Peter just did to the papers `paperIds`. `view` is the desk as the server has it now:
- * those papers are drawn as it has them, and whatever else it has differently stays held.
+ * Draw what Peter just did to the papers `paperIds`: an action, a note save, a revision choice or
+ * a desk choice. `view` is the desk as the server has it now: those papers are drawn as it has
+ * them, and whatever else it has differently stays held.
  */
-function drawActionResult(view: DeskView, paperIds: string[]): void {
+function drawWhatPeterDid(view: DeskView, paperIds: string[]): void {
   shown = paperIds.reduce((merged, paperId) => withPaperAtLatest(merged, view, paperId), shown ?? view);
   latest = view;
   draw();
@@ -1002,7 +1026,7 @@ function undoOrRedo(direction: "undo" | "redo"): Promise<void> {
     hideConfirmation();
     // The action that was undone is now the one that redo would do, and the other way round.
     const action = direction === "undo" ? view.redo : view.undo;
-    drawActionResult(view, action ? [action.paper_id] : []);
+    drawWhatPeterDid(view, action ? [action.paper_id] : []);
   });
   return undoOrRedoQueue;
 }
@@ -1154,17 +1178,39 @@ async function look(): Promise<void> {
   lookIsInFlight = true;
   try {
     actions += 1; // a poll that began before the look is older than it
-    const fetched = await sendLook();
-    actions += 1;
-    if (!fetched) {
+    let actionsAtFetch = actions;
+    const looked = await sendLook();
+    let view = looked && (await fetchPinnedRevisions(looked));
+    // If Peter did something while the answer was on its way, the answer is older than what the
+    // page has drawn of that, and drawing it would undo it on the page (a paper he put away would
+    // come back). So the page asks for the desk as it is after what he did. Which papers to
+    // outline is still the look's to say.
+    while (looked && view && actionsAtFetch !== actions) {
+      actionsAtFetch = actions;
+      const fetched = await fetchJson<DeskView>("/api/desk");
+      view = fetched && withChangedMarksOf(await fetchPinnedRevisions(fetched), looked);
+    }
+    if (!view) {
       showServerUnreachable();
       return;
     }
-    shown = latest = await fetchPinnedRevisions(fetched);
+    actions += 1;
+    shown = latest = view;
     draw();
   } finally {
     lookIsInFlight = false;
   }
+}
+
+/** `view` with the papers marked as changed that `looked`, a look's answer, has marked. */
+function withChangedMarksOf(view: DeskView, looked: DeskView): DeskView {
+  const markedIds = new Set(
+    papersOnDesk(looked)
+      .filter((paper) => paper.changed_since_look)
+      .map((paper) => paper.id),
+  );
+  const withMark = (paper: Paper): Paper => (markedIds.has(paper.id) ? { ...paper, changed_since_look: true } : paper);
+  return { ...view, sections: view.sections.map((section) => ({ ...section, papers: section.papers.map(withMark) })) };
 }
 
 /** Ask the server for the desk, as the page does every 5 seconds. What it answers is held, not drawn (draw()). */
@@ -1212,7 +1258,7 @@ async function send(method: "POST" | "PUT", url: string, body: Record<string, un
 async function act(action: string, body: { paper_id: string } & Record<string, unknown>): Promise<void> {
   const view = await send("POST", `/api/papers/${action}`, body);
   if (!view) return;
-  drawActionResult(view, [body.paper_id]);
+  drawWhatPeterDid(view, [body.paper_id]);
   // The action that undo would now reverse is this one, unless the paper already was as asked.
   if (view.undo?.paper_id === body.paper_id) showConfirmation(view.undo);
 }

@@ -73,7 +73,7 @@ def test_states() -> None:
         (doc("state: needs_input\nneeds: {kind: auth}"), "needs.what is required"),
         (doc("state: working\nhtml: {my pic: a.html}"), "can't be a key"),
         (doc("state: working\nhtml: {x: a.html}\nattach: {x: a.png}"), "both `html` and `attach`"),
-        (doc("state: working", "# " + "long " * 40 + "\n"), "keep it under 160"),
+        (doc("state: working", "# " + "long " * 40 + "\n"), "keep it to 160"),
     ],
 )
 def test_a_bad_document_says_what_to_fix(markdown: str, message: str) -> None:
