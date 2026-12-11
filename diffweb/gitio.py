@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import structural
+from . import rust_tests, structural
 from .config import DiffwebConfig, EmphasisRule
 
 # The sentinel end-of-range meaning "whatever is on disk right now".
@@ -344,6 +344,59 @@ def commit_stats(path: str, start: str, end: str, limit: int = 500) -> dict[str,
         added, removed = _INSERTIONS.search(rest), _DELETIONS.search(rest)
         stats[sha.strip()] = (int(added.group(1)) if added else 0, int(removed.group(1)) if removed else 0)
     return stats
+
+
+def commit_test_stats(
+    path: str, start: str, end: str, patterns: Sequence[str], limit: int = 500
+) -> dict[str, tuple[int, int]]:
+    """Test lines added and removed by each commit in start..end, keyed on its sha.
+
+    The same two kinds of test as *hide tests*: lines of the files `patterns`
+    match, and the test region of each other `.rs` file (see rust_tests). A
+    commit that touches no test is left out; a merge counts as nothing.
+
+    Slower than `commit_stats`: the Rust half reads both sides of each `.rs`
+    file each commit changes.
+    """
+    start_sha, end_sha = resolve_ref(path, start), resolve_ref(path, end)
+    span = f"{start_sha}..{end_sha}"
+    stats: dict[str, list[int]] = {}
+
+    def add(sha: str, added: int, removed: int) -> None:
+        if added or removed:
+            s = stats.setdefault(sha, [0, 0])
+            s[0] += added
+            s[1] += removed
+
+    if patterns:
+        out = _try_git(
+            path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", span,
+            "--", *test_pathspecs(patterns, exclude=False),
+        ) or ""
+        for chunk in out.split("\x1e")[1:]:
+            sha, _, rest = chunk.partition("\n")
+            added, removed = _INSERTIONS.search(rest), _DELETIONS.search(rest)
+            add(sha.strip(), int(added.group(1)) if added else 0, int(removed.group(1)) if removed else 0)
+
+    rust = _try_git(
+        path, "log", f"--max-count={limit}", "--format=%x1e%H", "-p", "--no-color", "-M", span,
+        "--", "*.rs", *test_pathspecs(patterns, exclude=True),
+    ) or ""
+    for chunk in rust.split("\x1e")[1:]:
+        sha, _, patch = chunk.partition("\n")
+        sha = sha.strip()
+
+        def read(side: str, file: str, sha: str = sha) -> str | None:
+            try:
+                data = blob_bytes(path, f"{sha}~1" if side == "old" else sha, file)
+            except (ValueError, GitError):
+                return None
+            return data.decode("utf-8", "replace") if data is not None else None
+
+        _, hidden = rust_tests.hide(patch.lstrip("\n"), read)
+        for h in hidden.values():
+            add(sha, h.added, h.removed)
+    return {sha: (a, r) for sha, (a, r) in stats.items()}
 
 
 def _diff_args(start: str, end: str) -> list[str]:

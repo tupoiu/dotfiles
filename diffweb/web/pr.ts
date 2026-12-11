@@ -102,6 +102,9 @@ export function initPr(host: PrHost): PrPage {
   let opened: Opened | null = null;
   let commits: Commit[] = [];       // oldest first: the order the rail lists them in
   let stats: Record<string, [number, number]> = {};
+  // Each commit's test lines, asked for after `stats` (they're slower to
+  // count); null until they arrive. A commit with no tests has no entry.
+  let testStats: Record<string, [number, number]> | null = null;
   let files: RailFile[] = [];
   let review: Record<string, string> = {};
   let anchorAt: number | null = null;  // where a shift-click range starts
@@ -243,6 +246,13 @@ export function initPr(host: PrHost): PrPage {
     return s && (s[0] || s[1]) ? ` · <span class="add">+${s[0]}</span> <span class="del">−${s[1]}</span>` : "";
   };
 
+  // Nothing until the counts arrive, and nothing for a merge.
+  const testsHtml = (c: Commit): string => {
+    if (!testStats || c.merge) return "";
+    const s = testStats[c.sha];
+    return s ? `tests <span class="add">+${s[0]}</span> <span class="del">−${s[1]}</span>` : "no tests";
+  };
+
   const commitAge = (at: number): string => age2(Date.now() / 1000 - at);
 
   // The ages move on while the page is open; only their text is redrawn.
@@ -262,7 +272,8 @@ export function initPr(host: PrHost): PrPage {
       return `${line}<li><button type="button" class="commit" data-i="${i}" aria-pressed="false" title="${esc(title)}">` +
         `<span class="dot"></span><span><span class="sub">${esc(c.subject)}</span>` +
         `<span class="sha"><span>${esc(c.short)}${c.merge ? " · merge" : ""}<span class="cstat" data-sha="${c.sha}">${statHtml(c.sha)}</span></span>` +
-        `<span class="cwhen" data-at="${c.at}">${commitAge(c.at)}</span></span></span></button></li>`;
+        `<span class="cwhen" data-at="${c.at}">${commitAge(c.at)}</span></span>` +
+        `<span class="ctests" data-i="${i}">${testsHtml(c)}</span></span></button></li>`;
     });
     // Name the ends, so it's plain which way the list runs.
     if (commits.length > 1) {
@@ -417,7 +428,8 @@ export function initPr(host: PrHost): PrPage {
       commits = [...data.commits].reverse();
       anchorAt = null;
       fillSelects(keep);
-      void loadStats();
+      testStats = null;
+      void loadStats().then(loadTests);
     }
     drawCommits();
     // The list is oldest first and scrolls in its box: start at the newest,
@@ -435,6 +447,19 @@ export function initPr(host: PrHost): PrPage {
     } catch { return; }
     for (const span of $commits.querySelectorAll<HTMLElement>(".cstat")) {
       span.innerHTML = statHtml(span.dataset.sha!);
+    }
+  }
+
+  // Last of the rail's loads: the commits' test lines.
+  async function loadTests(): Promise<void> {
+    const head = opened?.head;
+    try {
+      const r = await fetch(`${host.api}/commit-tests`);
+      if (!r.ok || opened?.head !== head) return;
+      testStats = (await r.json()) as Record<string, [number, number]>;
+    } catch { return; }
+    for (const span of $commits.querySelectorAll<HTMLElement>(".ctests")) {
+      span.innerHTML = testsHtml(commits[Number(span.dataset.i)]!);
     }
   }
 

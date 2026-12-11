@@ -882,6 +882,20 @@ def test_remerge_and_true_diffs_do_not_share_a_cache_entry(
     assert first == third and first != second
 
 
+def test_commit_test_stats_count_test_files_and_rust_tests_in_a_file(world: dict[str, Path]) -> None:
+    repo = world["repo"]
+    start = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "tests").mkdir()
+    commit(repo, "tests/test_x.py", "def test_a():\n    pass\n", "add a test file")
+    commit(repo, "lib.rs", "fn f() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n", "add lib.rs with tests")
+    commit(repo, "lib.rs", "fn f() { g() }\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n", "change the code only")
+    commit(repo, "a.txt", "ONE\n", "no tests")
+    sha = lambda n: git(repo, "rev-parse", f"HEAD~{n}").strip()  # noqa: E731
+    stats = gitio.commit_test_stats(str(repo), start, "HEAD", DiffwebConfig().tests.paths)
+    # lib.rs's test region is its last four lines; its code lines don't count.
+    assert stats == {sha(3): (2, 0), sha(2): (4, 0)}
+
+
 def _enable_structural(tmp_path: Path, **extra: object) -> None:
     p = tmp_path / "diffweb.yaml"
     data = yaml.safe_load(p.read_text())

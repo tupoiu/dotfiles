@@ -898,6 +898,11 @@ def api_pr_commit_stats(owner: str, repo: str, number: int, config: DiffwebConfi
     return prs.commit_stats(config, _pr_ref(owner, repo, number))
 
 
+@app.get("/api/pr/{owner}/{repo}/{number}/commit-tests")
+def api_pr_commit_tests(owner: str, repo: str, number: int, config: DiffwebConfig = Depends(get_config)) -> Any:
+    return prs.commit_test_stats(config, _pr_ref(owner, repo, number))
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon() -> Any:
     return RedirectResponse("/static/favicon.svg", status_code=301)

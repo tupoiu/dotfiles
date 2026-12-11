@@ -416,6 +416,18 @@ def commit_stats(config: DiffwebConfig, ref: PrRef) -> dict[str, tuple[int, int]
     return gitio.commit_stats(wt.path, gitio.merge_base(wt.path, wt.base, wt.head), wt.head)
 
 
+def commit_test_stats(config: DiffwebConfig, ref: PrRef) -> dict[str, tuple[int, int]]:
+    """Test lines added and removed by each of the PR's commits: test files and
+    Rust tests inside other files, as *hide tests* reads them. The page asks for
+    these last, after `commit_stats`, because the Rust half reads every `.rs`
+    file each commit changes."""
+    wt = source(ref, config)
+    if wt is None:
+        raise PrError("the pull request has not been fetched")
+    base = gitio.merge_base(wt.path, wt.base, wt.head)
+    return gitio.commit_test_stats(wt.path, base, wt.head, config.tests.paths)
+
+
 # --- the landing page -------------------------------------------------------
 
 

@@ -364,6 +364,11 @@ def test_commit_stats_are_per_commit(client: TestClient, author: Path) -> None:
     assert stats == {rev(author, "feature"): [2, 0], rev(author, "feature~1"): [1, 1]}
 
 
+def test_commit_tests_leave_out_commits_without_tests(client: TestClient) -> None:
+    client.get(PR)
+    assert client.get(f"{PR}/commit-tests").json() == {}
+
+
 def test_a_pr_has_no_working_tree(client: TestClient) -> None:
     client.get(PR)
     # The repo is bare, so its own files (config, HEAD) must not be readable as a "working tree".

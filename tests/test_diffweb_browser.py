@@ -182,6 +182,9 @@ def test_the_pr_page_picks_its_range_in_the_rail(browser: sync_api.Browser, pr_s
     assert page.eval_on_selector_all("#commits .sub", "els => els.map(e => e.textContent)") == ["change a", "add c"]
     # The ends are named, so the order reads without knowing it.
     assert page.eval_on_selector_all("#commits .end-mark", "els => els.map(e => e.textContent)") == ["oldest", "newest · head"]
+    # Each commit's test lines arrive last; neither of these has any.
+    page.wait_for_function("() => [...document.querySelectorAll('#commits .ctests')].every(e => e.textContent)")
+    assert page.eval_on_selector_all("#commits .ctests", "els => els.map(e => e.textContent)") == ["no tests", "no tests"]
     assert page.eval_on_selector_all("#tree li[data-path] a", "els => els.map(e => e.textContent)") == ["a.txt", "c.py"]
     assert page.query_selector(".dw-file-list") is None  # the rail is the file list
     assert not page.is_visible("#scope-new")  # nothing is new on a first look
