@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk · Three mockups of the reviews section</title>
+  <!-- Claude wrote this mockup on 11 December 2026. The pull requests are the ones on Peter's desk that
+       day. Their CI states and the reviewers still asked for are made up: desk doesn't fetch those yet
+       (diffweb's HUD does). Each mockup is 640px wide, about the width of the left column at 1440px. -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+  <style>
+    :root {
+      --ink: #282b24;
+      --quiet: #55594e;
+      --paper: #fffcf4;
+      --mine: #244b40;
+      --bezel: #45473e;
+      --edge: #292f2a;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      --sans: "DM Sans", system-ui, sans-serif;
+      --tablet-shadow: 0 3px var(--edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #f3eadd url(wood.svg) repeat; color: var(--ink); font: 400 16px/1.5 var(--sans); }
+    h2, h3, h4, p { margin: 0; }
+
+    .mock { width: 640px; margin: 0 auto; padding: 18px 0 26px; }
+    .mock-name { padding: 0 12px 10px; color: #39473b; font: 500 .8rem/1.4 var(--mono); }
+    .mock-name b { color: var(--ink); }
+    .area { padding: 15px 12px 6px; border-top: 1px solid #9c876c; border-left: 1px solid #b39d80; box-shadow: inset 1px 1px #fffaf0; }
+    .area-title { margin-block-end: 14px; color: #514333; font: 600 .81rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .14em; text-shadow: 0 1px #fff8ed; }
+
+    .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* --- A: a dark screen, one table, like diffweb's HUD --------------------------- */
+
+    .hud-a {
+      overflow: hidden;
+      padding-block-end: 4px;
+      border: 2px solid #1b1f1b;
+      border-radius: 8px;
+      background: #0e1713;
+      box-shadow: 0 3px #0c0f0c, 0 8px 13px -3px #3c302c80, inset 0 0 0 1px #2a3a31;
+      color: #cfe3d4;
+      font: 500 11px/1.35 var(--mono);
+    }
+
+    .hud-a .bar { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border-bottom: 1px solid #22332a; color: #8fb39c; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; }
+    .hud-a .bar b { color: #e6f1e8; font-weight: 600; }
+    .hud-a .bar .right { margin-inline-start: auto; letter-spacing: .03em; text-transform: none; }
+    .hud-a .live { width: 7px; height: 7px; border-radius: 50%; background: #63e08d; box-shadow: 0 0 6px #63e08d; }
+    .hud-a h3 { display: flex; gap: 8px; margin: 11px 12px 3px; color: #6fa884; font: 600 10.5px/1.4 var(--mono); letter-spacing: .13em; text-transform: uppercase; }
+    .hud-a h3 b { color: #cfe3d4; }
+    .hud-a h4 { margin: 5px 12px 1px; color: #5c7f6a; font: 500 10.5px/1.4 var(--mono); }
+    .row-a { display: grid; grid-template-columns: 48px minmax(0, 1fr) 9px 96px 118px 26px; align-items: center; gap: 0 8px; padding: 2.5px 12px; }
+    .row-a:hover, .row-a.is-pointed-at { background: #16261e; }
+    .row-a .num { color: #63e08d; }
+    .row-a .num.draft { color: #7d9086; }
+    .row-a .title { color: #e6f1e8; font: 500 12.5px/1.35 var(--sans); }
+    .row-a .who, .row-a .act { color: #8fb39c; }
+    .row-a .act, .row-a .age { text-align: end; font-size: 10.5px; }
+    .row-a .age { color: #cfe3d4; }
+    .hud-a .pass { color: #63e08d; }
+    .hud-a .fail { color: #ff7a6b; }
+    .hud-a .run { color: #f0b952; }
+    .hud-a .none { color: #4d6156; }
+    .hud-a .late { color: #ff7a6b; font-weight: 600; }
+    .hud-a .warn { color: #f0b952; font-weight: 600; }
+    .hud-a .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-block-start: 10px; padding: 6px 12px 3px; border-top: 1px solid #22332a; color: #5c7f6a; font-size: 10px; }
+
+    /* --- B: papers for what's asked of Peter; a pale screen for his own ------------- */
+
+    .tab { position: relative; padding: 8px 12px 7px; border: 2px solid var(--bezel); border-radius: 8px; background: var(--paper); box-shadow: var(--tablet-shadow); }
+    .tab + .tab { margin-block-start: 10px; }
+    .tab.urgent { background: #fff3ec; }
+    .tab .line-1 { font: 700 13.9px/1.35 var(--sans); }
+    .tab .repo { color: var(--quiet); font: 500 11px/1.5 var(--mono); }
+    .tab .line-2 { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; color: var(--quiet); font: 500 11.2px/1.5 var(--sans); }
+    .tab .line-2 b { color: var(--ink); font-weight: 500; }
+    .pill { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font: 700 11.2px/1.5 var(--sans); white-space: nowrap; }
+    .pill.open { background: #e9f7ec; color: #15803a; }
+    .pill.draft { color: var(--quiet); }
+    .author { padding: 1px 6px; border-radius: 999px; background: #e9d2a7; color: #42331b; font-weight: 600; line-height: 1.3; }
+    .flag { position: absolute; top: -11px; right: 12px; padding: 3px 7px; font: 600 .66rem/1.2 var(--mono); letter-spacing: .08em; }
+    .flag.urgent { background: #9c302a; color: #fff8ef; transform: rotate(2deg); }
+    .flag.important { border: 1px solid #aa8551; background: #f2d69b; color: #543719; }
+
+    .ledger-b { overflow: hidden; margin-block-start: 16px; border: 2px solid var(--bezel); border-radius: 8px; background: #edf0e7; box-shadow: var(--tablet-shadow); }
+    .ledger-b .bar { display: flex; align-items: center; gap: 9px; padding: 6px 12px; background: var(--mine); color: #eef4ea; font: 600 10.5px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .ledger-b .bar .right { margin-inline-start: auto; color: #b9d2c2; font-weight: 400; letter-spacing: .03em; text-transform: none; }
+    .ledger-b h3 { display: flex; gap: 8px; padding: 5px 12px 4px; border-top: 1px solid #c3cab8; background: #dfe5d8; color: #4b5a4d; font: 600 10.5px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .ledger-b h3 b { color: var(--ink); }
+    .row-b { display: grid; grid-template-columns: 8px auto minmax(0, 1fr) auto; align-items: baseline; gap: 0 8px; padding: 5px 12px; border-top: 1px solid #d5dacb; }
+    .row-b .lamp { align-self: start; width: 8px; height: 8px; margin-block-start: 6px; border-radius: 50%; }
+    .lamp.pass { background: #15803a; }
+    .lamp.fail { background: #c0352c; }
+    .lamp.run { background: #d08a1c; }
+    .lamp.none { border: 1.5px solid #8a8d82; }
+    .row-b .title { font: 600 13px/1.35 var(--sans); }
+    .row-b .age { color: var(--quiet); font: 500 10.5px/1.4 var(--mono); white-space: nowrap; }
+    .row-b .meta { grid-column: 3 / -1; display: flex; flex-wrap: wrap; gap: 0 12px; color: #5a6155; font: 500 10.5px/1.55 var(--mono); }
+    .row-b .ok { color: #15803a; }
+    .row-b .no { color: #a8312a; }
+    .row-b .reply { color: #7a4a00; font-weight: 600; }
+    .row-b.is-draft { padding-block: 3px; }
+    .row-b.is-draft .title { color: #3f4339; font-weight: 500; }
+
+    /* --- C: a dark glass board, grouped by who has to act next ----------------------- */
+
+    .board-c {
+      padding: 12px;
+      border: 1px solid #0b0e14;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #1b2131, #11151e);
+      box-shadow: 0 3px #0a0c11, 0 10px 18px -4px #2b243099, inset 0 1px #ffffff1a;
+      color: #e6ebf5;
+      font: 500 12px/1.35 var(--sans);
+    }
+
+    .counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .counter { padding: 8px 10px 7px; border: 1px solid #ffffff14; border-radius: 8px; background: #ffffff0a; }
+    .counter b { display: block; font: 600 22px/1.05 var(--mono); }
+    .counter span { color: #8d97ab; font: 500 9.5px/1.3 var(--mono); letter-spacing: .07em; text-transform: uppercase; }
+    .c-red { color: #ff9c90; }
+    .c-amber { color: #ffc46b; }
+    .c-green { color: #62e39a; }
+    .c-cyan { color: #74d4ff; }
+    .board-c h3 { display: flex; align-items: baseline; gap: 8px; margin: 13px 2px 5px; color: #8d97ab; font: 600 10.5px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+    .board-c h3 b { color: #e6ebf5; }
+    .board-c h3 .right { margin-inline-start: auto; font-weight: 400; letter-spacing: .03em; text-transform: none; }
+    .row-c { display: grid; grid-template-columns: 3px 46px minmax(0, 1fr) auto; align-items: center; gap: 0 8px; overflow: hidden; margin-block-start: 3px; padding: 5px 8px 5px 0; border-radius: 6px; background: #ffffff09; }
+    .row-c .rail { align-self: stretch; margin-block: -5px; background: currentColor; }
+    .row-c .num { color: #9fb0c9; font: 500 11px/1.3 var(--mono); }
+    .row-c .title { color: #eef1f8; font-weight: 600; font-size: 12.5px; }
+    .tag { padding: 2px 8px; border: 1px solid #ffffff22; border-radius: 999px; background: #ffffff0d; font: 600 10.5px/1.4 var(--mono); white-space: nowrap; }
+    .tag.c-red { border-color: #ff8b7e66; background: #ff8b7e1c; }
+    .tag.c-amber { border-color: #ffc46b55; background: #ffc46b17; }
+    .tag.c-green { border-color: #62e39a55; background: #62e39a17; }
+    .tag.c-cyan { border-color: #74d4ff55; background: #74d4ff14; }
+    .tag.quiet { color: #9fb0c9; font-weight: 500; }
+    .drafts-c { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px; }
+    .draft-c { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 0 6px; padding: 4px 8px; border: 1px dashed #ffffff24; border-radius: 6px; color: #aab3c5; font-size: 11.5px; }
+    .draft-c .num, .draft-c .age { color: #7f8aa0; font: 500 10.5px/1.5 var(--mono); }
+  </style>
+</head>
+<body>
+  <section class="mock" id="mock-a">
+    <p class="mock-name"><b>A · HUD table.</b> Every pull request in one dark screen, one line each, in the HUD's groups.</p>
+    <div class="area"><h2 class="area-title">Reviews</h2><div class="hud-a" id="hud-a"></div></div>
+  </section>
+
+  <section class="mock" id="mock-b">
+    <p class="mock-name"><b>B · Papers and a ledger.</b> What's asked of you stays paper. Your own pull requests are one pale screen.</p>
+    <div class="area"><h2 class="area-title">Reviews</h2><div id="papers-b"></div><div class="ledger-b" id="ledger-b"></div></div>
+  </section>
+
+  <section class="mock" id="mock-c">
+    <p class="mock-name"><b>C · Board by next step.</b> One dark glass board, grouped by who has to act next.</p>
+    <div class="area"><h2 class="area-title">Reviews</h2><div class="board-c" id="board-c"></div></div>
+  </section>
+
+  <script>
+    // ci and pending are made up. The rest is what desk shows today.
+    const reviews = [
+      { repo: "ionics", n: 7768, title: "Servo fit-regression testing: replay real servo runs in CI", author: "JackMTB", ready: "60d", act: "claude commented · 3d", ignored: "49d", flag: "urgent", ci: "pass" },
+      { repo: "ionics", n: 10047, title: "Split the maintenance service into services of their own", author: "oxionics-ludovic-henno", ready: "1d", act: "mergify commented · 1d", ignored: "1d", flag: "important", ci: "pass" },
+      { repo: "ionics", n: 10049, title: "Deploy the services split out of the maintenance service", author: "oxionics-ludovic-henno", ready: "1d", act: "github-actions commented · 23h", ignored: "1d", flag: "important", ci: "fail" },
+      { repo: "ionics", n: 10088, title: "Record the RPE stopping point and publish its final estimate", author: "tharveybrown", ready: "22h", act: "dougalmain-oi approved · 35m", ci: "pass" },
+    ];
+    const mine = [
+      { repo: "it-automation", n: 530, title: "Run miniq in boss mode with the authoritative stores", ci: "run", pending: ["dan-rosado"], act: "you committed", age: "23h", worktree: true },
+      { repo: "it-automation", n: 529, title: "Stop deploying the orchestrator stack to k8s systems", ci: "pass", pending: ["dan-rosado"], act: "you committed", age: "1d", worktree: true },
+      { repo: "it-automation", n: 455, title: "Deploy kasli-por-service on every maintenance-service host", ci: "pass", changes: ["dan-rosado"], act: "dan-rosado commented", age: "59d", reply: "dan-rosado", worktree: true },
+      { repo: "ionics", n: 9808, title: "Stop making Argo Workflows namespaces privileged", ci: "pass", approved: ["dan-rosado"], act: "dan-rosado approved", age: "2d", merge: true, worktree: true },
+      { repo: "ionics", n: 6869, title: "Standardise the blue-barrel test systems to the class template", ci: "fail", pending: ["infra"], act: "mergify commented", age: "31d", reply: "mergify" },
+      { repo: "ionics", n: 10123, title: "Move CLAUDE.md files to AGENTS.md so Codex reads them too", draft: true, ci: "pass", act: "github-actions commented", age: "1d", worktree: true },
+      { repo: "ionics", n: 9917, title: "Open the Web UI's Grafana links in Olly", draft: true, ci: "pass", act: "you committed", age: "3d", worktree: true },
+      { repo: "ionics", n: 8516, title: "dv-929: move _generated to the rendered repo, and pin each deploy to its render", draft: true, ci: "fail", act: "dan-rosado commented", age: "6d", reply: "dan-rosado", worktree: true },
+      { repo: "ionics", n: 9749, title: "Move the Kasli loggers and jobs to an ionics-kaslis namespace, deployed by one kasli-jobs ApplicationSet", draft: true, ci: "none", act: "you committed", age: "7d" },
+      { repo: "ionics", n: 8627, title: "dv-929: deploy every GitOps config from the rendered repo (stacked on #8516)", draft: true, ci: "none", act: "dan-rosado commented", age: "22d", reply: "dan-rosado", worktree: true },
+      { repo: "ionics", n: 8289, title: "kasli-por-service: read sysfs off the runtime with a timeout", draft: true, ci: "pass", act: "github-actions commented", age: "44d", worktree: true },
+    ];
+    const open = mine.filter((pr) => !pr.draft);
+    const drafts = mine.filter((pr) => pr.draft);
+    const esc = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const ciMark = { pass: "●", fail: "●", run: "◐", none: "○" };
+    const ciWord = { pass: "CI passed", fail: "CI failed", run: "CI running", none: "no CI" };
+
+    // --- A -----------------------------------------------------------------
+    function reviewersA(pr) {
+      const parts = [
+        ...(pr.approved ?? []).map((name) => `<span class="pass">✓</span> ${name}`),
+        ...(pr.changes ?? []).map((name) => `<span class="fail">✗</span> ${name}`),
+        ...(pr.pending ?? []).map((name) => `◌ ${name}`),
+      ];
+      return parts.join(" ") || '<span class="none">-</span>';
+    }
+    const rowA = (pr, who, act, age) => `
+      <div class="row-a">
+        <span class="num ${pr.draft ? "draft" : ""}">#${pr.n}</span>
+        <span class="title ellipsis">${esc(pr.title)}</span>
+        <span class="${pr.ci}">${ciMark[pr.ci]}</span>
+        <span class="who ellipsis">${who}</span>
+        <span class="act ellipsis">${act}</span>
+        <span class="age">${age}</span>
+      </div>`;
+    const reviewAgeA = (pr) =>
+      pr.flag
+        ? [`<span class="${pr.flag === "urgent" ? "late" : "warn"}">ignored</span>`, `<span class="${pr.flag === "urgent" ? "late" : "warn"}">${pr.ignored}</span>`]
+        : ["ready", pr.ready];
+    const activityA = (pr) => `${pr.reply ? '<span class="warn">↩</span> ' : ""}${pr.act.replace(" commented", " said").replace(" committed", " pushed")}`;
+    const byRepoA = (prs) =>
+      [...new Set(prs.map((pr) => pr.repo))]
+        .map((repo) => `<h4>${repo}</h4>` + prs.filter((pr) => pr.repo === repo).map((pr) => rowA(pr, reviewersA(pr), activityA(pr), pr.age)).join(""))
+        .join("");
+    document.getElementById("hud-a").innerHTML = `
+      <div class="bar"><span class="live"></span><b>Pull requests</b><span class="right">checked 40s ago · ⟳</span></div>
+      <h3>Waiting for my review <b>${reviews.length}</b></h3>
+      ${reviews.map((pr) => rowA(pr, pr.author, ...reviewAgeA(pr))).join("")}
+      <h3>My open pull requests <b>${open.length}</b></h3>
+      ${byRepoA(open)}
+      <h3>My drafts <b>${drafts.length}</b></h3>
+      ${byRepoA(drafts)}
+      <div class="legend"><span><span class="pass">●</span> CI passed</span><span><span class="fail">●</span> failed</span><span><span class="run">◐</span> running</span><span>✓ approved</span><span>✗ changes asked</span><span>◌ review asked</span><span><span class="warn">↩</span> needs your reply</span></div>`;
+
+    // --- B -----------------------------------------------------------------
+    document.getElementById("papers-b").innerHTML = reviews
+      .map(
+        (pr) => `
+      <article class="tab ${pr.flag ?? ""}">
+        ${pr.flag ? `<span class="flag ${pr.flag}">${pr.flag.toUpperCase()}</span>` : ""}
+        <p class="line-1"><span class="repo">${pr.repo}</span> <span class="pill open">#${pr.n}</span> ${esc(pr.title)}</p>
+        <p class="line-2"><span class="author">${pr.author}</span><span>ready for <b>${pr.ready}</b></span><span><b>${pr.act}</b></span>${pr.ignored ? `<span>ignored <b>${pr.ignored}</b></span>` : ""}</p>
+      </article>`,
+      )
+      .join("");
+    function metaB(pr) {
+      const parts = [
+        pr.repo,
+        ciWord[pr.ci],
+        ...(pr.approved ?? []).map((name) => `<span class="ok">✓ ${name}</span>`),
+        ...(pr.changes ?? []).map((name) => `<span class="no">✗ ${name}</span>`),
+        ...(pr.pending ?? []).map((name) => `◌ ${name}`),
+        pr.act,
+        pr.reply ? '<span class="reply">↩ needs your reply</span>' : "",
+        pr.worktree ? "worktree" : "",
+      ];
+      return parts.filter(Boolean).map((part) => `<span>${part}</span>`).join("");
+    }
+    const rowB = (pr) => `
+      <div class="row-b ${pr.draft ? "is-draft" : ""}">
+        <span class="lamp ${pr.ci}"></span>
+        <span class="pill ${pr.draft ? "draft" : "open"}">#${pr.n}</span>
+        <span class="title ${pr.draft ? "ellipsis" : ""}">${esc(pr.title)}</span>
+        <span class="age">${pr.draft && pr.reply ? '<span class="reply">↩</span> ' : ""}${pr.age}</span>
+        ${pr.draft ? "" : `<span class="meta">${metaB(pr)}</span>`}
+      </div>`;
+    document.getElementById("ledger-b").innerHTML = `
+      <div class="bar">My pull requests<span class="right">from GitHub · checked 40s ago</span></div>
+      <h3>Open <b>${open.length}</b></h3>
+      ${open.map(rowB).join("")}
+      <h3>Drafts <b>${drafts.length}</b></h3>
+      ${drafts.map(rowB).join("")}`;
+
+    // --- C -----------------------------------------------------------------
+    const rowC = (pr, tone, tag) => `
+      <div class="row-c">
+        <span class="rail c-${tone}"></span>
+        <span class="num">#${pr.n}</span>
+        <span class="title ellipsis">${esc(pr.title)}</span>
+        <span class="tag ${tone === "quiet" ? "quiet" : `c-${tone}`}">${tag}</span>
+      </div>`;
+    const reviewC = (pr) =>
+      pr.flag === "urgent"
+        ? rowC(pr, "red", `review · ignored ${pr.ignored}`)
+        : pr.flag
+          ? rowC(pr, "amber", `review · ignored ${pr.ignored}`)
+          : rowC(pr, "cyan", `review · ready ${pr.ready}`);
+    const toReply = mine.filter((pr) => pr.reply);
+    const toMerge = mine.filter((pr) => pr.merge);
+    const waiting = open.filter((pr) => !pr.reply && !pr.merge);
+    const quietDrafts = drafts.filter((pr) => !pr.reply);
+    document.getElementById("board-c").innerHTML = `
+      <div class="counters">
+        <div class="counter"><b class="c-cyan">${reviews.length}</b><span>to review</span></div>
+        <div class="counter"><b class="c-amber">${toReply.length}</b><span>need your reply</span></div>
+        <div class="counter"><b class="c-green">${toMerge.length}</b><span>ready to merge</span></div>
+        <div class="counter"><b class="c-red">${mine.filter((pr) => pr.ci === "fail").length}</b><span>CI failing</span></div>
+      </div>
+      <h3>Your move <b>${reviews.length + toMerge.length + toReply.length}</b><span class="right">checked 40s ago</span></h3>
+      ${reviews.map(reviewC).join("")}
+      ${toMerge.map((pr) => rowC(pr, "green", `merge · ${pr.approved[0]} approved`)).join("")}
+      ${toReply.map((pr) => rowC(pr, "amber", `${pr.draft ? "draft · " : ""}reply to ${pr.reply} · ${pr.age}`)).join("")}
+      <h3>Waiting on others <b>${waiting.length}</b></h3>
+      ${waiting.map((pr) => rowC(pr, "quiet", `${pr.ci === "run" ? "CI running · " : ""}◌ ${pr.pending.join(", ")} · ${pr.age}`)).join("")}
+      <h3>Drafts <b>${quietDrafts.length}</b></h3>
+      <div class="drafts-c">
+        ${quietDrafts.map((pr) => `<div class="draft-c"><span class="num">#${pr.n}</span><span class="ellipsis">${esc(pr.title)}</span><span class="age">${pr.age}</span></div>`).join("")}
+      </div>`;
+  </script>
+</body>
+</html>

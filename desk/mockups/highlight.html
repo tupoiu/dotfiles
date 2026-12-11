@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desk · Highlighting text in a status update</title>
+  <!-- Claude wrote this mockup on 11 December 2026. The tablet's styles are the ones Codex copied from
+       ../static/desk.css into highlight-codex.html; the control and the marks follow highlight-advice.md,
+       except where the status update that carries this mockup says they don't. -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #282b24;
+      --quiet: #55594e;
+      --paper: #fffcf4;
+      --rule: #d5cdbb;
+      --mine: #244b40;
+      --bezel: #45473e;
+      --edge: #292f2a;
+      --changed: #b5701a;
+      --changed-edge: #7d4a0e;
+      --display: "Fraunces", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      --tablet-shadow: 0 3px var(--edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa;
+    }
+
+    body {
+      margin: 0;
+      background: #f3eadd url(wood.svg) repeat;
+      color: var(--ink);
+      font: 400 16px/1.5 "DM Sans", system-ui, sans-serif;
+    }
+
+    h1 { font-family: var(--display); font-weight: 600; }
+
+    button, select, summary, textarea { font: inherit; }
+
+    button, select { cursor: pointer; }
+
+    summary { cursor: pointer; }
+
+    summary::marker { color: var(--mine); }
+
+    a { color: #254e44; font-weight: 700; text-underline-offset: .2em; }
+
+    :focus-visible { outline: 2px solid #214c70; outline-offset: 3px; }
+
+    .symbols { position: absolute; }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .desk-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 24px;
+      padding: 0 2px 17px;
+      margin-block-end: 23px;
+      border-bottom: 1px solid #a38e73;
+      box-shadow: 0 1px #fff9ef;
+    }
+
+    .desk-count { color: #504638; font: 400 .8rem/1.4 var(--mono); }
+
+    .blotter { grid-column: 2; grid-row: 2 / span 2; }
+
+    .area-title {
+      color: #514333;
+      font: 600 .81rem/1.4 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .14em;
+      text-shadow: 0 1px #fff8ed;
+    }
+
+    .blotter .area-title { color: #39473b; text-shadow: 0 1px #eff0e7; }
+
+    .tablet {
+      --pad: 15px;
+      position: relative;
+      min-width: 0;
+      border: 2px solid var(--bezel);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: var(--tablet-shadow);
+    }
+
+    .tablet.is-changed-since-look {
+      border-color: var(--changed);
+      box-shadow: 0 3px var(--changed-edge), 0 8px 13px -3px #3c302c55, inset 0 0 0 1px #fffefa, 0 0 0 3px #d9952e4d;
+    }
+
+    .tablet-summary {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto 44px;
+      align-items: center;
+      padding-inline-start: var(--pad);
+      column-gap: 7px;
+    }
+
+    .chip {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: start;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 3px 7px;
+      border-radius: 999px;
+      font-size: .7rem;
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .mine { background: var(--mine); color: var(--paper); }
+
+    .kind {
+      grid-column: 1;
+      grid-row: 1;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--quiet);
+      font: 500 .74rem/1.35 var(--mono);
+      white-space: nowrap;
+    }
+
+    .icon {
+      flex: none;
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.55;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .tablet-title {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      min-width: 0;
+      padding: 1px var(--pad) 0 0;
+      font: 600 clamp(1.32rem, 1.85vw, 1.75rem)/1.15 var(--display);
+      letter-spacing: -.027em;
+      overflow-wrap: anywhere;
+    }
+
+    .tablet-control {
+      position: relative;
+      grid-column: 5;
+      grid-row: 1;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--mine);
+    }
+
+    .tablet-control::before {
+      content: "";
+      position: absolute;
+      inset: 7px;
+      border: 1px solid #a9aca0;
+      border-radius: 5px;
+      background: #ecefe6;
+      box-shadow: 0 1px #fffefa inset;
+    }
+
+    .tablet-control .icon { position: relative; }
+
+    .paper-body { padding: 10px var(--pad) 15px; font-size: .94rem; min-width: 0; }
+
+    .rich { min-width: 0; overflow-wrap: anywhere; }
+
+    .paper-body > * + * { margin-block-start: 11px; }
+
+    .rich > :first-child { margin-block-start: 0; }
+
+    .rich > :last-child { margin-block-end: 0; }
+
+    .rich p, .rich ul, .rich ol, .rich figure, .rich table, .rich pre { margin-block: 0 9px; }
+
+    .disclosure { border-top: 1px solid var(--rule); font-size: .88rem; }
+
+    .disclosure > summary { min-height: 40px; padding: 8px 0; align-content: center; font-weight: 700; color: var(--mine); }
+
+    .disclosure > .rich { padding-block-end: 10px; }
+
+    .disclosure + .disclosure { margin-block-start: 0; }
+
+    .todo-progress { display: block; width: 100%; height: 9px; margin: 1px 0 10px; accent-color: var(--mine); }
+
+    .todos { margin: 0 0 10px; padding: 0; list-style: none; font-size: .86rem; }
+
+    .todos li { display: grid; grid-template-columns: 2.4em minmax(0, 1fr); padding-block: 2px; }
+
+    .todos li::before { content: "[ ]"; font: 500 .82rem/1.6 var(--mono); color: var(--quiet); }
+
+    .todos li.done::before { content: "[x]"; color: var(--mine); }
+
+    .todos li.done { color: var(--quiet); }
+
+    .links, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; font-size: .84rem; }
+
+    .links { column-gap: 15px; }
+
+    .actions > button {
+      min-height: 44px;
+      border: 1px solid #a59b85;
+      border-radius: 2px;
+      background: #f6f0e4;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .actions > button { padding: 0 10px; }
+
+    .actions > .primary { border-color: var(--mine); background: var(--mine); color: var(--paper); }
+
+    .actions > .primary:hover { background: #1b3b32; }
+
+    .note-text {
+      display: block;
+      width: 100%;
+      min-height: 9.5em;
+      max-height: 60vh;
+      padding: 9px 11px;
+      border: 1px solid #b9b09b;
+      border-radius: 2px;
+      background: var(--paper);
+      color: var(--ink);
+      line-height: 1.5;
+      resize: vertical;
+      /* Grows with what's typed, up to the max height, then scrolls. */
+      field-sizing: content;
+    }
+
+    .note-text:focus-visible { outline-offset: 1px; }
+
+    .priority-control {
+      grid-column: 4;
+      grid-row: 1;
+      justify-self: end;
+    }
+
+    .priority-control select {
+      appearance: none;
+      width: var(--priority-list-width);
+      height: 30px;
+      padding: 0 24px 0 9px;
+      border: 1px solid #a9aca0;
+      border-radius: 5px;
+      background: #ecefe6;
+      box-shadow: 0 1px #fffefa inset;
+      color: var(--mine);
+      font: 600 .72rem/1 var(--mono);
+      cursor: pointer;
+    }
+
+    .priority-control select:hover { background: #dce5d9; }
+
+    .status-footer {
+      --revision-button-height: 24px;
+      position: relative;
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      color: var(--quiet);
+      font: 500 .75rem/1.4 var(--mono);
+    }
+
+    .footer-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+    }
+
+    .revision-corner + .footer-text { min-height: var(--revision-button-height); }
+
+    .signature { margin-inline-start: auto; }
+
+    .revision-corner { flex: none; display: grid; justify-items: start; gap: 3px; }
+
+    .revision-corner > button, .revision-row > button {
+      min-height: var(--revision-button-height);
+      padding: 0 7px;
+      border: 1px solid #b9b09b;
+      border-radius: 3px;
+      background: #f6f0e4;
+      color: var(--quiet);
+      font: inherit;
+      white-space: nowrap;
+    }
+
+    .revision-label::after {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-inline-start: 6px;
+      border: solid currentColor;
+      border-width: 1.5px 0 0 1.5px;
+      transform: translateY(1px) rotate(45deg);
+    }
+
+    .agent-edge {
+      --agent-edge-width: 12px;
+      position: absolute;
+      inset-block: 48px 15px;
+      inset-inline-end: calc((var(--pad) - var(--agent-edge-width)) / 2);
+      width: var(--agent-edge-width);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .agent-edge-label {
+      position: sticky;
+      top: 12px;
+      display: block;
+      max-height: min(100%, 15rem, 45vh);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      writing-mode: vertical-rl;
+      text-orientation: sideways;
+      color: #6c6b60;
+      font: 500 calc(var(--agent-edge-width) - 1px)/var(--agent-edge-width) var(--mono);
+      letter-spacing: .035em;
+    }
+
+    .freshness { display: inline-flex; align-items: center; gap: 6px; color: var(--quiet); }
+
+    .live-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #8a8d82; }
+
+    .freshness.live { color: #31503e; }
+
+    .live .live-dot { background: #3d7656; }
+
+    .blotter .tablet { --pad: clamp(17px, 2vw, 30px); }
+
+    .blotter .tablet.is-open .tablet-title { font-size: clamp(1.95rem, 2.8vw, 2.75rem); max-width: 22ch; }
+
+    .blotter .status-lead { font-size: 1.045rem; }
+
+    .blotter .agent-edge { --agent-edge-width: 14px; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    h1, h2, h3, p, figure { margin: 0; }
+
+    .desk {
+      width: min(100%, 940px);
+      margin-inline: auto;
+      padding: 30px clamp(12px, 4vw, 42px) 48px;
+    }
+
+    .desk-heading { margin-block-end: 22px; }
+    .blotter { padding-block-start: 18px; }
+    .scenarios { display: grid; gap: 26px; margin-block-start: 17px; }
+
+    .scenario > figcaption {
+      margin-block-end: 8px;
+      color: #39473b;
+      font: 500 .78rem/1.4 var(--mono);
+    }
+
+    .dropdown { position: relative; display: inline-flex; }
+    .dropdown::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      right: 10px;
+      width: 7px;
+      height: 7px;
+      border: solid var(--mine);
+      border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-70%) rotate(45deg);
+      pointer-events: none;
+    }
+
+    .tablet-summary { --priority-list-width: 80px; }
+    .tablet-title { font-weight: 600; }
+    .actions > button:hover { background: #ece3d0; }
+    .actions > .primary:hover { background: #1b3b32; }
+
+    .selection-preview { display: grid; }
+    .selection-preview > p { grid-row: 2; }
+    .selection-tools {
+      grid-row: 1;
+      justify-self: start;
+      display: inline-flex;
+      max-width: 100%;
+      margin: 0 0 8px clamp(0px, 10vw, 148px);
+      border: 1px solid #a59b85;
+      border-radius: 4px;
+      background: var(--paper);
+      box-shadow: 0 2px 4px #49341e28, 0 7px 12px -7px #49341e55;
+    }
+
+    .selection-tools button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-width: 0;
+      min-height: 44px;
+      padding: 5px 10px;
+      border: 0;
+      border-radius: 3px;
+      background: none;
+      color: var(--mine);
+      font-size: .81rem;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .selection-tools button + button { border-inline-start: 1px solid var(--rule); }
+    .selection-tools button:hover { background: #ece3d0; }
+    .selection-tools button:focus-visible { outline-offset: -3px; }
+    .selection-tools .icon, .mark-icon { width: 14px; height: 14px; }
+
+    .tablet ::selection, .selected-text { background: #cddfed; color: var(--ink); }
+    .selected-text, .chat-mark, .pay-grade-mark { border-radius: 2px; }
+    .chat-mark { background: #e3eee4; color: var(--ink); }
+    .chat-mark .mark-icon { color: var(--mine); vertical-align: -.17em; margin-inline: .2em; }
+    .pay-grade-mark {
+      background: #ecebe5;
+      color: var(--ink);
+      text-decoration: underline dotted #68645e 1px;
+      text-underline-offset: .2em;
+    }
+
+    .receipt, .mark-details > summary {
+      color: var(--mine);
+      font: 500 .75rem/1.4 var(--mono);
+    }
+
+    .receipt {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: fit-content;
+      padding: 3px 7px;
+      border-radius: 3px;
+      background: #e3eee4;
+    }
+
+    .mark-details {
+      margin-block: 0 12px;
+      padding: 2px 9px;
+      border: 1px solid #d5d2c8;
+      border-radius: 3px;
+      background: #f5f3ed;
+    }
+
+    .mark-details > summary { padding: 6px 0; color: #55524b; }
+    .mark-details[open] > summary { margin-block-end: 3px; }
+    .mark-details p { color: #55524b; font-size: .87rem; }
+    .mark-details .actions { margin-block-end: 5px; }
+    .mark-details .actions > button { min-height: 36px; }
+
+    .mark-form {
+      display: grid;
+      gap: 7px;
+      margin-block: 3px 12px;
+      padding: 12px;
+      border: 1px solid #b9b09b;
+      border-radius: 4px;
+      background: #f6f0e4;
+    }
+
+    .mark-form h4 { margin: 0; color: var(--ink); font-size: .94rem; }
+    .mark-form label { color: var(--quiet); font-size: .84rem; font-weight: 600; }
+    .mark-form .note-text { min-height: 4.5em; max-height: 12em; border-color: var(--mine); font-size: .9rem; }
+    .mark-form .destination { color: var(--quiet); font: 500 .72rem/1.4 var(--mono); }
+
+    @media (max-width: 540px) {
+      .blotter { padding-inline: 11px; }
+      .blotter .tablet { --pad: 17px; }
+      .selection-preview > p { grid-row: 1; }
+      .selection-tools { grid-row: 2; justify-self: start; margin: 0 0 10px; }
+      .selection-tools button { padding-inline: 8px; }
+    }
+
+    @media (max-width: 380px) {
+      .agent-edge { display: none; }
+      .blotter .tablet { --pad: 12px; }
+      .tablet-summary { column-gap: 5px; }
+    }
+
+    @media (max-width: 325px) {
+      .tablet-summary { --priority-list-width: 68px; }
+      .selection-tools button { gap: 4px; padding-inline: 6px; }
+    }
+
+    /* --- Claude's additions for this mockup ----------------------------------- */
+    .desk { width: min(100%, 780px); }
+    .scenario > figcaption { font-size: .8rem; }
+    .scenario > figcaption b { color: var(--ink); }
+    .scenario { padding: 4px 4px 8px; }
+
+    /* The control floats over the paper, 9px above the first selected line and centred on it.
+       Nothing on the paper moves when it opens. */
+    .anchor { position: relative; }
+    .float {
+      position: absolute;
+      z-index: 2;
+      left: 50%;
+      bottom: calc(100% + 9px);
+      transform: translateX(-50%);
+      display: inline-flex;
+      white-space: nowrap;
+      border: 1px solid #8f8672;
+      border-radius: 6px;
+      background: var(--paper);
+      box-shadow: 0 1px #fffefa inset, 0 2px 4px #49341e30, 0 10px 18px -8px #49341e80;
+      color: var(--mine);
+      font: 600 .8rem/1.2 "DM Sans", system-ui, sans-serif;
+      text-decoration: none;
+    }
+    .float::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: -6px;
+      width: 10px;
+      height: 10px;
+      border: solid #8f8672;
+      border-width: 0 1px 1px 0;
+      background: var(--paper);
+      transform: translateX(-50%) rotate(45deg);
+    }
+    .float.below { bottom: auto; top: calc(100% + 9px); }
+    .float.below::after { bottom: auto; top: -6px; border-width: 1px 0 0 1px; }
+    .float > button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border: 0;
+      background: none;
+      color: var(--mine);
+      font: inherit;
+    }
+    .float > button:first-child { border-radius: 5px 0 0 5px; }
+    .float > button:last-child { border-radius: 0 5px 5px 0; }
+    .float > button + button { border-inline-start: 1px solid #c9c0ab; }
+    .float > button.is-pointed-at { background: #ece3d0; }
+    .float .icon { width: 14px; height: 14px; }
+
+    /* The same control, saying what happened to "Explain in chat". */
+    .float.is-receipt { align-items: center; gap: 7px; height: 34px; padding: 0 12px; font: 500 .74rem/1.2 var(--mono); }
+    .float.is-receipt.is-sent { border-color: #7fa58c; background: #eef5ee; }
+    .float.is-receipt.is-sent::after { border-color: #7fa58c; background: #eef5ee; }
+    .float.is-receipt.is-failed { border-color: #b98a84; background: #fff3ec; color: #813029; padding-inline-end: 0; }
+    .float.is-receipt.is-failed::after { border-color: #b98a84; background: #fff3ec; }
+    .float.is-receipt.is-failed > button { margin-inline-start: 5px; border-inline-start: 1px solid #d9b5ae; font: 600 .8rem/1.2 "DM Sans", system-ui, sans-serif; }
+    .lamp { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #3d7656; }
+    .lamp.is-sending { background: #b5701a; }
+    .lamp.is-failed { background: var(--urgent, #9c302a); }
+
+    /* The comment for "Below my pay grade": one line, in the control's place. */
+    .float.is-comment { display: grid; gap: 5px; width: 26rem; padding: 8px; white-space: normal; }
+    .float.is-comment input {
+      width: 100%;
+      height: 32px;
+      padding: 0 9px;
+      border: 1px solid var(--mine);
+      border-radius: 3px;
+      background: #fffefa;
+      color: var(--ink);
+      font: 400 .86rem/1 "DM Sans", system-ui, sans-serif;
+      outline: 2px solid #214c7040;
+      outline-offset: 1px;
+    }
+    .float-label, .float-hint { color: var(--quiet); font: 500 .68rem/1.3 var(--mono); }
+    .float-label { color: #55524b; letter-spacing: .06em; text-transform: uppercase; }
+
+    /* What a mark says when it's pressed. */
+    .float.is-mark-detail { display: grid; gap: 6px; width: 24rem; padding: 9px 10px 8px; white-space: normal; }
+    .float.is-mark-detail .float-text { color: var(--ink); font: 400 .86rem/1.4 "DM Sans", system-ui, sans-serif; }
+    .float-row { display: flex; gap: 6px; }
+    .float-row > button {
+      height: 28px;
+      padding: 0 9px;
+      border: 1px solid #a59b85;
+      border-radius: 2px;
+      background: #f6f0e4;
+      color: var(--ink);
+      font: 600 .76rem/1 "DM Sans", system-ui, sans-serif;
+    }
+
+    /* The marks. Sent for an explanation: pale green, with the chat icon. Below my pay grade: grey,
+       in quieter ink, with a dotted line under it. */
+    .pay-grade-mark { color: var(--quiet); }
+    .pay-grade-mark .mark-icon { color: #68645e; vertical-align: -.17em; margin-inline: .2em; }
+
+    /* The agent's pane, for the caption that shows what's typed into it. */
+    .pane {
+      margin-block-start: 10px;
+      padding: 9px 12px 10px;
+      border-radius: 6px;
+      background: #1f231f;
+      color: #dfe6da;
+      font: 400 .74rem/1.55 var(--mono);
+      box-shadow: 0 2px 5px #3c302c55;
+    }
+    .pane-title { display: block; margin-block-end: 3px; color: #9aa594; font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; }
+    .pane .prompt { color: #8fd0a4; }
+
+    .control-states { display: flex; flex-wrap: wrap; gap: 26px 18px; padding: 12px 6px 20px; }
+    .control-states .float { position: relative; left: auto; bottom: auto; transform: none; }
+  </style>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol id="status-icon" viewBox="0 0 20 20"><path d="M4 2.5h8l4 4v11H4zM12 2.5v4h4M7 10h6m-6 3.5h6"/></symbol>
+    <symbol id="contract-icon" viewBox="0 0 20 20"><path d="M3 7h4V3m6 0v4h4m0 6h-4v4m-6 0v-4H3"/></symbol>
+    <symbol id="chat-icon" viewBox="0 0 20 20"><path d="M3 4h14v9h-7l-4 3v-3H3zM6 8.5h8"/></symbol>
+    <symbol id="dotted-icon" viewBox="0 0 20 20"><path d="M4 6h12M4 10h9M4 15h.1m3.8 0h.1m3.9 0h.1m3.9 0h.1"/></symbol>
+      <symbol id="tick-icon" viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9"/></symbol>
+  </svg>
+  <main class="desk">
+    <header class="desk-heading">
+      <h1>Desk</h1>
+      <p class="desk-count">Highlighting text in a status update</p>
+    </header>
+    <section class="blotter">
+      <h2 class="area-title">Agents at work</h2>
+      <div class="scenarios">
+        <figure class="scenario" id="s1">
+          <figcaption><b>1.</b> You select text. The control opens above it; nothing on the paper moves.</figcaption>
+          <article class="tablet is-open">
+            <header class="tablet-summary">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#status-icon"/></svg> Status update</span>
+              <span class="chip mine">By me</span>
+              <span class="dropdown priority-control"><select aria-label="Priority"><option selected>Normal</option></select></span>
+              <button type="button" class="tablet-control" aria-label="Contract"><svg class="icon" aria-hidden="true"><use href="#contract-icon"/></svg></button>
+              <h3 class="tablet-title">Flame map legend is ready for review</h3>
+            </header>
+            <div class="paper-body">
+              <div class="rich status-lead"><p>PR #431 is ready for review. Check that the legend labels match the colours in the diff.</p></div>
+              <details class="disclosure">
+                <summary>TODO progress · 2 of 3 done</summary>
+              </details>
+              <details class="disclosure" open>
+                <summary>What changed</summary>
+                <div class="rich">
+                  <p>The flame map uses <span class="anchor"><mark class="selected-text">the same duration buckets as the trace view</mark><span class="float" role="group" aria-label="Selected text"><button type="button" class="is-pointed-at"><svg class="icon" aria-hidden="true"><use href="#chat-icon"/></svg>Explain in chat</button><button type="button"><svg class="icon" aria-hidden="true"><use href="#dotted-icon"/></svg>Below my pay grade</button></span></span>, so matching colours represent matching times.</p>
+                  <p>I also checked the generated lockfile metadata after rebuilding the fixtures.</p>
+                </div>
+              </details>
+              <footer class="status-footer">
+                <div class="revision-corner"><button type="button" class="revision-label">r3</button></div>
+                <div class="footer-text">
+                  <span class="freshness live"><span class="live-dot" aria-hidden="true"></span>updated 40s ago</span>
+                  <span class="signature">- vivid-ibis</span>
+                </div>
+              </footer>
+            </div>
+            <div class="agent-edge" aria-hidden="true"><span class="agent-edge-label">vivid-ibis</span></div>
+          </article>
+        </figure>
+        <figure class="scenario" id="s2">
+          <figcaption><b>2.</b> After “Explain in chat”: the text is marked green, and the control says it was delivered, for a few seconds.</figcaption>
+          <article class="tablet is-open">
+            <header class="tablet-summary">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#status-icon"/></svg> Status update</span>
+              <span class="chip mine">By me</span>
+              <span class="dropdown priority-control"><select aria-label="Priority"><option selected>Normal</option></select></span>
+              <button type="button" class="tablet-control" aria-label="Contract"><svg class="icon" aria-hidden="true"><use href="#contract-icon"/></svg></button>
+              <h3 class="tablet-title">Flame map legend is ready for review</h3>
+            </header>
+            <div class="paper-body">
+              <div class="rich status-lead"><p>PR #431 is ready for review. Check that the legend labels match the colours in the diff.</p></div>
+              <details class="disclosure" open>
+                <summary>What changed</summary>
+                <div class="rich">
+                  <p>The flame map uses <span class="anchor"><mark class="chat-mark">the same duration buckets as the trace view<svg class="icon mark-icon" aria-hidden="true"><use href="#chat-icon"/></svg></mark><span class="float is-receipt is-sent" role="status"><span class="lamp"></span>Sent to vivid-ibis’s chat</span></span>, so matching colours represent matching times.</p>
+                  <p>I also checked the generated lockfile metadata after rebuilding the fixtures.</p>
+                </div>
+              </details>
+              <footer class="status-footer">
+                <div class="revision-corner"><button type="button" class="revision-label">r3</button></div>
+                <div class="footer-text">
+                  <span class="freshness live"><span class="live-dot" aria-hidden="true"></span>updated 40s ago</span>
+                  <span class="signature">- vivid-ibis</span>
+                </div>
+              </footer>
+            </div>
+            <div class="agent-edge" aria-hidden="true"><span class="agent-edge-label">vivid-ibis</span></div>
+          </article>
+          <div class="pane"><span class="pane-title">What’s typed into vivid-ibis’s pane</span><span class="prompt">&gt;</span> [desk] Peter asked you to explain part of your status update flame-legend (r3): “the same duration buckets as the trace view”. Explain it in chat. Don’t post a status update for it.</div>
+        </figure>
+        <figure class="scenario" id="s3">
+          <figcaption><b>3.</b> After “Below my pay grade”: the text is marked grey at once. A comment is optional: Enter saves it, Esc leaves the mark with none.</figcaption>
+          <article class="tablet is-open">
+            <header class="tablet-summary">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#status-icon"/></svg> Status update</span>
+              <span class="chip mine">By me</span>
+              <span class="dropdown priority-control"><select aria-label="Priority"><option selected>Normal</option></select></span>
+              <button type="button" class="tablet-control" aria-label="Contract"><svg class="icon" aria-hidden="true"><use href="#contract-icon"/></svg></button>
+              <h3 class="tablet-title">Flame map legend is ready for review</h3>
+            </header>
+            <div class="paper-body">
+              <div class="rich status-lead"><p>PR #431 is ready for review. Check that the legend labels match the colours in the diff.</p></div>
+              <details class="disclosure" open>
+                <summary>What changed</summary>
+                <div class="rich">
+                  <p>The flame map uses <mark class="chat-mark">the same duration buckets as the trace view<svg class="icon mark-icon" aria-hidden="true"><use href="#chat-icon"/></svg></mark>, so matching colours represent matching times.</p>
+                  <p>I also checked <span class="anchor"><mark class="pay-grade-mark">the generated lockfile metadata<svg class="icon mark-icon" aria-hidden="true"><use href="#dotted-icon"/></svg></mark><span class="float below is-comment"><span class="float-label">Below my pay grade</span><input type="text" aria-label="Why (optional)" value="Only mention the lockfile if it changes what I review"><span class="float-hint">Enter saves · Esc closes · kept for the retro</span></span></span> after rebuilding the fixtures.</p>
+                </div>
+              </details>
+              <div style="height:74px"></div>
+              <footer class="status-footer">
+                <div class="revision-corner"><button type="button" class="revision-label">r3</button></div>
+                <div class="footer-text">
+                  <span class="freshness live"><span class="live-dot" aria-hidden="true"></span>updated 40s ago</span>
+                  <span class="signature">- vivid-ibis</span>
+                </div>
+              </footer>
+            </div>
+            <div class="agent-edge" aria-hidden="true"><span class="agent-edge-label">vivid-ibis</span></div>
+          </article>
+        </figure>
+        <figure class="scenario" id="s4">
+          <figcaption><b>4.</b> Later: both marks stay on that revision. Pressing a mark shows what it holds, and “Remove mark”.</figcaption>
+          <article class="tablet is-open">
+            <header class="tablet-summary">
+              <span class="kind"><svg class="icon" aria-hidden="true"><use href="#status-icon"/></svg> Status update</span>
+              <span class="chip mine">By me</span>
+              <span class="dropdown priority-control"><select aria-label="Priority"><option selected>Normal</option></select></span>
+              <button type="button" class="tablet-control" aria-label="Contract"><svg class="icon" aria-hidden="true"><use href="#contract-icon"/></svg></button>
+              <h3 class="tablet-title">Flame map legend is ready for review</h3>
+            </header>
+            <div class="paper-body">
+              <div class="rich status-lead"><p>PR #431 is ready for review. Check that the legend labels match the colours in the diff.</p></div>
+              <details class="disclosure" open>
+                <summary>What changed</summary>
+                <div class="rich">
+                  <p>The flame map uses <mark class="chat-mark">the same duration buckets as the trace view<svg class="icon mark-icon" aria-hidden="true"><use href="#chat-icon"/></svg></mark>, so matching colours represent matching times.</p>
+                  <p>I also checked <span class="anchor"><mark class="pay-grade-mark">the generated lockfile metadata<svg class="icon mark-icon" aria-hidden="true"><use href="#dotted-icon"/></svg></mark><span class="float below is-mark-detail"><span class="float-label">Below my pay grade · r3 · today 14:02</span><span class="float-text">Only mention the lockfile if it changes what I review</span><span class="float-row"><button type="button">Edit comment</button><button type="button">Remove mark</button></span></span></span> after rebuilding the fixtures.</p>
+                </div>
+              </details>
+              <div style="height:84px"></div>
+              <footer class="status-footer">
+                <div class="revision-corner"><button type="button" class="revision-label">r3</button></div>
+                <div class="footer-text">
+                  <span class="freshness live"><span class="live-dot" aria-hidden="true"></span>updated 40s ago</span>
+                  <span class="signature">- vivid-ibis</span>
+                </div>
+              </footer>
+            </div>
+            <div class="agent-edge" aria-hidden="true"><span class="agent-edge-label">vivid-ibis</span></div>
+          </article>
+        </figure>
+        <figure class="scenario" id="s5">
+          <figcaption><b>5.</b> What the control says after “Explain in chat”: sending, delivered, and not delivered.</figcaption>
+          <div class="control-states">
+            <span class="float is-receipt" role="status"><span class="lamp is-sending"></span>Sending to vivid-ibis…</span>
+            <span class="float is-receipt is-sent" role="status"><span class="lamp"></span>Sent to vivid-ibis’s chat</span>
+            <span class="float is-receipt is-failed" role="status"><span class="lamp is-failed"></span>Not delivered: vivid-ibis is busy<button type="button">Try again</button></span>
+          </div>
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
