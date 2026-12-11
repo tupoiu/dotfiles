@@ -335,9 +335,14 @@ def commit_stats(path: str, start: str, end: str, limit: int = 500) -> dict[str,
     """Lines added and removed by each commit in start..end, keyed on its sha.
 
     A merge commit has no diff of its own here, so it counts as nothing.
+    `-M -C`, as the diff itself is run, so a commit's count matches the
+    summary over its diff: with copies found, a file can count as a copy of
+    one that stays rather than a rename of one that goes.
     """
     start_sha, end_sha = resolve_ref(path, start), resolve_ref(path, end)
-    out = _try_git(path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", f"{start_sha}..{end_sha}") or ""
+    out = _try_git(
+        path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", "-M", "-C", f"{start_sha}..{end_sha}"
+    ) or ""
     stats: dict[str, tuple[int, int]] = {}
     for chunk in out.split("\x1e")[1:]:
         sha, _, rest = chunk.partition("\n")
@@ -370,7 +375,7 @@ def commit_test_stats(
 
     if patterns:
         out = _try_git(
-            path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", span,
+            path, "log", f"--max-count={limit}", "--format=%x1e%H", "--shortstat", "-M", "-C", span,
             "--", *test_pathspecs(patterns, exclude=False),
         ) or ""
         for chunk in out.split("\x1e")[1:]:
@@ -379,7 +384,7 @@ def commit_test_stats(
             add(sha.strip(), int(added.group(1)) if added else 0, int(removed.group(1)) if removed else 0)
 
     rust = _try_git(
-        path, "log", f"--max-count={limit}", "--format=%x1e%H", "-p", "--no-color", "-M", span,
+        path, "log", f"--max-count={limit}", "--format=%x1e%H", "-p", "--no-color", "-M", "-C", span,
         "--", "*.rs", *test_pathspecs(patterns, exclude=True),
     ) or ""
     for chunk in rust.split("\x1e")[1:]:

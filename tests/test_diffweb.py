@@ -882,6 +882,23 @@ def test_remerge_and_true_diffs_do_not_share_a_cache_entry(
     assert first == third and first != second
 
 
+def test_commit_stats_agree_with_the_diff_on_a_copy(world: dict[str, Path]) -> None:
+    """With copies found (-C, as the diff runs), a new file that copies one the
+    commit also changes counts as a copy, not as all-new lines."""
+    repo = world["repo"]
+    start = git(repo, "rev-parse", "HEAD").strip()
+    body = "".join(f"line {i}\n" for i in range(40))
+    commit(repo, "orig.txt", body, "add orig")
+    (repo / "orig.txt").write_text(body.replace("line 3\n", "LINE 3\n"))
+    (repo / "copy.txt").write_text(body)
+    git(repo, "add", "orig.txt", "copy.txt")
+    git(repo, "commit", "-m", "copy orig, and change it")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    rows = gitio.numstat(str(repo), "HEAD~1", "HEAD")
+    diff = (sum(int(r["added"] or 0) for r in rows), sum(int(r["removed"] or 0) for r in rows))
+    assert gitio.commit_stats(str(repo), start, "HEAD")[head] == diff == (1, 1)
+
+
 def test_commit_test_stats_count_test_files_and_rust_tests_in_a_file(world: dict[str, Path]) -> None:
     repo = world["repo"]
     start = git(repo, "rev-parse", "HEAD").strip()
