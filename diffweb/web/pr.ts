@@ -264,6 +264,11 @@ export function initPr(host: PrHost): PrPage {
         `<span class="sha"><span>${esc(c.short)}${c.merge ? " · merge" : ""}<span class="cstat" data-sha="${c.sha}">${statHtml(c.sha)}</span></span>` +
         `<span class="cwhen" data-at="${c.at}">${commitAge(c.at)}</span></span></span></button></li>`;
     });
+    // Name the ends, so it's plain which way the list runs.
+    if (commits.length > 1) {
+      items.unshift(`<li class="end-mark">oldest</li>`);
+      items.push(`<li class="end-mark">newest · head</li>`);
+    }
     if (seen && seen.new === null) {
       items.unshift(`<li class="seen-mark">rewritten since you looked</li>`);
     }
