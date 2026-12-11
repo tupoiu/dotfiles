@@ -991,6 +991,118 @@ def test_hunks_split_when_changes_are_far_apart() -> None:
     assert heads == ["@@ -1,5 +1,6 @@", "@@ -22,7 +23,6 @@"]
 
 
+def _check_counts(hunks: list[str]) -> None:
+    """Each hunk's header counts the rows under it, side by side."""
+    heads = [i for i, h in enumerate(hunks) if h.startswith("@@")]
+    for at, end in zip(heads, [*heads[1:], len(hunks)]):
+        m = re.match(r"@@ -\d+,(\d+) \+\d+,(\d+) @@", hunks[at])
+        assert m, hunks[at]
+        body = hunks[at + 1 : end]
+        assert sum(r[0] in " -" for r in body) == int(m.group(1))
+        assert sum(r[0] in " +" for r in body) == int(m.group(2))
+
+
+def test_rows_from_alignment_hides_unchanged_lines_without_a_partner() -> None:
+    """A call split over three lines: difftastic pairs the first, leaves the
+    other two unpaired and calls none of them changed."""
+    lhs = ["a", "f(x, y)", "b", "c"]
+    rhs = ["a", "f(", "x, y", ")", "b", "C"]
+    aligned = [[0, 0], [1, 1], [None, 2], [None, 3], [2, 4], [3, 5]]
+    rows = structural.rows_from_alignment(lhs, rhs, aligned, {3}, {5})
+    assert rows == [(" ", "a"), (" ", "f("), (">", "x, y"), (">", ")"), (" ", "b"), ("-", "c"), ("+", "C")]
+    hunks = structural.hunks_from_rows(rows)
+    # Context stops at the hidden rows, and the header still counts them.
+    assert hunks == ["@@ -3,2 +5,2 @@", " b", "-c", "+C"]
+
+
+def test_a_hidden_row_inside_a_run_of_changes_is_drawn() -> None:
+    rows = [(" ", "a"), ("-", "b"), ("<", "c"), ("-", "d"), ("+", "B"), (" ", "e")]
+    hunks = structural.hunks_from_rows(rows)
+    assert hunks == ["@@ -1,5 +1,3 @@", " a", "-b", "-c", "-d", "+B", " e"]
+    _check_counts(hunks)
+
+
+def test_two_changes_with_a_hidden_row_between_get_a_hunk_each() -> None:
+    rows = [("-", "a"), (" ", "b"), (">", "c"), (" ", "d"), ("+", "E")]
+    hunks = structural.hunks_from_rows(rows)
+    assert hunks == ["@@ -1,2 +1,1 @@", "-a", " b", "@@ -3,1 +3,2 @@", " d", "+E"]
+
+
+PARA = [
+    "# Title",
+    "The quick brown fox jumps over the lazy dog, and then",
+    "it runs away into the forest where nobody can find it.",
+    "",
+    "Second paragraph.",
+]
+
+
+def test_text_rows_hide_a_rewrapped_paragraph() -> None:
+    rewrapped = [
+        "# Title",
+        "",
+        "The quick brown fox jumps over the",
+        "lazy dog, and then it runs away into",
+        "the forest where nobody can find it.",
+        "",
+        "Second paragraph.",
+    ]
+    rows = structural.text_rows(PARA, rewrapped)
+    assert rows is not None
+    assert sum(k in " -<" for k, _ in rows) == len(PARA)
+    assert sum(k in " +>" for k, _ in rows) == len(rewrapped)
+    assert structural.hunks_from_rows(rows) == []
+
+
+def test_text_rows_mark_only_the_lines_with_a_changed_word() -> None:
+    edited = [
+        "# Title",
+        "The quick brown fox jumps over the",
+        "lazy cat, and then it runs away into",
+        "the forest where nobody can find it.",
+        "",
+        "Second paragraph.",
+        "Third.",
+    ]
+    rows = structural.text_rows(PARA, edited)
+    assert rows is not None
+    hunks = structural.hunks_from_rows(rows)
+    _check_counts(hunks)
+    drawn = [h for h in hunks if not h.startswith("@@")]
+    assert "+lazy cat, and then it runs away into" in drawn
+    assert "-The quick brown fox jumps over the lazy dog, and then" in drawn
+    assert "+Third." in drawn
+    # The rewrapped lines around the change aren't drawn at all.
+    assert not any("forest" in h for h in drawn)
+
+
+def test_text_rows_give_up_on_huge_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(structural, "TEXT_WORD_LIMIT", 5)
+    assert structural.text_rows(PARA, PARA) is None
+
+
+def test_merge_compares_a_text_file_word_by_word() -> None:
+    """difftastic's verdict on a "Text" file is a line diff: it isn't used."""
+    patch = "diff --git a/r.md b/r.md\nindex 1..2 100644\n--- a/r.md\n+++ b/r.md\n@@ -1,2 +1,2 @@\n-a b\n-c\n+a\n+b c\n"
+    blobs = {("S", "r.md"): b"a b\nc\n", ("E", "r.md"): b"a\nb c\n"}
+    entry = {"path": "r.md", "language": "Text", "status": "changed",
+             "aligned_lines": [[0, 0], [1, 1]],
+             "chunks": [[{"lhs": {"line_number": 0, "changes": []}, "rhs": {"line_number": 0, "changes": []}}]]}
+    out = structural.merge(patch, json.dumps(entry), lambda rev, f: blobs.get((rev, f)), "S", "E")
+    assert out == "diff --git a/r.md b/r.md\nindex 1..2 100644\n--- a/r.md\n+++ b/r.md\n"
+
+
+@pytest.mark.skipif(not shutil.which("difft"), reason="difftastic is an optional extra")
+def test_structural_hides_rewrapped_markdown(world: dict[str, Path]) -> None:
+    repo = world["repo"]
+    commit(repo, "r.md", "\n".join(PARA) + "\n", "add r.md")
+    (repo / "r.md").write_text("# Title\nThe quick brown fox jumps over the\nlazy dog, and then it runs away\n"
+                               "into the forest where nobody can find it.\n\nSecond paragraph.\n")
+    text = gitio.structural_diff(str(repo), "HEAD", WORKTREE)
+    assert "diff --git a/r.md b/r.md" in text
+    assert "@@" not in text.split("diff --git a/r.md")[1]
+
+
 def test_merge_replaces_hunks_only_where_difft_had_a_view() -> None:
     blobs = {("S", "a.py"): b"a\nb\n", ("E", "a.py"): b"a\nc\n"}
     entries = [

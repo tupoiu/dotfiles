@@ -424,11 +424,12 @@ function mergeNote(data: DiffResponse): string {
 }
 
 // The structural diff is drawn by the same renderer, so say what is different
-// about what it shows: lines difftastic considers unchanged are context.
+// about what it shows: lines difftastic considers unchanged are context, and
+// prose is compared by its words.
 function structuralNote(data: DiffResponse): string {
   if (data.renderer !== "structural") return "";
   return ` · <span class="merge-note">structural: only syntactic changes are marked;` +
-    ` reformatting shows as context (difftastic)</span>`;
+    ` reformatting and rewrapping are hidden, and plain text is compared word by word (difftastic)</span>`;
 }
 
 // Say the diff is narrowed, and offer the way back.

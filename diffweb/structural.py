@@ -23,6 +23,7 @@ binary) come with neither, and git's patch for them is kept as it is.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections.abc import Callable
@@ -120,7 +121,15 @@ def _changed_lines(chunks: list[list[dict]]) -> tuple[set[int], set[int]]:
 
 
 # A row of the synthesised diff: kind is " ", "-" or "+", text is the line.
+# Two more kinds never reach the page as themselves: "<" and ">" are lines that
+# are unchanged but have no partner on the other side (a paragraph rewrapped
+# onto more lines, a call split over several). They count towards the old or
+# new line numbers like "-" and "+", but `hunks_from_rows` doesn't draw them.
 Row = tuple[str, str]
+
+_OLD = "-<"  # kinds that take up a line of the old side
+_NEW = "+>"
+_HIDDEN = "<>"
 
 
 def rows_from_alignment(
@@ -138,12 +147,12 @@ def rows_from_alignment(
     `-` lines then all the `+` lines, which is how git writes a hunk too.
     """
     rows: list[Row] = []
-    dels: list[str] = []
-    adds: list[str] = []
+    dels: list[Row] = []
+    adds: list[Row] = []
 
     def flush() -> None:
-        rows.extend(("-", t) for t in dels)
-        rows.extend(("+", t) for t in adds)
+        rows.extend(dels)
+        rows.extend(adds)
         dels.clear()
         adds.clear()
 
@@ -158,16 +167,112 @@ def rows_from_alignment(
             rows.append((" ", rhs[r]))
             continue
         if has_l:
-            dels.append(lhs[l])
+            dels.append(("-" if l in lhs_changed else "<", lhs[l]))
         if has_r:
-            adds.append(rhs[r])
+            adds.append(("+" if r in rhs_changed else ">", rhs[r]))
     flush()
     return rows
 
 
+_WORD = re.compile(r"\S+")
+
+# Past this many words between the two sides, the word diff is left to
+# difftastic's own line diff: difflib is quadratic at worst.
+TEXT_WORD_LIMIT = 60_000
+
+
+def text_rows(lhs: list[str], rhs: list[str]) -> list[Row] | None:
+    """Rows for prose, which difftastic has no parser for (it reads Markdown as
+    "Text" and diffs it line by line, so a rewrapped paragraph is all change).
+
+    The two sides are compared as sequences of words, so line breaks and other
+    whitespace don't count: a line is changed only if it holds a word that was
+    added or removed. Lines come out in word order, both sides interleaved, and
+    the unchanged lines between two changes are paired by their text; the ones
+    left over were only rewrapped, so they're hidden rows. None if the sides are
+    too big to compare this way.
+    """
+    a = [(m.group(), i) for i, line in enumerate(lhs) for m in _WORD.finditer(line)]
+    b = [(m.group(), i) for i, line in enumerate(rhs) for m in _WORD.finditer(line)]
+    if len(a) + len(b) > TEXT_WORD_LIMIT:
+        return None
+    matcher = difflib.SequenceMatcher(None, [w for w, _ in a], [w for w, _ in b], autojunk=False)
+    lhs_changed: set[int] = set()
+    rhs_changed: set[int] = set()
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            lhs_changed.update(line for _, line in a[i1:i2])
+            rhs_changed.update(line for _, line in b[j1:j2])
+
+    rows: list[Row] = []
+    next_l = next_r = 0  # the first line of each side not yet emitted
+
+    # Emit each side's lines up to and including `to`, in order: blank lines
+    # ride along with the line after them.
+    def take_l(to: int) -> None:
+        nonlocal next_l
+        for i in range(next_l, to + 1):
+            rows.append(("-" if i in lhs_changed else "<", lhs[i]))
+        next_l = max(next_l, to + 1)
+
+    def take_r(to: int) -> None:
+        nonlocal next_r
+        for j in range(next_r, to + 1):
+            rows.append(("+" if j in rhs_changed else ">", rhs[j]))
+        next_r = max(next_r, to + 1)
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                take_l(a[i1 + k][1])
+                take_r(b[j1 + k][1])
+        else:
+            for _, line in a[i1:i2]:
+                take_l(line)
+            for _, line in b[j1:j2]:
+                take_r(line)
+    take_l(len(lhs) - 1)
+    take_r(len(rhs) - 1)
+    return _pair_unchanged(rows)
+
+
+def _pair_unchanged(rows: list[Row]) -> list[Row]:
+    """In each run of hidden rows, turn a line that reads the same on both sides
+    (ignoring whitespace) back into context. A run holds no change, so its rows
+    can be reordered as long as each side keeps its own order."""
+    out: list[Row] = []
+    i = 0
+    while i < len(rows):
+        if rows[i][0] not in _HIDDEN:
+            out.append(rows[i])
+            i += 1
+            continue
+        j = i
+        while j < len(rows) and rows[j][0] in _HIDDEN:
+            j += 1
+        old = [t for k, t in rows[i:j] if k == "<"]
+        new = [t for k, t in rows[i:j] if k == ">"]
+        key = lambda t: " ".join(t.split())  # noqa: E731
+        matcher = difflib.SequenceMatcher(None, [key(t) for t in old], [key(t) for t in new], autojunk=False)
+        for tag, o1, o2, n1, n2 in matcher.get_opcodes():
+            if tag == "equal":
+                out.extend((" ", t) for t in new[n1:n2])
+            else:
+                out.extend(("<", t) for t in old[o1:o2])
+                out.extend((">", t) for t in new[n1:n2])
+        i = j
+    return out
+
+
 def hunks_from_rows(rows: list[Row], context: int = CONTEXT) -> list[str]:
-    """Group changed rows into hunks with `context` lines either side, git-style."""
-    changed = [i for i, (kind, _) in enumerate(rows) if kind != " "]
+    """Group changed rows into hunks with `context` lines either side, git-style.
+
+    Hidden rows (see `Row`) are never context: a hunk's context stops at one,
+    and two changes with a hidden row between them get a hunk each, so the
+    headers still count every line. A hidden row in the middle of a run of
+    changes, with no context between, is drawn as the `-`/`+` it stands for.
+    """
+    changed = [i for i, (kind, _) in enumerate(rows) if kind in "-+"]
     if not changed:
         return []
 
@@ -175,28 +280,36 @@ def hunks_from_rows(rows: list[Row], context: int = CONTEXT) -> list[str]:
     old_at = [0] * (len(rows) + 1)
     new_at = [0] * (len(rows) + 1)
     for i, (kind, _) in enumerate(rows):
-        old_at[i + 1] = old_at[i] + (kind != "+")
-        new_at[i + 1] = new_at[i] + (kind != "-")
+        old_at[i + 1] = old_at[i] + (kind in _OLD or kind == " ")
+        new_at[i + 1] = new_at[i] + (kind in _NEW or kind == " ")
 
-    # Two changes closer than 2*context share a hunk.
+    # Two changes closer than 2*context share a hunk, unless a hidden row
+    # sits between them among the context.
     spans: list[list[int]] = []
     for i in changed:
-        if spans and i - spans[-1][1] <= 2 * context:
-            spans[-1][1] = i
-        else:
-            spans.append([i, i])
+        if spans:
+            gap = [kind for kind, _ in rows[spans[-1][1] + 1 : i]]
+            in_block = " " not in gap
+            if in_block or (len(gap) <= 2 * context and not any(k in _HIDDEN for k in gap)):
+                spans[-1][1] = i
+                continue
+        spans.append([i, i])
 
     out: list[str] = []
     for first, last in spans:
-        s = max(0, first - context)
-        e = min(len(rows), last + context + 1)
+        s = first
+        while s > 0 and first - s < context and rows[s - 1][0] == " ":
+            s -= 1
+        e = last + 1
+        while e < len(rows) and e - last - 1 < context and rows[e][0] == " ":
+            e += 1
         old_n = old_at[e] - old_at[s]
         new_n = new_at[e] - new_at[s]
         # git heads an empty side with the line *before* the hunk.
         old_start = old_at[s] + 1 if old_n else old_at[s]
         new_start = new_at[s] + 1 if new_n else new_at[s]
         out.append(f"@@ -{old_start},{old_n} +{new_start},{new_n} @@")
-        out.extend(kind + text for kind, text in rows[s:e])
+        out.extend({"<": "-", ">": "+"}.get(kind, kind) + text for kind, text in rows[s:e])
     return out
 
 
@@ -222,8 +335,14 @@ def structural_patch(
     new = fetch(end, new_path)
     if old is None or new is None:
         return patch
-    lhs_changed, rhs_changed = _changed_lines(entry.get("chunks", []))
-    rows = rows_from_alignment(_lines(old), _lines(new), aligned, lhs_changed, rhs_changed)
+    lhs, rhs = _lines(old), _lines(new)
+    # "Text" is difftastic's fallback when it has no parser for a file
+    # (Markdown among them): a plain line diff, which a rewrap fills with
+    # changes. Prose is compared word by word instead.
+    rows = text_rows(lhs, rhs) if entry.get("language") == "Text" else None
+    if rows is None:
+        lhs_changed, rhs_changed = _changed_lines(entry.get("chunks", []))
+        rows = rows_from_alignment(lhs, rhs, aligned, lhs_changed, rhs_changed)
     return Patch(header=patch.header, hunks=hunks_from_rows(rows))
 
 

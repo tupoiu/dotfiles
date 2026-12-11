@@ -235,7 +235,13 @@ side-by-side, both themes and the keyboard all work: the server runs `git diff
 --ext-diff` with `difft --display json`, and `structural.py` splices that into
 git's own patch as ordinary unified diff text. A line difftastic calls unchanged
 (reindented, rewrapped) is context, shown in its *after* spelling; a line it
-calls changed is a `-`/`+` pair with word-level highlighting. Files it has
+calls changed is a `-`/`+` pair with word-level highlighting. An unchanged line
+with no partner on the other side (a call split over three lines) isn't drawn:
+it still counts towards the hunk headers' line numbers, but context stops at it.
+difftastic has no parser for Markdown or other prose and reads it as "Text",
+which it diffs line by line, so a rewrapped paragraph would be all change; for
+those files `structural.text_rows` compares the two sides as sequences of words
+instead, so only lines holding an added or removed word are marked. Files it has
 no view on - new, deleted, binary - keep git's hunks, so renames, mode changes
 and image panes are untouched. The `+`/`−` counts in headers and the summary
 are still git's numstat, so a reformat-only file reads `+5 −4` over an empty
