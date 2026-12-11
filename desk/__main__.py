@@ -1,4 +1,4 @@
-"""Entry point: `python -m desk serve` and `python -m desk post FILE`.
+"""Entry point: `python -m desk serve`, `python -m desk post FILE` and `python -m desk history`.
 
 Where the configuration is loaded and the layers are wired together.
 """
@@ -41,6 +41,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     post = commands.add_parser("post", help="post a status update, replacing the one with the same agent and task")
     post.add_argument("file", type=Path, help="the status document (markdown with frontmatter)")
     post.add_argument("--url", help=f"the desk to post to (default ${URL_ENV_VAR}, else the config's address)")
+
+    history = commands.add_parser("history", help="print what you've done on the desk: counts, by day, and the latest")
+    history.add_argument("--latest", type=int, default=30, metavar="N", help="how many of the latest to list (default 30)")
+    history.add_argument("--url", help=f"the desk to ask (default ${URL_ENV_VAR}, else the config's address)")
     return parser.parse_args(argv)
 
 
@@ -58,6 +62,8 @@ def main(argv: list[str] | None = None) -> None:
         )
         url = args.url or os.environ.get(URL_ENV_VAR) or config.url()
         sys.exit(_post(args.file, url, find_tab_name, pane_id, find_agent_session_id))
+    if args.command == "history":
+        sys.exit(_history(args.url or os.environ.get(URL_ENV_VAR) or config.url(), args.latest))
     _serve(config, herdr_path, reload=args.reload)
 
 
@@ -72,6 +78,15 @@ def _post(
         print(cli.post(file, url, cli.http_put, find_tab_name, pane_id, find_agent_session_id))
     except cli.PostError as exc:
         print(f"desk post: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _history(url: str, latest_count: int) -> int:
+    try:
+        print(cli.history(url, latest_count, cli.http_get))
+    except cli.PostError as exc:
+        print(f"desk history: {exc}", file=sys.stderr)
         return 1
     return 0
 

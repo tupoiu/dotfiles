@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from . import notedoc, papers, statusdoc
+from . import history, notedoc, papers, statusdoc
 from .cleanhtml import ATTACHMENT_PREFIX
 from .domain import (
     Action,
@@ -24,7 +24,10 @@ from .domain import (
     Attachment,
     ChoiceAttempt,
     ChoiceOutcome,
+    Delivered,
     DeliveryOutcome,
+    HistoryEvent,
+    HistoryKind,
     LineTyped,
     NeedsInput,
     Note,
@@ -39,12 +42,14 @@ from .domain import (
     Superseded,
     note_paper_id,
 )
+from .history import HistoryView
 from .papers import DeskView, PaperPlace, PaperView, RevisionOption, Rules
 from .prsource import PrSourceError
 from .store import Store
 
 MAX_ATTACHMENT_BYTES = 5_000_000
 # The action log keeps this many of Peter's actions, the most recent ones. Older ones can't be undone.
+# (The history keeps them all: see `HistoryEvent`.)
 MAX_LOGGED_ACTION_COUNT = 200
 _PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"}
 
@@ -115,7 +120,13 @@ class Desk:
             now = self._clock()
             view = self._view(now, self._store.last_looked_at())
             self._store.save_last_looked_at(now)
+            self._store.add_history_event(HistoryEvent(kind="look", at=now))
         return view
+
+    def history(self, latest_count: int) -> HistoryView:
+        """What Peter has done on the desk since the history was first kept, with the latest
+        `latest_count` events listed. Days and times are this machine's."""
+        return history.build_view(self._store.history(), latest_count, timezone=None)
 
     def _view(self, now: float, looked_at: float | None) -> DeskView:
         return papers.build_view(
@@ -214,7 +225,9 @@ class Desk:
         """Put a new note on the desk. Raises NoteError if the text can't be a note."""
         notedoc.check(text)
         now = self._clock()
-        self._store.save_note(Note(id=secrets.token_hex(8), revision=1, text=text, written_at=now, created_at=now))
+        note = Note(id=secrets.token_hex(8), revision=1, text=text, written_at=now, created_at=now)
+        self._store.save_note(note)
+        self._remember_note("write_note", note)
 
     def rewrite_note(self, note_id: str, text: str) -> None:
         """Save a note that's on the desk again, as its next revision. The earlier ones are kept."""
@@ -226,7 +239,21 @@ class Desk:
             notedoc.check(text)
             if text == previous.text:
                 return  # nothing was written, so there's no revision to add
-            self._store.save_note(replace(previous, revision=previous.revision + 1, text=text, written_at=self._clock()))
+            note = replace(previous, revision=previous.revision + 1, text=text, written_at=self._clock())
+            self._store.save_note(note)
+            self._remember_note("rewrite_note", note)
+
+    def _remember_note(self, kind: HistoryKind, note: Note) -> None:
+        """Keep in the history that Peter saved `note`, which is the revision he saved."""
+        self._store.add_history_event(
+            HistoryEvent(
+                kind=kind,
+                at=note.written_at,
+                paper_id=note.paper_id,
+                paper_title=notedoc.parse(note.text).title,
+                detail={"revision": note.revision},
+            )
+        )
 
     # --- revisions ------------------------------------------------------------
     #
@@ -412,6 +439,20 @@ class Desk:
                 )
             attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome)
             self._store.save_choice_attempt(update.key, update.revision, attempt)
+            # Every press that got this far is in the history, though only the latest is kept with the revision.
+            self._store.add_history_event(
+                HistoryEvent(
+                    kind="choose",
+                    at=attempt.attempted_at,
+                    paper_id=paper_id,
+                    paper_title=update.content.headline,
+                    detail={
+                        "label": label,
+                        "revision": update.revision,
+                        "delivered": isinstance(outcome, Delivered),
+                    },
+                )
+            )
 
     def undo(self) -> None:
         """Reverse Peter's most recent action that isn't undone. With nothing to undo, nothing changes.
@@ -429,6 +470,7 @@ class Desk:
             self._store.save_prefs_and_action_log(
                 action.paper_id, prefs, ActionLog(done=log.done[:-1], undone=(action, *log.undone))
             )
+            self._remember_undo_or_redo("undo", action)
 
     def redo(self) -> None:
         """Do again the action that Peter undid most recently. With nothing to redo, nothing changes.
@@ -445,6 +487,18 @@ class Desk:
             self._store.save_prefs_and_action_log(
                 action.paper_id, prefs, ActionLog(done=(*log.done, action), undone=log.undone[1:])
             )
+            self._remember_undo_or_redo("redo", action)
+
+    def _remember_undo_or_redo(self, kind: HistoryKind, action: Action) -> None:
+        self._store.add_history_event(
+            HistoryEvent(
+                kind=kind,
+                at=self._clock(),
+                paper_id=action.paper_id,
+                paper_title=action.paper_title,
+                detail={"action": action.kind},
+            )
+        )
 
     def _do(
         self,
@@ -458,6 +512,7 @@ class Desk:
         with what those prefs were.
 
         What he had undone can't be redone after it, and the log keeps only its most recent actions.
+        The history keeps the action for good.
         """
         paper_title = papers.find_title(view, paper_id)
         assert paper_title is not None  # the caller found the paper in `view`
@@ -471,6 +526,16 @@ class Desk:
         )
         done = (*self._store.action_log().done, action)[-MAX_LOGGED_ACTION_COUNT:]
         self._store.save_prefs_and_action_log(paper_id, replace(prefs, **changes), ActionLog(done=done, undone=()))
+        muted_seconds = papers.muted_seconds(action)
+        self._store.add_history_event(
+            HistoryEvent(
+                kind=kind,
+                at=now,
+                paper_id=paper_id,
+                paper_title=paper_title,
+                detail={} if muted_seconds is None else {"seconds": muted_seconds},
+            )
+        )
 
     def _prefs(self, paper_id: str) -> PaperPrefs:
         return self._store.all_prefs().get(paper_id, PaperPrefs())

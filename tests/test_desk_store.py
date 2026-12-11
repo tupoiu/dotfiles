@@ -21,6 +21,7 @@ from desk.domain import (
     ChoiceOutcome,
     Delivered,
     DeliveryFailed,
+    HistoryEvent,
     LocalWorktree,
     NotConfirmed,
     NotEntered,
@@ -144,11 +145,12 @@ def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     assert user_version(path) == len(store_module._MIGRATIONS) >= 4
     assert table_names(path) == {
         "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look", "action_log",
-        "choice_attempts",
+        "choice_attempts", "history",
     }
     assert store.latest_statuses() == [] and store.latest_notes() == []
     assert store.last_looked_at() is None
     assert store.action_log() == ActionLog()
+    assert store.history() == []
 
 
 def test_a_version_6_database_opens_and_keeps_its_pull_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -458,3 +460,66 @@ def test_a_version_7_database_keeps_its_prefs_and_none_has_a_priority(tmp_path: 
 
     assert Store(path).all_prefs() == {"note:n1": PaperPrefs(minimised=True, muted_until=3710.0, put_away_at=90.5)}
     assert user_version(path) == len(store_module._MIGRATIONS)
+
+
+# --- the history ----------------------------------------------------------------
+
+
+def test_the_history_is_read_back_in_the_order_it_was_kept(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    events = [
+        HistoryEvent(kind="look", at=100.0),
+        HistoryEvent(kind="mute", at=110.0, paper_id="pr:acme/widgets#7", paper_title="Add retry", detail={"seconds": 3600}),
+        # Kept later with an earlier time: the order is the one they were kept in.
+        HistoryEvent(
+            kind="choose", at=105.0, paper_id="status:able-crane/fix-auth", paper_title="Merge?",
+            detail={"label": "Merge now", "revision": 2, "delivered": False},
+        ),
+    ]
+    for event in events:
+        store.add_history_event(event)
+    assert Store(path).history() == events
+
+
+def test_a_version_8_database_starts_its_history_with_what_its_other_tables_say_peter_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "desk.db"
+    key = StatusKey("able-crane", "fix-auth")
+    with monkeypatch.context() as before_migration_9:
+        before_migration_9.setattr(store_module, "_MIGRATIONS", store_module._MIGRATIONS[:8])
+        store = Store(path)
+        store.save_prefs_and_action_log(
+            "note:n1",
+            PaperPrefs(),
+            ActionLog(
+                done=(
+                    action("mute", "pr:acme/widgets#7", 300.0, PrefsChange("muted_until", None, 300.0 + 6 * 3600 + 1e-7)),
+                    action("contract", "note:n1", 500.0, PrefsChange("minimised", None, True)),
+                ),
+                # He undid this one. It was still done, at 700.
+                undone=(action("put_away", "note:n1", 700.0, PrefsChange("put_away_at", None, 700.0)),),
+            ),
+        )
+        store.save_status(status_update(1), "# raw")
+        store.save_status(status_update(2), "# raw")
+        store.save_choice_attempt(key, 1, ChoiceAttempt("Wait for Jon", 150.0, AgentNotWaiting("working")))
+        store.save_choice_attempt(key, 2, ChoiceAttempt("Merge now", 250.0, Delivered()))
+        store.save_note(Note(id="n1", revision=1, text="\n# Today\n\nBuy milk.", written_at=400.0, created_at=400.0))
+        store.save_note(Note(id="n1", revision=2, text="Tomorrow\r\nBuy milk.", written_at=600.0, created_at=400.0))
+    assert user_version(path) == 8
+
+    assert Store(path).history() == [
+        HistoryEvent("choose", 150.0, "status:able-crane/fix-auth", "Merge?", {"label": "Wait for Jon", "revision": 1, "delivered": False}),
+        HistoryEvent("choose", 250.0, "status:able-crane/fix-auth", "Merge?", {"label": "Merge now", "revision": 2, "delivered": True}),
+        HistoryEvent("mute", 300.0, "pr:acme/widgets#7", "Title of pr:acme/widgets#7", {"seconds": 6 * 3600}),
+        HistoryEvent("write_note", 400.0, "note:n1", "Today", {"revision": 1}),
+        HistoryEvent("contract", 500.0, "note:n1", "Title of note:n1", {}),
+        HistoryEvent("rewrite_note", 600.0, "note:n1", "Tomorrow", {"revision": 2}),
+        HistoryEvent("put_away", 700.0, "note:n1", "Title of note:n1", {}),
+    ]
+    # Opening it again adds nothing, and what's kept from then on follows.
+    Store(path).add_history_event(HistoryEvent(kind="look", at=800.0))
+    assert [event.kind for event in Store(path).history()][-2:] == ["put_away", "look"]
+    assert len(Store(path).history()) == 8

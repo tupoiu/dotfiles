@@ -998,24 +998,30 @@ _MUTE_LABEL_BY_SECONDS = {MUTE_SECONDS[option.id]: option.label for group in _MU
 
 def _action_view(action: Action, button_label: str) -> ActionView:
     """`action` as the "Undo" or the "Redo" button offers it. It reads as it was done, whatever the paper is now."""
-    to_do, done = _ACTION_WORDS[action.kind]
-    paper = f"'{action.paper_title}'"
-    if action.kind == "mute":
-        paper += f" for {_muted_for_label(action)}"
-    return ActionView(
-        paper_id=action.paper_id,
-        label=f"{button_label}: {to_do.format(paper=paper)}",
-        done_label=done.format(paper=paper),
-    )
+    to_do, done = action_phrases(action.kind, action.paper_title, muted_seconds(action))
+    return ActionView(paper_id=action.paper_id, label=f"{button_label}: {to_do}", done_label=done)
 
 
-def _muted_for_label(action: Action) -> str:
-    """How long a mute action muted its paper for: "1 hour", "14 days"."""
+def action_phrases(kind: ActionKind, paper_title: str, muted_for_seconds: int | None) -> tuple[str, str]:
+    """How an action reads as something to do ("put away 'Today'") and as something done ("Put away 'Today'").
+
+    `muted_for_seconds` is how long a mute muted its paper for. None: it isn't a mute, or that isn't known.
+    """
+    to_do, done = _ACTION_WORDS[kind]
+    paper = f"'{paper_title}'"
+    if muted_for_seconds is not None:
+        paper += f" for {_MUTE_LABEL_BY_SECONDS.get(muted_for_seconds, _duration_words(muted_for_seconds))}"
+    return to_do.format(paper=paper), done.format(paper=paper)
+
+
+def muted_seconds(action: Action) -> int | None:
+    """How long a mute action muted its paper for. None: the action isn't a mute."""
+    if action.kind != "mute":
+        return None
     muted_until = next(change.after for change in action.changes if change.field == "muted_until")
     assert muted_until is not None  # a mute sets the time it ends
     # Rounded, because the end time was made by adding the duration to a time: the sum isn't exact.
-    muted_for = round(muted_until - action.done_at)
-    return _MUTE_LABEL_BY_SECONDS.get(muted_for, _duration_words(muted_for))
+    return round(muted_until - action.done_at)
 
 
 def _flag(rule: UrgencyRule, ignored_for: float) -> Flag | None:

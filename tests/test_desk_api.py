@@ -2022,3 +2022,157 @@ def test_only_a_status_update_on_the_desk_can_have_its_priority_chosen(fx: Fixtu
     assert fx.client.post("/api/papers/priority", json={"paper_id": "status:no/such", "priority": "low"}).status_code == 404
     act(fx, "put-away", STATUS_PAPER_ID)
     assert fx.client.post("/api/papers/priority", json={"paper_id": STATUS_PAPER_ID, "priority": "low"}).status_code == 409
+
+
+# --- the history: everything Peter does, kept for good --------------------------
+
+
+def history(fx: Fixture, latest: int = 50) -> dict[str, Any]:
+    reply = fx.client.get("/api/history", params={"latest": latest})
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def history_texts(fx: Fixture) -> list[str]:
+    """Every event in the history as a sentence, oldest first."""
+    return [line["text"] for line in reversed(history(fx, latest=1000)["latest"])]
+
+
+def test_a_desk_nobody_has_used_has_an_empty_history(fx: Fixture) -> None:
+    fx.put(doc(NEEDS_AN_ANSWER, body=LEGEND))  # an agent's post isn't something Peter did
+    fx.client.get("/api/desk")  # and reading the desk isn't a look
+    assert history(fx) == {"event_count": 0, "since_label": "", "counts": [], "days": [], "most_used_papers": [], "latest": []}
+
+
+def test_everything_peter_does_is_in_the_history(fx: Fixture) -> None:
+    fx.put(doc(OFFERS_CHOICES, body=LEGEND), **FROM_PANE)
+    fx.client.post("/api/look")
+    for action, extra, _, _ in ACTIONS:
+        fx.clock.now += 60
+        act(fx, action, STATUS_PAPER_ID, **extra)
+    act(fx, "priority", STATUS_PAPER_ID, priority="urgent")
+    undo(fx)
+    redo(fx)
+    fx.delivery.outcome = AgentNotWaiting("working")
+    choose(fx, "Merge now")
+    fx.delivery.outcome = Delivered()
+    choose(fx, "Wait for Jon")
+    note_id = fx.write_note("# Today\n\nBuy milk.")
+    fx.rewrite_note(note_id, "# Tomorrow\n\nBuy milk.")
+
+    assert history_texts(fx) == [
+        "Looked at the desk",
+        "Muted 'Flame map legend' for 1 day",
+        "Unmuted 'Flame map legend'",
+        "Contracted 'Flame map legend'",
+        "Expanded 'Flame map legend'",
+        "Put away 'Flame map legend'",
+        "Took out 'Flame map legend'",
+        "Made 'Flame map legend' urgent",
+        "Undid: make 'Flame map legend' urgent",
+        "Redid: make 'Flame map legend' urgent",
+        "Chose \"Merge now\" on 'Flame map legend' (not delivered)",
+        "Chose \"Wait for Jon\" on 'Flame map legend'",
+        "Wrote the note 'Today'",
+        "Edited the note 'Tomorrow' (r2)",
+    ]
+    view = history(fx)
+    assert view["event_count"] == 14
+    by_label = {count["label"]: count for count in view["counts"]}
+    assert by_label["Pressed a desk choice"] == {
+        "kind": "choose", "label": "Pressed a desk choice", "count": 2, "status_count": 2, "pr_count": 0, "note_count": 0,
+    }
+    assert (by_label["Looked at the desk"]["count"], by_label["Wrote a note"]["note_count"]) == (1, 1)
+    assert [(paper["paper_id"], paper["event_count"]) for paper in view["most_used_papers"]] == [
+        (STATUS_PAPER_ID, 11), (note_id, 2),
+    ]
+
+
+def test_what_changes_nothing_is_not_in_the_history(fx: Fixture) -> None:
+    fx.put(doc(OFFERS_CHOICES, body=LEGEND), **FROM_PANE)
+    note_id = fx.write_note("# Today")
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=False)  # it's open already
+    act(fx, "unmute", STATUS_PAPER_ID)  # it isn't muted
+    undo(fx)  # there's nothing to undo
+    redo(fx)
+    fx.rewrite_note(note_id, "# Today")  # the text it has
+    assert fx.client.post("/api/notes", json={"text": "  "}).status_code == 422  # not a note
+    assert choose(fx, "No such choice").status_code == 409
+    choose(fx, "Merge now")
+    choose(fx, "Wait for Jon")  # one choice for each revision: this press types nothing
+    assert history_texts(fx) == ["Wrote the note 'Today'", "Chose \"Merge now\" on 'Flame map legend'"]
+
+
+def test_the_history_keeps_what_the_action_log_drops(fx: Fixture) -> None:
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "A?"}', body=LEGEND))
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    act(fx, "put-away", STATUS_PAPER_ID)
+    undo(fx)
+    # A new question takes what he did to the paper out of the action log, done and undone.
+    fx.put(doc('state: needs_input\nneeds: {kind: question, what: "B?"}', body=LEGEND))
+    assert logged(fx) == ActionLog()
+    assert history_texts(fx) == [
+        "Contracted 'Flame map legend'", "Put away 'Flame map legend'", "Undid: put away 'Flame map legend'",
+    ]
+
+
+def test_the_history_keeps_more_actions_than_the_action_log(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "MAX_LOGGED_ACTION_COUNT", 3)
+    fx.put(doc(body=LEGEND))
+    for minimised in (True, False, True, False, True):
+        act(fx, "minimise", STATUS_PAPER_ID, minimised=minimised)
+    assert len(logged(fx).done) == 3
+    assert history(fx)["event_count"] == 5
+
+
+def test_the_history_lists_as_many_of_the_latest_as_it_is_asked_for(fx: Fixture) -> None:
+    for _ in range(60):
+        fx.client.post("/api/look")
+    assert len(fx.client.get("/api/history").json()["latest"]) == 50  # when it isn't asked for a number
+    assert (len(history(fx, latest=3)["latest"]), history(fx, latest=3)["event_count"]) == (3, 60)
+    assert history(fx, latest=0)["latest"] == []
+    assert fx.client.get("/api/history", params={"latest": -1}).status_code == 422
+
+
+def test_desk_history_prints_the_counts_the_days_the_papers_and_the_latest(fx: Fixture) -> None:
+    def get(url: str) -> tuple[int, dict[str, Any]]:
+        reply = fx.client.get(url)
+        return reply.status_code, reply.json()
+
+    assert cli.history("http://testserver", 5, get).startswith("The history is empty")
+
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()
+    fx.put(doc(body=LEGEND))
+    fx.client.post("/api/look")
+    act(fx, "minimise", "pr:acme/widgets#418", minimised=False)
+    act(fx, "minimise", STATUS_PAPER_ID, minimised=True)
+    act(fx, "minimise", "pr:acme/widgets#418", minimised=True)
+    act(fx, "minimise", "pr:acme/widgets#418", minimised=False)
+
+    text = cli.history("http://testserver", 2, get)
+    lines = text.splitlines()
+    assert lines[0].startswith("5 things done on the desk since ")
+    # Numbers are on the right of their column, and a 0 is left blank.
+    assert lines[2:6] == [
+        "  What                All  Status updates  Pull requests  Notes",
+        "  Expanded a paper      2                              2",
+        "  Contracted a paper    2               1              1",
+        "  Looked at the desk    1",
+    ]
+    assert "(expanded a paper 2, contracted a paper 2, looked at the desk 1)" in text
+    assert lines[-8:-2] == [
+        "The papers with the most done to them",
+        "  Times  Kind           Paper",
+        "      3  Pull request   PR 418",
+        "      1  Status update  Flame map legend",
+        "",
+        "The latest 2, newest first",
+    ]
+    assert lines[-2].endswith("  Expanded 'PR 418'") and lines[-1].endswith("  Contracted 'PR 418'")
+
+    def refused(url: str) -> tuple[int, dict[str, Any]]:
+        return 404, {"detail": "Not Found"}
+
+    with pytest.raises(cli.PostError, match="Not Found"):
+        cli.history("http://testserver", 5, refused)

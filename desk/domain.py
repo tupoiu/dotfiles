@@ -366,6 +366,33 @@ class ActionLog:
     undone: tuple[Action, ...] = ()
 
 
+HistoryKind = Literal[ActionKind, "undo", "redo", "choose", "write_note", "rewrite_note", "look"]
+
+
+@dataclass(frozen=True)
+class HistoryEvent:
+    """One thing Peter did on the desk. The history keeps every one of them, for good, so that he
+    can see what he uses the desk for.
+
+    It's apart from the action log, which keeps only what can still be undone: an action leaves
+    that log when it's the 201st, when its agent asks for something else, or when it was undone
+    and another action followed. None of that takes anything out of the history.
+
+    `detail` is what else is known of the event, by kind:
+
+    - `mute`: `seconds`, how long the paper was muted for.
+    - `undo` and `redo`: `action`, the kind of the action that was undone or redone.
+    - `choose`: the `label` he pressed, the `revision` it's kept with, and whether it was `delivered`.
+    - `write_note` and `rewrite_note`: the `revision` that was saved.
+    """
+
+    kind: HistoryKind
+    at: float
+    paper_id: str | None = None  # None: a look, which isn't about one paper
+    paper_title: str | None = None  # as it was then
+    detail: Mapping[str, str | int | bool] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Attachment:
     id: str

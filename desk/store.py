@@ -25,6 +25,7 @@ from .domain import (
     DeliveryFailed,
     Done,
     Failed,
+    HistoryEvent,
     Link,
     LocalWorktree,
     NeedsInput,
@@ -154,6 +155,56 @@ UPDATE pr_snapshot SET prs = (
     # 8: the priority Peter chose for a status update's paper.
     """
 ALTER TABLE paper_prefs ADD COLUMN priority TEXT;  -- 'urgent', 'normal' or 'low'; NULL: he hasn't chosen one
+""",
+    # 9: the history: everything Peter does on the desk, kept for good. A row is added and never
+    # changed. It starts with what the other tables still say he did before it was kept: the
+    # actions in the action log, the last choice he pressed on each revision and each save of a
+    # note. (An action that had left the action log by then, and every look, undo and redo from
+    # before, is nowhere to be found.) A note's title is read here as its first line that isn't
+    # blank, without its leading "#"s.
+    """
+CREATE TABLE history (
+    id INTEGER PRIMARY KEY,        -- the order they were kept in
+    at REAL NOT NULL,
+    kind TEXT NOT NULL,            -- an action's kind, or 'undo', 'redo', 'choose', 'write_note', 'rewrite_note', 'look'
+    paper_id TEXT,                 -- NULL: a look, which isn't about one paper
+    paper_title TEXT,              -- as it was then
+    detail TEXT NOT NULL           -- JSON: what else is known of it, by kind
+);
+INSERT INTO history (at, kind, paper_id, paper_title, detail)
+SELECT at, kind, paper_id, paper_title, detail FROM (
+    SELECT done_at AS at, kind, paper_id, paper_title,
+           CASE kind
+               WHEN 'mute' THEN json_object(
+                   'seconds',
+                   (SELECT CAST(round(json_extract(change.value, '$.after') - done_at) AS INTEGER)
+                    FROM json_each(changes) AS change
+                    WHERE json_extract(change.value, '$.field') = 'muted_until')
+               )
+               ELSE '{}'
+           END AS detail
+    FROM action_log
+    UNION ALL
+    SELECT attempt.attempted_at, 'choose', 'status:' || attempt.agent || '/' || attempt.task,
+           json_extract(r.content, '$.headline'),
+           json_object(
+               'label', attempt.label,
+               'revision', attempt.revision,
+               'delivered',
+               json(CASE json_extract(attempt.outcome, '$.kind') WHEN 'delivered' THEN 'true' ELSE 'false' END)
+           )
+    FROM choice_attempts attempt
+    JOIN status_revisions r
+      ON r.agent = attempt.agent AND r.task = attempt.task AND r.revision = attempt.revision
+    UNION ALL
+    SELECT written_at, CASE revision WHEN 1 THEN 'write_note' ELSE 'rewrite_note' END, 'note:' || note_id,
+           trim(ltrim(substr(from_title, 1, instr(from_title || char(10), char(10)) - 1), '#')),
+           json_object('revision', revision)
+    FROM (
+        SELECT *, ltrim(replace(text, char(13), ''), char(10) || ' ') AS from_title FROM note_revisions
+    )
+)
+ORDER BY at;
 """,
 )
 
@@ -373,6 +424,24 @@ class Store:
                     for position, action in enumerate((*log.done, *log.undone), start=1)
                 ],
             )
+
+    # --- the history ----------------------------------------------------------
+
+    def add_history_event(self, event: HistoryEvent) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO history (at, kind, paper_id, paper_title, detail) VALUES (?, ?, ?, ?, ?)",
+                (event.at, event.kind, event.paper_id, event.paper_title, json.dumps(event.detail)),
+            )
+
+    def history(self) -> list[HistoryEvent]:
+        """Everything Peter did on the desk, oldest first."""
+        with self._db() as db:
+            rows = db.execute("SELECT kind, at, paper_id, paper_title, detail FROM history ORDER BY id").fetchall()
+        return [
+            HistoryEvent(kind=kind, at=at, paper_id=paper_id, paper_title=paper_title, detail=json.loads(detail))
+            for kind, at, paper_id, paper_title, detail in rows
+        ]
 
     # --- pull requests --------------------------------------------------------
 

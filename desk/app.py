@@ -13,7 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -43,6 +43,9 @@ _PANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,63}")
 # herdr's id for an agent session is the agent's own, in whatever form that agent uses. desk only
 # compares it with what herdr reports later, so it's kept as it comes, up to this length.
 MAX_AGENT_SESSION_ID_LENGTH = 512
+# How many of the latest events `GET /api/history` lists: when it isn't asked for a number, and at most.
+DEFAULT_LATEST_HISTORY_COUNT = 50
+MAX_LATEST_HISTORY_COUNT = 10_000
 
 
 class AttachmentPost(BaseModel):
@@ -167,6 +170,10 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     @app.post("/api/look")
     def api_look() -> Any:
         return asdict(desk.look())
+
+    @app.get("/api/history")
+    def api_history(latest: int = Query(default=DEFAULT_LATEST_HISTORY_COUNT, ge=0, le=MAX_LATEST_HISTORY_COUNT)) -> Any:
+        return asdict(desk.history(latest_count=latest))
 
     @app.put("/api/status/{agent}/{task}")
     def api_put_status(agent: str, task: str, post: StatusPost, request: Request) -> Any:

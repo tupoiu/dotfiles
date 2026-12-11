@@ -1,10 +1,12 @@
-"""`desk post`: send a status document to a running desk.
+"""`desk post` and `desk history`: the commands that talk to a running desk.
 
-It reads the frontmatter to find the files the document names, and sends
-them with it. The server parses the rest, cleans and stores. Run in a herdr
-pane, it also sends the name of the pane's tab, so Peter can find the agent,
-and the pane's id with the id of the agent session that's posting, so desk
-can deliver a choice of his to that session.
+`desk post` sends a status document. It reads the frontmatter to find the
+files the document names, and sends them with it. The server parses the rest,
+cleans and stores. Run in a herdr pane, it also sends the name of the pane's
+tab, so Peter can find the agent, and the pane's id with the id of the agent
+session that's posting, so desk can deliver a choice of his to that session.
+
+`desk history` prints what Peter has done on the desk, as the server counted it.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from .statusdoc import StatusDocError, outline
 
 # (url, body) -> (HTTP status, the reply's JSON)
 Send = Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]]
+# url -> (HTTP status, the reply's JSON)
+Get = Callable[[str], tuple[int, dict[str, Any]]]
 # () -> the name of the herdr tab the post comes from; None when it isn't from one
 FindTabName = Callable[[], str | None]
 # () -> the id of the agent session that's posting from the pane; None when there's none to name
@@ -32,7 +36,7 @@ HERDR_TIMEOUT_SECONDS = 2
 
 
 class PostError(Exception):
-    """The post didn't go through. The message is for the agent."""
+    """The post didn't go through, or the desk didn't answer. The message is for whoever ran the command."""
 
 
 def post(
@@ -84,6 +88,51 @@ def post(
     if status != 200:
         raise PostError(str(reply.get("error") or reply.get("detail") or f"desk answered HTTP {status}"))
     return f"Posted {reply['agent']}/{reply['task']} (revision {reply['revision']}): {reply['url']}"
+
+
+def history(base_url: str, latest_count: int, get: Get) -> str:
+    """What Peter has done on the desk, as text to print, with his latest `latest_count` events listed."""
+    status, view = get(f"{base_url.rstrip('/')}/api/history?latest={latest_count}")
+    if status != 200:
+        raise PostError(str(view.get("error") or view.get("detail") or f"desk answered HTTP {status}"))
+    if not view["event_count"]:
+        return "The history is empty: nothing has been done on the desk since it was first kept."
+    lines = [f"{view['event_count']} things done on the desk since {view['since_label']}", ""]
+    lines += _table(
+        ("What", "All", "Status updates", "Pull requests", "Notes"),
+        [
+            (count["label"], count["count"], count["status_count"], count["pr_count"], count["note_count"])
+            for count in view["counts"]
+        ],
+    )
+    lines += ["", "By day"]
+    for day in view["days"]:
+        counts = ", ".join(f"{count['label'].lower()} {count['count']}" for count in day["counts"])
+        lines.append(f"  {day['label']}: {day['event_count']} ({counts})")
+    lines += ["", "The papers with the most done to them"]
+    lines += _table(
+        ("Times", "Kind", "Paper"),
+        [(paper["event_count"], paper["kind_label"], paper["title"]) for paper in view["most_used_papers"]],
+    )
+    if view["latest"]:
+        lines += ["", f"The latest {len(view['latest'])}, newest first"]
+        lines += [f"  {line['at_label']}  {line['text']}" for line in view["latest"]]
+    return "\n".join(lines)
+
+
+def _table(headings: tuple[str, ...], rows: list[tuple[str | int, ...]]) -> list[str]:
+    """The lines of a table. Numbers are on the right of their column, and a 0 is left blank."""
+    cells = [headings, *(tuple("" if cell == 0 else str(cell) for cell in row) for row in rows)]
+    widths = [max(len(row[column]) for row in cells) for column in range(len(headings))]
+    numeric = [all(isinstance(row[column], int) for row in rows) for column in range(len(headings))]
+    return [
+        "  "
+        + "  ".join(
+            cell.rjust(width) if is_number else cell.ljust(width)
+            for cell, width, is_number in zip(row, widths, numeric, strict=True)
+        ).rstrip()
+        for row in cells
+    ]
 
 
 def _found(find: Callable[[], str | None]) -> str | None:
@@ -155,10 +204,22 @@ def _herdr(herdr_path: str, *args: str) -> dict[str, Any]:
 
 
 def http_put(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    request = urllib.request.Request(
-        url, data=json.dumps(body).encode(), method="PUT", headers={"Content-Type": "application/json"}
-    )
+    return _request(url, "PUT", body)
+
+
+def http_get(url: str) -> tuple[int, dict[str, Any]]:
+    return _request(url, "GET", None)
+
+
+def _request(url: str, method: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+    """Send a request to a desk: the HTTP status and the JSON it answers with."""
     try:
+        request = urllib.request.Request(
+            url,
+            data=None if body is None else json.dumps(body).encode(),
+            method=method,
+            headers={} if body is None else {"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(request, timeout=20) as response:
             return response.status, json.load(response)
     except json.JSONDecodeError:

@@ -355,6 +355,28 @@ sources of remote images are removed. Pictures must be attached, not linked.
     out, a put-away paper that has since changed and come back, a pull request
     that has left the desk. Redoing a mute puts back the time it would have
     ended, not a whole duration from now.
+- **History**: desk keeps everything you do on it, for good, so that you can
+  see what you use it for. `poe desk-history` (or `desk history`) prints it: how
+  many times you did each thing and to which kind of paper, the same by day,
+  the papers with the most done to them, and the latest 30 as sentences
+  (`--latest N` for more).
+  - What's kept: each look (the page loading, or the update button), each
+    action, each undo and redo, each press of a desk choice with whether it
+    was delivered, and each save of a note. Each has its time and its paper's
+    title as it was then.
+  - It's apart from the action log, which is for undo and keeps only what can
+    still be undone: its latest 200 actions, less those on a paper whose agent
+    has since asked for something else, less those you undid before doing
+    something new. Nothing leaves the history.
+  - What changes nothing isn't kept: asking for what a paper already is,
+    saving a note with the text it has, an undo with nothing to undo.
+  - Not kept, because the server isn't told of them: choosing a revision,
+    zooming, opening a link or a block. Reading the desk (`GET /api/desk`)
+    isn't a look, so the page's polling isn't kept either.
+  - It was first kept on 11 December 2026. It starts with what desk's other
+    tables still said you'd done before then: the actions in the action log,
+    the last choice pressed on each revision and each save of a note. Looks,
+    undos and redos from before aren't in it.
 - **Agent's name**: an open status update has its agent's name printed
   sideways down its right edge, and the name stays in the window while you
   scroll through the paper. It's hidden on a contracted paper and in a window
@@ -402,7 +424,8 @@ line typed into a shell is run as a command. `herdr_timeout_seconds` is how
 long each herdr command gets to answer. desk runs the herdr program named by
 `$HERDR_BIN_PATH`, which herdr sets in its panes, else `herdr` on the `PATH`.
 
-`desk post` posts to `--url`, else `$DESK_URL`, else the configured address.
+`desk post` posts to `--url`, else `$DESK_URL`, else the configured address,
+and `desk history` asks the same one.
 
 ## How it's built
 
@@ -410,8 +433,8 @@ The backend holds the logic; the page draws what it's given.
 
 | Layer | Files | Job |
 | --- | --- | --- |
-| API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post`, loading config and wiring |
-| Business logic | `service.py`, `papers.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, parsing status documents and notes |
+| API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post` and `desk history`, loading config and wiring |
+| Business logic | `service.py`, `papers.py`, `history.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, parsing status documents and notes |
 | Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice delivered to its agent through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
@@ -437,7 +460,7 @@ The API:
 - `GET /`: the page. `GET /healthz`: answers `ok` while the server is up.
 - A request that changes something (every `POST` and `PUT` below) is refused with a 403 if a page on another site sent it: its `Origin` isn't the address desk was asked at, or its `Sec-Fetch-Site` is `cross-site` or `same-site`. A request with neither header, such as `desk post` or curl, isn't from a page and is taken.
 - `GET /api/desk`: the whole desk, ready to draw. Each paper's `changed_since_look` says whether it's new or changed since the last look. Reading the desk isn't a look.
-- `POST /api/look`: Peter looks at the desk. It takes no body and answers with the whole desk, as `GET /api/desk` would have at that moment, so `changed_since_look` marks what changed since the look before this one. It then records the time of this look, which is the one value desk keeps about looks. The page calls it when it loads and when the update button is pressed.
+- `POST /api/look`: Peter looks at the desk. It takes no body and answers with the whole desk, as `GET /api/desk` would have at that moment, so `changed_since_look` marks what changed since the look before this one. It then records the time of this look, which the next look replaces, and adds the look to the history. The page calls it when it loads and when the update button is pressed.
 - `PUT /api/status/{agent}/{task}`: post or replace a status update. The body is `{"markdown": ...}`, with `"fragments"` and `"attachments"` for the files the document names and, optionally, `"tab_name"`: the herdr tab the post comes from, `"pane_id"`: the herdr pane, and `"agent_session_id"`: herdr's id for the agent session in that pane. A tab name is cut to one line of 64 characters, never refused. A pane id that doesn't look like one (a letter or digit, then up to 63 letters, digits, `:`, `.`, `_` or `-`) is dropped, never refused, and so is a session id that's empty or over 512 characters.
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404. What the paper doesn't allow is a 409: minimising an urgent paper, putting away a review request, muting a paper that has no mute controls, and acting on a paper that's off the desk in a way that isn't its way back (minimising one that's muted or put away, putting away one that's muted, muting one that's put away). A duration that isn't in the list is a 422.
 - `POST /api/papers/choose`: Peter presses a choice on a status update. The body is `{"paper_id": ..., "revision": 3, "label": "Merge now"}`: the revision he saw the choice on, and the choice's label. desk delivers the choice's line to the pane the revision was posted from and answers with the whole desk, like the paper actions. A choice that isn't delivered is not an HTTP error: the paper's `desk_choice.problem` says what went wrong. That covers a `revision` that's no longer the latest, for which nothing is typed. Once a choice's line has been typed into the pane on the latest revision, whether or not it was then delivered, another request for that revision changes nothing. That holds only while the revision is the latest: after the agent posts again, a request for the earlier one is answered as any request for a revision that's no longer the latest. A label the revision doesn't offer, a paper that isn't a status update, one with no pane or no agent session and one that's muted or put away are a 409; a revision the paper doesn't have yet and an id that no paper has are a 404. It isn't an action, so it's not in the action log.
@@ -455,6 +478,7 @@ The API:
 - `POST /api/papers/priority`: choose a status update's priority. The body is `{"paper_id": ..., "priority": "urgent" | "normal" | "low"}`. It answers with the whole desk, like the other paper actions. Choosing the priority the paper has changes nothing. A paper that isn't a status update, or one that's muted or put away, is a 409.
 - In `GET /api/desk`, each paper's `priority_options` is the list its priority is chosen from: each has an `id`, a `label` ("Low priority"), a `short_label` that the list shows ("Low"), and `selected` on the one that's the paper's priority now. It's empty on a pull request, on a note and at an earlier revision.
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
+- `GET /api/history?latest=50`: what Peter has done on the desk, counted, with the latest `latest` events listed (50 unless it says, 10,000 at most). `event_count` is how many events the history has and `since_label` the day of the first ("Thu 10 Dec 2026", or "" when there's none). `counts` is one entry for each kind of event that's in it, the most frequent first: its `kind` ("put_away"), its `label` ("Put a paper away"), its `count`, and how many of those were done to a status update, a pull request and a note (`status_count`, `pr_count`, `note_count`; a look is done to none). `days` is one entry for each day that has an event, the latest first, with its `label`, its `event_count` and its own `counts`. `most_used_papers` is up to 10 papers, the one with the most events first: `paper_id`, `kind_label` ("Pull request"), `title` and `event_count`. `latest` is the latest events, newest first: `at_label` ("Fri 11 Dec 17:35"), `text` ("Put away 'Flame map legend'") and `paper_id` (null on a look). Days and times are in the server's time zone. It only reads.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

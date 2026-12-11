@@ -67,6 +67,7 @@ _diffweb-pytest = {cmd = "pytest tests/test_diffweb.py tests/test_diffweb_hud.py
 # The page script is TypeScript (desk/web/), bundled by bun into the gitignored desk/static/dist/.
 desk = {sequence = ["desk-build", "_desk-serve"]}
 desk-dev = {sequence = ["desk-build", "_desk-dev"]}
+desk-history = {cmd = "python -m desk history", executor = "uv" }
 desk-build = "bun run --cwd desk build"
 desk-typecheck = "bun run --cwd diffweb tsc --noEmit -p ../desk/tsconfig.json"
 desk-test = {sequence = ["desk-build", "desk-typecheck", "_desk-pytest"]}
@@ -74,7 +75,7 @@ _desk-serve = {cmd = "python -m desk serve", executor = "uv" }
 _desk-dev = {parallel = ["_desk-watch", "_desk-serve-reload"]}
 _desk-watch = "bun run --cwd desk watch"
 _desk-serve-reload = {cmd = "python -m desk serve --reload", executor = "uv" }
-_desk-pytest = {cmd = "pytest tests/test_desk_statusdoc.py tests/test_desk_notedoc.py tests/test_desk_papers.py tests/test_desk_store.py tests/test_desk_prsource.py tests/test_desk_delivery.py tests/test_desk_api.py tests/test_desk_browser.py -q", executor = "uv" }
+_desk-pytest = {cmd = "pytest tests/test_desk_statusdoc.py tests/test_desk_notedoc.py tests/test_desk_papers.py tests/test_desk_history.py tests/test_desk_store.py tests/test_desk_prsource.py tests/test_desk_delivery.py tests/test_desk_api.py tests/test_desk_browser.py -q", executor = "uv" }
 
 [tool.uv]
 default-groups = ["dev", "diffweb", "desk"]
