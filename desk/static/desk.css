@@ -114,12 +114,23 @@ h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.05
 
 /* --- sections of the desk --------------------------------------------------- */
 
+/* Two columns between the notes and the low-priority updates. On the left, "Needs me" with
+   "Reviews" under it; on the right, "Agents at work". The reviews' row takes what's left of the
+   right column's height, so that "Reviews" starts straight under "Needs me" however tall the
+   right column is. */
 .surface {
   display: grid;
-  grid-template-columns: minmax(0, .92fr) minmax(0, 1.06fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  grid-template-rows: auto auto 1fr auto;
   gap: clamp(18px, 2.3vw, 36px);
   align-items: start;
 }
+
+.notes-area { grid-row: 1; }
+.needs-me-area { grid-column: 1; grid-row: 2; }
+.reviews-area { grid-column: 1; grid-row: 3; }
+.blotter { grid-column: 2; grid-row: 2 / span 2; }
+.low-priority-area { grid-row: 4; }
 
 .area {
   min-width: 0;
@@ -859,20 +870,20 @@ td { font-variant-numeric: tabular-nums; }
 .freshness.stale, .compact-age.stale { color: #68563c; }
 .freshness.stale { padding: 3px 5px; border-radius: 2px; background: #eee6d7; }
 
-/* The blotter is the wide section: its open tablets are at reading size. */
+/* The blotter is the widest section: its open tablets are at reading size. */
 .blotter .tablet { --pad: clamp(17px, 2vw, 30px); }
 .blotter .tablet.is-open .tablet-title { font-size: clamp(1.95rem, 2.8vw, 2.75rem); max-width: 22ch; }
 .blotter .status-lead { font-size: 1.045rem; }
 .blotter .agent-edge { --agent-edge-width: 14px; }
 
-@media (max-width: 1140px) {
-  .surface { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .blotter { grid-column: 1 / -1; }
+/* Too narrow for two columns: one, in the view's order. */
+@media (max-width: 900px) {
+  .surface { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .surface > .area { grid-column: 1; grid-row: auto; }
 }
 
 @media (max-width: 700px) {
   .desk { padding-top: 23px; }
-  .surface { grid-template-columns: minmax(0, 1fr); }
   .area { gap: 18px; }
   .inlay { padding-bottom: 13px; }
 }

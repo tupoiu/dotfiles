@@ -276,6 +276,69 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
     expect(page.get_by_role("button", name="Write a note")).to_have_count(0)
 
 
+# --- where the sections are ------------------------------------------------------
+
+
+def post_for_each_section(desk: Desk, pr_source: FakePrSource, agents_at_work_count: int) -> None:
+    """One status update that needs Peter, one review request, and `agents_at_work_count` agents at work."""
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    for number in range(agents_at_work_count):
+        post(desk, f"Work {number}", "Its lead.", task=f"work-{number}")
+    post(desk, "Merge the fix?", "The fix is ready.", state=NEEDS_AN_ANSWER, task="ask")
+
+
+def section_boxes(page: sync_api.Page) -> dict[str, dict[str, float]]:
+    """Where each section is on the page, by its id, in the order they're drawn."""
+    expect(page.locator(".tablet").first).to_be_visible()  # the desk is drawn, so it can be measured
+    return page.locator(".area").evaluate_all(
+        """areas => Object.fromEntries(areas.map(area => {
+            const box = area.getBoundingClientRect();
+            return [area.dataset.section, {left: box.left, right: box.right, top: box.top + scrollY, bottom: box.bottom + scrollY}];
+        }))"""
+    )
+
+
+# With 12 agents at work, that section is far taller than "Needs me" and "Reviews" together.
+@pytest.mark.parametrize("agents_at_work_count", [1, 12])
+def test_reviews_are_under_needs_me_and_agents_at_work_is_beside_both(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, agents_at_work_count: int
+) -> None:
+    page.set_viewport_size({"width": 1440, "height": 900})
+    post_for_each_section(desk, pr_source, agents_at_work_count)
+    page.goto(url)
+    boxes = section_boxes(page)
+    needs_me, reviews, agents = boxes["needs_me"], boxes["reviews"], boxes["agents"]
+    # "Reviews" is straight under "Needs me", and as wide.
+    assert (reviews["left"], reviews["right"]) == (needs_me["left"], needs_me["right"])
+    assert 0 < reviews["top"] - needs_me["bottom"] <= 40
+    # "Agents at work" is to their right, from the top of "Needs me", and it's the wider.
+    assert agents["left"] > needs_me["right"]
+    assert agents["top"] == needs_me["top"]
+    assert agents["right"] - agents["left"] > needs_me["right"] - needs_me["left"]
+    assert (agents["bottom"] > reviews["bottom"]) == (agents_at_work_count == 12)
+    # The notes are above all three and the low-priority updates below, across the desk.
+    assert boxes["my_notes"]["bottom"] <= needs_me["top"]
+    assert boxes["low_priority"]["top"] >= max(reviews["bottom"], agents["bottom"])
+    assert boxes["low_priority"]["right"] == agents["right"]
+
+
+@pytest.mark.parametrize("width", [390, 860])
+def test_a_narrow_desk_is_one_column_of_sections_in_the_views_order(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    post_for_each_section(desk, pr_source, agents_at_work_count=1)
+    page.goto(url)
+    boxes = section_boxes(page)
+    assert list(boxes) == ["my_notes", "needs_me", "reviews", "agents", "low_priority"]
+    sections = list(boxes.values())
+    for above, below in zip(sections, sections[1:]):
+        assert above["bottom"] <= below["top"]
+        assert (above["left"], above["right"]) == (below["left"], below["right"])
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
 # --- revisions ----------------------------------------------------------------
 
 PAPER_ID = "status:able-crane/fix-auth"

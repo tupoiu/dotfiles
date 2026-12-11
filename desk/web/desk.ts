@@ -866,10 +866,13 @@ function setChildren(parent: HTMLElement, nodes: Node[]): void {
 function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
   const existing = surface.querySelector<HTMLElement>(`:scope > [data-section="${section.id}"]`);
   if (existing) return existing;
-  // The agents' section is the wide one, drawn as a desk blotter. Notes go across the top of the desk,
-  // and the low-priority status updates across the bottom.
+  // Notes go across the top of the desk, and the low-priority status updates across the bottom.
+  // Between them, "Needs me" has the reviews under it, beside the agents' section, which is drawn
+  // as a desk blotter.
   const lookBySectionId: Record<string, string> = {
     agents: "blotter",
+    [NEEDS_ME_SECTION_ID]: "inlay needs-me-area",
+    reviews: "inlay reviews-area",
     [NOTES_SECTION_ID]: "inlay notes-area",
     [LOW_PRIORITY_SECTION_ID]: "inlay low-priority-area",
   };

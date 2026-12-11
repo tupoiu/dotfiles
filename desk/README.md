@@ -168,6 +168,9 @@ sources of remote images are removed. Pictures must be attached, not linked.
   update that's low priority, whatever its state: none of those is in "Needs
   me" or "Agents at work". A status update that you made urgent is in "Needs
   me", whatever its state.
+  - Between the notes and "Low priority" there are two columns: "Needs me"
+    with "Reviews" under it, and "Agents at work" beside both, a little wider.
+    Up to 900px wide it's one column, in the order above.
 - **Choosing a priority**: an open status update has a list beside its corner
   button that reads its priority: "Urgent", "Normal" or "Low". Choosing
   another changes the paper straight away.
