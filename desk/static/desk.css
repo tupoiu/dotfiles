@@ -435,7 +435,9 @@ a.entry:hover { text-decoration: underline; }
 .entry-text { color: var(--ink); }
 .entry-repo .entry-text { color: var(--quiet); font: 500 .69rem/1.5 var(--mono); }
 
-/* The number is diffweb's PR chip: green when the pull request is open, grey when it's a draft. */
+/* The number is diffweb's PR chip: green when the pull request is open, grey when it's a draft.
+   The green is bright and the chip is filled with a pale green, so that open is told from draft
+   at a glance. */
 .entry-number {
   padding: 0 6px;
   border: 1px solid currentColor;
@@ -445,7 +447,7 @@ a.entry:hover { text-decoration: underline; }
 }
 
 .entry-number .entry-text { color: inherit; }
-.entry-tone-open { color: #23683f; }
+.entry-tone-open { background: #e9f7ec; color: #15803a; }
 .entry-tone-draft { color: var(--quiet); }
 
 .entry-icon { width: 14px; height: 14px; vertical-align: -2px; border-radius: 3px; }
