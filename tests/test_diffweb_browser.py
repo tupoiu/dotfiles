@@ -276,3 +276,34 @@ def test_the_tabs_swap_the_reading_and_keep_the_diff_controls_with_the_diff(
     assert page.text_content("#count-tests") == "0"
     assert page.is_hidden("#diff") and page.is_hidden("#diff-opts") and "view=tests" in page.url
     page.close()
+
+
+def test_a_side_by_side_selection_keeps_to_the_side_it_starts_on(
+    browser: sync_api.Browser, server: str, lazy_config: DiffwebConfig  # noqa: F811
+) -> None:
+    """Dragging down the old side of a side-by-side diff selects only the old
+    lines; before, the new side's lines were selected and copied too."""
+    wt = next(w for w in gitio.discover(lazy_config) if w.name == "proj")
+    page = browser.new_page()
+    page.goto(f"{server}/w/{wt.id}")
+    page.wait_for_function(DRAWN % 3)
+    page.click("#sbs")
+    page.wait_for_selector('.dw-file[data-path="a.txt"] table.dw-split td.dw-del')
+    rows = page.locator('.dw-file[data-path="a.txt"] table.dw-split tr:not(.dw-hunk)')
+
+    def drag(col: int) -> str:
+        page.mouse.click(1, 1)
+        a = rows.first.locator(f"td:nth-child({col})").bounding_box()
+        b = rows.last.locator(f"td:nth-child({col})").bounding_box()
+        assert a and b
+        page.mouse.move(a["x"] + 20, a["y"] + a["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(b["x"] + 200, b["y"] + b["height"] / 2, steps=5)
+        page.mouse.up()
+        return page.evaluate("window.getSelection().toString()")
+
+    old = drag(2)
+    assert "two" in old and "TWO" not in old
+    new = drag(4)
+    assert "TWO" in new and "two" not in new
+    page.close()

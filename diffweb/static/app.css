@@ -174,6 +174,10 @@ input, select {
 .dw-split .dw-num:has(+ .dw-add) { background: var(--add-num); }
 .dw-split .dw-num:has(+ .dw-del) { background: var(--del-num); }
 .dw-split .dw-code + .dw-num { border-left: 1px solid var(--line); }
+/* A selection keeps to the side it started on (worktree.ts sets the side). */
+.dw-split[data-select-side="old"] tr:not(.dw-hunk) > td:nth-child(n+3),
+.dw-split[data-select-side="new"] tr:not(.dw-hunk) > td:nth-child(-n+2),
+.dw-split[data-select-side] tr.dw-hunk { user-select: none; }
 .dw-empty { background: var(--panel); }
 .dw-nonl { margin-left: 4px; color: var(--del); user-select: none; }
 

@@ -160,6 +160,9 @@ The controls that only the diff has - *side-by-side*, *hide reviewed*, *hide
 tests*, *true diff*, *structural*, *collapse all* - sit beside the tabs and show
 only under *Diff*.
 
+**Side-by-side.** A selection keeps to the side it starts on: dragging down
+the old side selects, and copies, only the old lines.
+
 **Hide tests.** Tick *hide tests* (or press `t`) to see the non-test diff: only
 the code, with every file matching `tests.paths` left out. The server does the
 filtering, as git pathspecs, so the file count, the `+`/`−` totals, the

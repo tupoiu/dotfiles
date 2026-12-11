@@ -647,6 +647,17 @@ async function enrich(wrapper: HTMLElement): Promise<void> {
   redrawBody(wrapper);
 }
 
+// Side by side, a selection keeps to the side it starts on: the table says
+// which, and the CSS makes the other side's code unselectable meanwhile, so
+// a copy holds one version of the lines, not both interleaved.
+$diff.addEventListener("mousedown", (e) => {
+  const cell = (e.target as Element).closest<HTMLTableCellElement>("td");
+  const table = cell?.closest<HTMLTableElement>("table.dw-split");
+  if (!cell || !table) return;
+  // Code rows are old number, old code, new number, new code.
+  table.dataset.selectSide = cell.cellIndex < 2 ? "old" : "new";
+});
+
 $diff.addEventListener("click", (e) => {
   const btn = (e.target as Element).closest<HTMLButtonElement>(".dw-expand");
   const wrapper = btn?.closest<HTMLElement>(".dw-file");
