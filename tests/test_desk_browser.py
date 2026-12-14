@@ -20,6 +20,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,9 @@ pytestmark = pytest.mark.skipif(not BUNDLE.exists(), reason="needs the built pag
 
 HOUR = 3600.0
 DAY = 24 * HOUR
+# When the desk's clock starts: a Wednesday at noon, so the days just before it are workdays. Only
+# time on workdays makes a paper urgent.
+START = datetime(2026, 12, 9, 12, tzinfo=UTC).timestamp()
 # Where the papers' links to diffweb go. No test follows one.
 DIFFWEB_URL = "http://diffweb.test"
 
@@ -110,12 +114,12 @@ def delivery() -> FakeDelivery:
 @pytest.fixture
 def desk(tmp_path: Path, pr_source: FakePrSource, delivery: FakeDelivery) -> Desk:
     rule = UrgencyRule(important_after_seconds=DAY, urgent_after_seconds=2 * DAY)
-    seconds = itertools.count(1_000_000)  # a clock that's a second later each time it's read
+    seconds = itertools.count(int(START))  # a clock that's a second later each time it's read
     return Desk(
         store=Store(tmp_path / "desk.db"),
         pr_source=pr_source,
         delivery=delivery,
-        rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=DIFFWEB_URL),
+        rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=DIFFWEB_URL, timezone=UTC),
         clock=lambda: float(next(seconds)),
     )
 
@@ -670,16 +674,16 @@ LONG_TITLE = "Add retry to the waveform upload when the server answers 503, and 
 
 
 def review_request(ready_ago: float = 3.5 * HOUR) -> PullRequest:
-    """A review request as desk fetches it, with what the HUD's row says. The desk's clock starts at 1,000,000.
+    """A review request as desk fetches it, with what the HUD's row says. The desk's clock starts at START.
 
     It's a row of the reviews module. Ignored for 2 days or more, it's urgent, and a paper in "Needs me" too.
     """
     return PullRequest(
         repo="acme/widgets", number=418, title=LONG_TITLE, url="https://github.com/acme/widgets/pull/418",
         author="jon", body_html="<p>Body.</p>", mine=False, draft=False,
-        waiting_since=1_000_000 - ready_ago, updated_at=1_000_000 - ready_ago,
-        ready_at=1_000_000 - ready_ago,
-        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=1_000_000 - 2.5 * HOUR),
+        waiting_since=START - ready_ago, updated_at=START - ready_ago,
+        ready_at=START - ready_ago,
+        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=START - 2.5 * HOUR),
         worktree=LocalWorktree(id="ab12", name="widgets.retry-upload"),
     )
 
@@ -743,7 +747,7 @@ def test_an_entrys_age_keeps_up_without_an_update_and_a_new_last_activity_is_hel
     paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
 
     # Only the ages differ: they're drawn in place, and nothing is held.
-    earlier = replace(review_request(ready_ago=3 * DAY), ready_at=1_000_000 - 5.5 * DAY)
+    earlier = replace(review_request(ready_ago=3 * DAY), ready_at=START - 5.5 * DAY)
     pr_source.prs = [earlier]
     desk.refresh_prs()
     poll(page)
@@ -752,7 +756,7 @@ def test_an_entrys_age_keeps_up_without_an_update_and_a_new_last_activity_is_hel
     expect_up_to_date(page)
 
     # Something happened on the pull request: that's a change, held until the update button is pressed.
-    committed = PrActivity(kind="commit", review_state=None, actor="jon", by_me=False, happened_at=1_000_000 - 1.5 * HOUR)
+    committed = PrActivity(kind="commit", review_state=None, actor="jon", by_me=False, happened_at=START - 1.5 * HOUR)
     pr_source.prs = [replace(earlier, last_activity=committed)]
     desk.refresh_prs()
     poll(page)
@@ -794,7 +798,7 @@ def my_pr(number: int, title: str, **changes: object) -> PullRequest:
     pull_request = PullRequest(
         repo="acme/widgets", number=number, title=title, url=f"https://github.com/acme/widgets/pull/{number}",
         author="peter", body_html="", mine=True, draft=False,
-        waiting_since=1_000_000 - 2 * DAY, updated_at=1_000_000 - 5 * HOUR, ready_at=1_000_000 - 2 * DAY,
+        waiting_since=START - 2 * DAY, updated_at=START - 5 * HOUR, ready_at=START - 2 * DAY,
     )
     return replace(pull_request, **changes)
 
@@ -922,8 +926,8 @@ def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
     # Only the ages differ: they're drawn, and nothing is held.
     earlier = replace(
         review_request(),
-        ready_at=1_000_000 - 5.5 * HOUR,
-        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=1_000_000 - 4.5 * HOUR),
+        ready_at=START - 5.5 * HOUR,
+        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=START - 4.5 * HOUR),
     )
     pr_source.prs = [earlier, my_pr(430, "Keep the upload's progress across a retry")]
     desk.refresh_prs()
@@ -936,7 +940,7 @@ def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
     # until the update button is pressed.
     reviewed = my_pr(430, "Keep the upload's progress across a retry", decision="APPROVED", reviews=(Review("amy", "APPROVED", bot=False),))
     new = replace(review_request(ready_ago=HOUR), number=440, title="Say why an upload failed", url="https://github.com/acme/widgets/pull/440")
-    pr_source.prs = [replace(earlier, ready_at=1_000_000 - 7.5 * HOUR), reviewed, new]
+    pr_source.prs = [replace(earlier, ready_at=START - 7.5 * HOUR), reviewed, new]
     desk.refresh_prs()
     poll(page)
     expect_held(page, "Show 2 updates")

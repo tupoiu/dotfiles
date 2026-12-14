@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -70,9 +71,11 @@ from desk.papers import (
     prefs_for_priority,
     status_at_revision,
     status_revision_options,
+    workday_seconds,
 )
 
-NOW = 1_000_000.0
+# A Friday afternoon, so the days before it are workdays: only time on workdays makes a paper urgent.
+NOW = datetime(2026, 12, 11, 15, 0, tzinfo=UTC).timestamp()
 HOUR = 3600.0
 DAY = 24 * HOUR
 RULES = Rules(
@@ -80,6 +83,7 @@ RULES = Rules(
     status_needs_input=UrgencyRule(important_after_seconds=DAY, urgent_after_seconds=2 * DAY),
     stale_after_seconds=120,
     diffweb_url="http://127.0.0.1:9765",
+    timezone=UTC,
 )
 # With these, a review request that's waited 3 hours is urgent, so it has a paper.
 SOON_URGENT_RULES = replace(RULES, pr_review=UrgencyRule(important_after_seconds=HOUR, urgent_after_seconds=2 * HOUR))
@@ -189,6 +193,48 @@ def test_the_urgency_thresholds_are_configurable() -> None:
     quick = replace(RULES, pr_review=UrgencyRule(important_after_seconds=HOUR, urgent_after_seconds=2 * HOUR))
     paper = only(prs=[pr(ready_ago=3 * HOUR)], rules=quick)
     assert paper.flag is not None and paper.flag.level == "urgent"
+
+
+def test_a_weekend_doesnt_count_towards_a_reviews_urgency() -> None:
+    def tone_on(day_and_hour: datetime) -> str:
+        """The tone of the row's next step: "ask" unflagged, "warn" important, "late" urgent."""
+        row = only_row(pr(ready_ago=HOUR), now=day_and_hour.timestamp())  # asked for on Friday at 14:00
+        return row.next_step_tone
+
+    assert tone_on(datetime(2026, 12, 14, 10, tzinfo=UTC)) == "ask"  # Monday: 10 hours on Friday, 10 on Monday
+    assert tone_on(datetime(2026, 12, 15, 10, tzinfo=UTC)) == "warn"  # Tuesday: 44 hours
+    wednesday = datetime(2026, 12, 16, 10, tzinfo=UTC)
+    assert tone_on(wednesday) == "late"  # 68 hours
+    paper = only(prs=[pr(ready_ago=HOUR)], now=wednesday.timestamp())  # urgent, so it's a paper too
+    assert paper.flag is not None and paper.flag.level == "urgent"
+
+
+def test_a_question_asked_at_the_weekend_starts_counting_on_monday() -> None:
+    saturday_noon = datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp()
+    asked = replace(
+        status(NeedsInput(NeedsKind.QUESTION, "Which one?")),
+        posted_at=saturday_noon,
+        changed_at=saturday_noon,
+        state_since=saturday_noon,
+    )
+
+    def flag_at(now: datetime) -> str | None:
+        paper = only(statuses=[asked], now=now.timestamp())
+        return paper.flag.level if paper.flag else None
+
+    assert flag_at(datetime(2026, 12, 14, 23, tzinfo=UTC)) is None
+    assert flag_at(datetime(2026, 12, 15, 0, tzinfo=UTC)) == "important"
+
+
+def test_workday_seconds_counts_monday_to_friday_in_the_timezone() -> None:
+    friday_evening = datetime(2026, 12, 11, 20, tzinfo=UTC).timestamp()
+    monday_morning = datetime(2026, 12, 14, 8, tzinfo=UTC).timestamp()
+    assert workday_seconds(friday_evening, monday_morning, UTC) == 4 * HOUR + 8 * HOUR
+    # 10 hours east of UTC, Friday 20:00 UTC is Saturday 06:00 and Monday 08:00 UTC is Monday 18:00.
+    assert workday_seconds(friday_evening, monday_morning, timezone(timedelta(hours=10))) == 18 * HOUR
+    saturday, sunday = (datetime(2026, 12, day, 9, tzinfo=UTC).timestamp() for day in (12, 13))
+    assert workday_seconds(saturday, sunday, UTC) == 0
+    assert workday_seconds(monday_morning, monday_morning, UTC) == 0
 
 
 def test_my_own_pr_has_no_paper_however_long_it_has_waited() -> None:
@@ -902,7 +948,7 @@ def test_a_rows_fingerprint_ignores_passing_time_but_not_real_changes() -> None:
         assert only_row(changed).fingerprint != first.fingerprint
     assert only_row(my_pr(needs_reply=True)).fingerprint != only_row(my_pr()).fingerprint
     # Ignored long enough to be flagged, the row reads differently: that's a change.
-    assert only_row(review_request(), now=NOW + DAY).fingerprint != first.fingerprint
+    assert only_row(review_request(), now=NOW + 3 * DAY).fingerprint != first.fingerprint  # Monday: a workday on
 
 
 def test_a_rows_mark_is_not_part_of_its_fingerprint() -> None:

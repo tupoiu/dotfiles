@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
@@ -42,6 +43,10 @@ from desk.store import Store
 
 HOUR = 3600.0
 DAY = 24 * HOUR
+# When the clock starts: a Monday at noon. Only time on workdays makes a paper urgent: a test that
+# waits for a flag moves the clock on at most 4 days and 1 hour, so it doesn't reach a weekend, and
+# a paper made before the start has the weekend before it in its count.
+START = datetime(2026, 12, 7, 12, tzinfo=UTC).timestamp()
 # A 1x1 PNG.
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -50,7 +55,7 @@ PNG = base64.b64decode(
 
 class Clock:
     def __init__(self) -> None:
-        self.now = 1_000_000.0
+        self.now = START
 
     def __call__(self) -> float:
         return self.now
@@ -92,7 +97,7 @@ class Fixture:
             store=Store(self.db_path),
             pr_source=self.source,
             delivery=self.delivery,
-            rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None),
+            rules=Rules(pr_review=rule, status_needs_input=rule, stale_after_seconds=120, diffweb_url=None, timezone=UTC),
             clock=self.clock,
         )
         self.client = TestClient(create_app(self.desk, pr_refresh_seconds=None, allowed_hosts=["testserver"]))
@@ -210,7 +215,7 @@ def test_a_picture_is_stored_and_served_locked_down(fx: Fixture) -> None:
 
 
 def test_mute_and_unmute(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     muted = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"}).json()
@@ -239,7 +244,7 @@ def test_mute_and_unmute(fx: Fixture) -> None:
     ],
 )
 def test_a_mute_lasts_for_the_duration_chosen(fx: Fixture, duration: str, seconds: float, label: str) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     muted = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": duration})
@@ -251,7 +256,7 @@ def test_a_mute_lasts_for_the_duration_chosen(fx: Fixture, duration: str, second
 
 
 def test_a_duration_that_is_not_offered_is_refused(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     offered = [o["id"] for group in fx.papers()[pr_id]["mute_groups"] for o in group["options"]]
@@ -263,7 +268,7 @@ def test_a_duration_that_is_not_offered_is_refused(fx: Fixture) -> None:
 def test_minimise_expand_and_the_urgent_rule(fx: Fixture) -> None:
     status_id = "status:able-crane/fix-auth"
     fx.put(doc())
-    fx.source.prs = [fx.pr(412, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(412, ready_ago=5 * DAY)]  # 3 workdays: urgent
     fx.desk.refresh_prs()
     assert fx.papers()[status_id]["minimised"] is False
     fx.client.post("/api/papers/minimise", json={"paper_id": status_id, "minimised": True})
@@ -297,7 +302,7 @@ def test_a_review_request_becomes_a_paper_when_it_has_been_ignored_long_enough_a
     fx: Fixture,
 ) -> None:
     pr_id = "pr:acme/widgets#418"
-    fx.source.prs = [fx.pr(418, ready_ago=DAY + HOUR)]
+    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY + HOUR)]  # since Friday at 11:00: 25 hours of workdays
     fx.desk.refresh_prs()
     assert fx.papers() == {}
     assert fx.review_rows()[pr_id]["next_step_tone"] == "warn"
@@ -306,7 +311,7 @@ def test_a_review_request_becomes_a_paper_when_it_has_been_ignored_long_enough_a
     paper = fx.papers()[pr_id]
     assert (paper["section"], paper["flag"]) == ("needs_me", {"level": "urgent", "label": "URGENT"})
     row = fx.review_rows()[pr_id]
-    assert (row["next_step_tone"], row["volatile"]["wait_label"]) == ("late", "ignored 2d")
+    assert (row["next_step_tone"], row["volatile"]["wait_label"]) == ("late", "ignored 4d")  # 49 hours of them are on workdays
 
     muted = fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"}).json()
     assert [paper["id"] for paper in muted["muted"]] == [pr_id]
@@ -347,7 +352,7 @@ def test_taking_out_a_paper_twice_is_not_an_error(fx: Fixture) -> None:
 
 
 def test_muting_a_muted_paper_leaves_its_mute_as_it_is(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     fx.client.post("/api/papers/mute", json={"paper_id": pr_id, "duration": "1h"})
@@ -362,7 +367,7 @@ def test_asking_for_what_a_paper_already_is_changes_nothing(fx: Fixture) -> None
         reply = fx.client.post(f"/api/papers/{action}", json={"paper_id": paper_id, **extra})
         return reply.status_code, reply.json()
 
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id, status_id = "pr:acme/widgets#418", "status:able-crane/fix-auth"
     fx.put(doc("state: done"))
@@ -392,7 +397,7 @@ def test_an_action_on_a_paper_that_does_not_exist_is_still_refused(fx: Fixture) 
 
 
 def test_the_rules_for_each_action_still_hold(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id, status_id = "pr:acme/widgets#418", "status:able-crane/fix-auth"
     fx.put(doc("state: done"))
@@ -725,7 +730,7 @@ def test_saving_a_note_again_adds_a_revision_and_keeps_the_earlier_ones(fx: Fixt
     with closing(sqlite3.connect(fx.db_path)) as db:
         revisions = db.execute("SELECT note_id, revision, text, written_at FROM note_revisions ORDER BY revision").fetchall()
     note_id = paper_id.removeprefix("note:")
-    assert revisions == [(note_id, 1, NOTE, 1_000_000.0), (note_id, 2, "# Tomorrow\n\nRest.", 1_000_300.0)]
+    assert revisions == [(note_id, 1, NOTE, START), (note_id, 2, "# Tomorrow\n\nRest.", START + 300)]
 
 
 @pytest.mark.parametrize(
@@ -791,7 +796,7 @@ def test_a_note_put_away_stays_away_until_it_is_taken_out(fx: Fixture) -> None:
 
 
 def test_notes_leave_the_rest_of_the_desk_as_it_was(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     fx.put(doc())
     view = fx.client.get("/api/desk").json()
@@ -827,7 +832,7 @@ def post_three_revisions(fx: Fixture) -> None:
 
 
 def test_each_paper_on_the_desk_says_which_revision_it_shows(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     fx.put(doc())
     first = {"number": 1, "label": "r1", "is_latest": True, "previous_number": None}
@@ -967,7 +972,7 @@ def test_a_pull_request_that_is_only_a_row_has_no_revisions_to_ask_for(fx: Fixtu
 
 
 def test_a_pull_request_has_no_revisions(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     paper_id = "pr:acme/widgets#418"
     assert (revisions_of(fx, paper_id).status_code, revisions_of(fx, paper_id).json()) == (200, {"revisions": []})
@@ -1040,12 +1045,12 @@ def test_posting_the_same_content_again_is_not_a_change(fx: Fixture) -> None:
 def test_a_pull_request_is_marked_when_desk_first_fetched_it_after_the_last_look(fx: Fixture) -> None:
     old, new = "pr:acme/widgets#412", "pr:acme/widgets#418"
     # The review was asked for 3 days ago, but desk only has the pull request once it has fetched it.
-    fx.source.prs = [fx.pr(412, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(412, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     fx.clock.now += 60
     look(fx)
     fx.clock.now += 60
-    fx.source.prs = [fx.pr(412, ready_ago=3 * DAY), fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(412, ready_ago=5 * DAY), fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     fx.clock.now += 60
     fx.desk.refresh_prs()  # fetching it again doesn't make it new again
@@ -1075,8 +1080,8 @@ def test_a_row_is_marked_when_desk_first_fetched_its_pull_request_after_the_last
 
 def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: Fixture) -> None:
     activity = PrActivity(kind="comment", review_state=None, actor="amy", by_me=False, happened_at=fx.clock.now - 2 * HOUR)
-    # Ignored for 3 days, so it's urgent: only then is a review request a paper.
-    fx.source.prs = [replace(fx.pr(412, ready_ago=3 * DAY), ready_at=fx.clock.now - 3 * DAY, last_activity=activity)]
+    # Ignored for 3 workdays, so it's urgent: only then is a review request a paper.
+    fx.source.prs = [replace(fx.pr(412, ready_ago=5 * DAY), ready_at=fx.clock.now - 5 * DAY, last_activity=activity)]
     fx.desk.refresh_prs()
     paper = fx.papers()["pr:acme/widgets#412"]
     assert paper["entries_before_title"] == [
@@ -1089,11 +1094,11 @@ def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: F
     assert [(entry["id"], entry["label"], entry["text"]) for entry in paper["entries_under_title"]] == [
         ("author", "", "jon"), ("ready_for", "ready for", ""), ("last_activity", "", "amy commented ·"),
     ]
-    assert paper["volatile"]["entry_age_by_id"] == {"ready_for": "3d", "last_activity": "2h"}
+    assert paper["volatile"]["entry_age_by_id"] == {"ready_for": "5d", "last_activity": "2h"}
     # Its row says the same of it.
     row = fx.review_rows()["pr:acme/widgets#412"]
     assert row["activity_label"] == "amy commented"
-    assert row["volatile"] == {"activity_age": "2h", "wait_label": "ignored 3d"}
+    assert row["volatile"] == {"activity_age": "2h", "wait_label": "ignored 5d"}
     assert row["reviewer_groups"] == [
         {"label": "by", "reviewers": [{"label": "@jon", "mark": "", "tone": "", "tooltip": "Author"}]}
     ]
@@ -1103,7 +1108,7 @@ def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: F
 
 
 def test_a_pull_request_from_before_desk_kept_when_it_first_fetched_each_is_not_new(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(412, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(412, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     with closing(sqlite3.connect(fx.db_path)) as db, db:
         db.execute("UPDATE pr_snapshot SET first_fetched_at = '{}'")  # as migration 3 leaves a snapshot
@@ -1331,7 +1336,7 @@ def test_a_repost_of_the_same_request_leaves_the_papers_actions_in_the_log(fx: F
 
 
 def test_an_action_that_changes_nothing_is_not_logged(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     fx.put(doc("state: done", body=LEGEND))
@@ -1435,7 +1440,7 @@ def test_undoing_put_away_on_a_status_update_that_has_come_back_by_itself_leaves
 
 
 def test_undoing_an_action_on_a_pull_request_that_has_left_the_desk_is_not_an_error(fx: Fixture) -> None:
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     pr_id = "pr:acme/widgets#418"
     act(fx, "mute", pr_id, duration="1d")
@@ -1449,7 +1454,7 @@ def test_undoing_an_action_on_a_pull_request_that_has_left_the_desk_is_not_an_er
     assert undo_and_redo_labels(undone) == (None, "Redo: mute 'PR 418' for 1 day")
     assert (undone["muted"], fx.papers()) == ([], {})
     # If the pull request comes back, it's as the undo left it: not muted.
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     assert list(fx.papers()) == [pr_id]
     assert standing(redo(fx), pr_id)[0] == "muted"
@@ -2229,7 +2234,7 @@ def test_desk_history_prints_the_counts_the_days_the_papers_and_the_latest(fx: F
 
     assert cli.history("http://testserver", 5, get).startswith("The history is empty")
 
-    fx.source.prs = [fx.pr(418, ready_ago=3 * DAY)]
+    fx.source.prs = [fx.pr(418, ready_ago=5 * DAY)]
     fx.desk.refresh_prs()
     fx.put(doc(body=LEGEND))
     fx.client.post("/api/look")

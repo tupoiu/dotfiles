@@ -11,7 +11,7 @@ import json
 from html import escape
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Literal, get_args
 
 from . import marking
@@ -86,7 +86,7 @@ MUTE_SECONDS: dict[str, float] = {
 
 @dataclass(frozen=True)
 class UrgencyRule:
-    important_after_seconds: float  # seconds ignored
+    important_after_seconds: float  # seconds ignored, counting only Monday to Friday
     urgent_after_seconds: float
 
 
@@ -96,7 +96,7 @@ class Rules:
     status_needs_input: UrgencyRule
     stale_after_seconds: float  # seconds without a post from a working agent
     diffweb_url: str | None  # None: no "Open in diffweb" links
-    timezone: tzinfo | None = None  # for days and times, such as "today 14:02". None: this machine's
+    timezone: tzinfo | None = None  # for days and times, such as "today 14:02", and which days are weekends. None: this machine's
 
 
 @dataclass(frozen=True)
@@ -593,7 +593,7 @@ def _status_paper(
             rank = (1, posted_ago)
         case NeedsInput():
             # A low-priority update is never flagged, however long it has asked.
-            flag = None if is_low_priority else _flag(rules.status_needs_input, in_state_for)
+            flag = None if is_low_priority else _flag(rules.status_needs_input, update.state_since, now, rules.timezone)
             wait_note = f"Ignored {_duration_words(in_state_for)}" if flag else ""
             freshness, freshness_tone, age = f"asked {_duration_words(in_state_for)} ago", "idle", _duration_short(in_state_for)
             rank = (_flag_rank(flag), -in_state_for)
@@ -1018,7 +1018,7 @@ def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:
 
 def _review_request_flag(pr: PullRequest, rules: Rules, now: float) -> Flag | None:
     """How long a review request has been ignored, as a flag. None: not long enough to flag."""
-    return _flag(rules.pr_review, now - pr.waiting_since)
+    return _flag(rules.pr_review, pr.waiting_since, now, rules.timezone)
 
 
 def _pr_paper(
@@ -1473,12 +1473,32 @@ def muted_seconds(action: Action) -> int | None:
     return round(muted_until - action.done_at)
 
 
-def _flag(rule: UrgencyRule, ignored_for: float) -> Flag | None:
+def _flag(rule: UrgencyRule, since: float, now: float, timezone: tzinfo | None) -> Flag | None:
+    """The flag for a paper that has waited on Peter since `since`. Only time on workdays counts."""
+    ignored_for = workday_seconds(since, now, timezone)
     if ignored_for >= rule.urgent_after_seconds:
         return Flag("urgent", "URGENT")
     if ignored_for >= rule.important_after_seconds:
         return Flag("important", "IMPORTANT")
     return None
+
+
+def workday_seconds(start: float, end: float, timezone: tzinfo | None) -> float:
+    """How many of the seconds from `start` to `end` fall on a Monday to Friday in `timezone`
+    (None: this machine's). Public holidays count as workdays."""
+    total = 0.0
+    day = datetime.fromtimestamp(start, timezone).date()
+    while (day_start := _midnight(day, timezone)) < end:
+        day_end = _midnight(day + timedelta(days=1), timezone)
+        if day.weekday() < 5:
+            total += max(0.0, min(end, day_end) - max(start, day_start))
+        day += timedelta(days=1)
+    return total
+
+
+def _midnight(day: date, timezone: tzinfo | None) -> float:
+    # Without a timezone the datetime is naive, and `timestamp` reads it in this machine's.
+    return datetime.combine(day, time(), tzinfo=timezone).timestamp()
 
 
 def _flag_rank(flag: Flag | None) -> float:

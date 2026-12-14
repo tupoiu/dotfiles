@@ -378,12 +378,16 @@ sources of remote images are removed. Pictures must be attached, not linked.
     is removed. Text in a picture can't be marked. Marking, commenting and
     removing aren't actions (see "Undo and redo"), and each is kept in the
     history (a chat mark when it's sent).
-- **Urgency**: a review request is IMPORTANT 1 day after your review was asked
-  for (or the PR became ready, if that's later) and URGENT after 2. A status
-  update that needs input follows the same rule, counted from when it first
-  asked; a different question starts again. An urgent paper can't be minimised.
-  A review request that's IMPORTANT is amber in the reviews module; one that's
-  URGENT is red there, and is a paper in "Needs me" as well.
+- **Urgency**: a review request is IMPORTANT 1 workday after your review was
+  asked for (or the PR became ready, if that's later) and URGENT after 2. A
+  status update that needs input follows the same rule, counted from when it
+  first asked; a different question starts again. Only time on Monday to
+  Friday counts, in this machine's timezone, so a request made on Friday
+  afternoon isn't URGENT on Monday morning. Public holidays count as workdays.
+  The "Ignored 3 days" note under a flag counts every day. An urgent paper
+  can't be minimised. A review request that's IMPORTANT is amber in the
+  reviews module; one that's URGENT is red there, and is a paper in "Needs me"
+  as well.
   A low-priority status update is never flagged, however long it has asked.
   If its agent posts it again without `priority: low`, the count starts at
   that post: the time it asked as low priority isn't time you ignored it.

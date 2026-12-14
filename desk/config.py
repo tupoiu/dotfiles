@@ -28,7 +28,7 @@ class Server(_Section):
 
 
 class UrgencyHours(_Section):
-    """How long a paper can be ignored before it's flagged."""
+    """How long a paper can be ignored before it's flagged. Only hours on Monday to Friday count."""
 
     important_after_hours: float = 24
     urgent_after_hours: float = 48
