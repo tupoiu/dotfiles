@@ -21,10 +21,10 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 
 from .cleanhtml import ATTACHMENT_PREFIX
-from .domain import PaperPriority, StatusKey
+from .domain import MarkKind, PaperPriority, StatusKey
 from .notedoc import NoteError
 from .papers import MuteDuration
-from .service import Desk, NotAllowed, UnknownPaper, UnknownRevision, UploadedFile
+from .service import Desk, NotAllowed, UnknownMark, UnknownPaper, UnknownRevision, UploadedFile
 from .statusdoc import StatusDocError
 
 HERE = Path(__file__).parent
@@ -43,6 +43,9 @@ _PANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,63}")
 # herdr's id for an agent session is the agent's own, in whatever form that agent uses. desk only
 # compares it with what herdr reports later, so it's kept as it comes, up to this length.
 MAX_AGENT_SESSION_ID_LENGTH = 512
+# The longest text Peter can mark at once, and the longest comment on it.
+MAX_MARKED_CHARACTERS = 20_000
+MAX_MARK_COMMENT_CHARACTERS = 2_000
 # How many of the latest events `GET /api/history` lists: when it isn't asked for a number, and at most.
 DEFAULT_LATEST_HISTORY_COUNT = 50
 MAX_LATEST_HISTORY_COUNT = 10_000
@@ -111,6 +114,22 @@ class ChooseRequest(PaperRequest):
     label: str  # the choice he pressed
 
 
+class MarkRequest(PaperRequest):
+    revision: int  # the revision of the status update on which Peter selected the text
+    kind: MarkKind
+    block_index: int | None  # which of its blocks the text is in. None: its lead
+    start: int = Field(ge=0)  # where the text starts in that part's text, in characters
+    quote: str = Field(min_length=1, max_length=MAX_MARKED_CHARACTERS)  # the text
+
+
+class MarkIdRequest(BaseModel):
+    mark_id: int
+
+
+class MarkCommentRequest(MarkIdRequest):
+    comment: str = Field(max_length=MAX_MARK_COMMENT_CHARACTERS)
+
+
 def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list[str]) -> FastAPI:
     """`pr_refresh_seconds` None: never fetch pull requests in the background (tests).
 
@@ -149,6 +168,10 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     @app.exception_handler(UnknownRevision)
     def _unknown_revision(request: Request, exc: UnknownRevision) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
+    @app.exception_handler(UnknownMark)
+    def _unknown_mark(request: Request, exc: UnknownMark) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=404)
 
     @app.exception_handler(NotAllowed)
@@ -245,6 +268,27 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     def api_choose(body: ChooseRequest) -> Any:
         # A choice that isn't delivered is in the view, on its paper, not an HTTP error.
         desk.choose(body.paper_id, body.revision, body.label)
+        return asdict(desk.view())
+
+    @app.post("/api/papers/marks")
+    def api_mark(body: MarkRequest) -> Any:
+        mark_id = desk.mark(body.paper_id, body.revision, body.kind, body.block_index, body.start, body.quote)
+        return {**asdict(desk.view()), "mark_id": mark_id}
+
+    @app.post("/api/papers/marks/send")
+    def api_send_mark(body: MarkIdRequest) -> Any:
+        # Like a choice, a mark that isn't delivered is in the view, on its paper, not an HTTP error.
+        desk.send_mark(body.mark_id)
+        return asdict(desk.view())
+
+    @app.post("/api/papers/marks/comment")
+    def api_comment_on_mark(body: MarkCommentRequest) -> Any:
+        desk.comment_on_mark(body.mark_id, body.comment)
+        return asdict(desk.view())
+
+    @app.post("/api/papers/marks/remove")
+    def api_remove_mark(body: MarkIdRequest) -> Any:
+        desk.remove_mark(body.mark_id)
         return asdict(desk.view())
 
     @app.post("/api/undo")

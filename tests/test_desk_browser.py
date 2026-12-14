@@ -1893,3 +1893,203 @@ def test_a_pull_request_a_note_and_an_earlier_revision_have_no_priority_list(pag
     status_tablet(page).locator(".revision-back").click()
     expect(status_tablet(page)).to_contain_text("First")
     expect(priority_list(page)).to_have_count(0)
+
+
+# --- marks: text Peter highlights on a status update ------------------------------
+
+MARKED_DOC = (
+    "# Flame map legend\n\n"
+    "Check the legend &amp; the colours, `a < b` and 😀 too.\n\n"
+    "## What changed\n\n"
+    "The flame map uses *the same duration buckets* as the trace view.\n\n"
+    "- one\n- two\n\n"
+    '<svg viewBox="0 0 10 10"><text x="1" y="5">in svg</text></svg>\n\n'
+    "After the picture.\n"
+)
+EXPLAIN_LINE = (
+    "[desk] Peter asked you to explain part of your status update fix-auth (r1): "
+    '"the same duration buckets". Explain it in chat. Don\'t post a status update for it.'
+)
+
+
+def post_marked(desk: Desk, pane_id: str | None = PANE_ID) -> None:
+    desk.post_status(
+        f"---\nagent: able-crane\ntask: fix-auth\nstate: working\n---\n{MARKED_DOC}",
+        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name="desk 1", pane_id=pane_id,
+        agent_session_id="71810d70-5843-4b67-b681-c830bf33dde5",
+    )
+
+
+def open_what_changed(page: sync_api.Page) -> None:
+    status_tablet(page).locator("summary", has_text="What changed").click()
+
+
+def select_text(page: sync_api.Page, text: str) -> None:
+    """Select the first copy of `text` in the status update's lead or blocks, as Peter would with the mouse."""
+    expect(status_tablet(page)).to_be_visible()
+    found = page.evaluate(
+        """(text) => {
+            for (const part of document.querySelectorAll('[data-mark-part]')) {
+                const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    const at = node.data.indexOf(text);
+                    if (at < 0) continue;
+                    const range = document.createRange();
+                    range.setStart(node, at);
+                    range.setEnd(node, at + text.length);
+                    const selection = document.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    return true;
+                }
+            }
+            return false;
+        }""",
+        text,
+    )
+    assert found, f"no {text!r} on the page"
+
+
+def mark_float(page: sync_api.Page) -> sync_api.Locator:
+    return page.locator("body > .float")
+
+
+def test_the_page_counts_the_same_characters_as_the_server(page: sync_api.Page, desk: Desk, url: str) -> None:
+    from desk.marking import text_of
+
+    post_marked(desk)
+    page.goto(url)
+    open_what_changed(page)
+    paper = desk.view().sections[3].papers[0]
+    texts = page.evaluate(
+        """() => [...document.querySelectorAll('[data-mark-part]')].map((part) => {
+            const range = document.createRange();
+            range.selectNodeContents(part);
+            return [part.dataset.markPart, range.toString()];
+        })"""
+    )
+    assert texts == [["lead", text_of(paper.lead_html)], ["0", text_of(paper.blocks[0].html)]]
+
+
+def test_explain_in_chat_marks_the_text_and_sends_it_to_the_agent(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_marked(desk)
+    page.goto(url)
+    open_what_changed(page)
+    select_text(page, "the same duration buckets")
+
+    toolbar = mark_float(page)
+    expect(toolbar).to_have_attribute("role", "group")
+    expect(toolbar.get_by_role("button")).to_have_text(["Explain in chat", "Below my pay grade"])
+    # It's above the selected text, and nothing on the paper moved.
+    selected = page.evaluate("(() => { const r = document.getSelection().getRangeAt(0).getClientRects()[0]; return r.top; })()")
+    box = toolbar.bounding_box()
+    assert box is not None and box["y"] + box["height"] <= selected
+
+    toolbar.get_by_role("button", name="Explain in chat").click()
+
+    expect(toolbar).to_have_text("Sent to able-crane's chat")
+    expect(toolbar).to_have_class(re.compile(r"\bis-sent\b"))
+    assert delivery.asked == [(PANE_ID, EXPLAIN_LINE)]
+    mark = status_tablet(page).locator("mark.chat-mark")
+    expect(mark).to_have_text("the same duration buckets")
+    expect(mark.locator("svg.mark-icon")).to_have_count(1)
+    # The receipt goes by itself.
+    expect(toolbar).to_be_hidden(timeout=8000)
+
+    # Pressing the mark says what it is, and what became of it.
+    mark.click()
+    expect(toolbar).to_contain_text(re.compile(r"Explain in chat · r1 · today \d\d:\d\d"))
+    expect(toolbar).to_contain_text("Sent to able-crane's chat")
+    expect(toolbar.get_by_role("button")).to_have_text(["Add comment", "Remove mark from paper"])
+    page.keyboard.press("Escape")
+    expect(toolbar).to_be_hidden()
+
+    # It's kept: a reload draws it again.
+    page.reload()
+    open_what_changed(page)
+    expect(status_tablet(page).locator("mark.chat-mark")).to_have_text("the same duration buckets")
+
+
+def test_an_explanation_that_is_not_delivered_can_be_tried_again(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_marked(desk)
+    page.goto(url)
+    delivery.outcome = AgentNotWaiting("working")
+    select_text(page, "the colours")
+    mark_float(page).get_by_role("button", name="Explain in chat").click()
+
+    expect(mark_float(page)).to_contain_text(BUSY)
+    expect(mark_float(page)).to_have_class(re.compile(r"\bis-failed\b"))
+    delivery.outcome = Delivered()
+    mark_float(page).get_by_role("button", name="Try again").click()
+    expect(mark_float(page)).to_have_text("Sent to able-crane's chat")
+    assert len(delivery.asked) == 2
+
+
+def test_below_my_pay_grade_marks_the_text_and_takes_a_comment(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_marked(desk)
+    page.goto(url)
+    select_text(page, "the legend")
+    mark_float(page).get_by_role("button", name="Below my pay grade").click()
+
+    comment = mark_float(page).get_by_role("textbox", name="Why (optional)")
+    expect(comment).to_be_focused()
+    expect(mark_float(page)).to_contain_text("Enter saves · Esc closes · kept for the retro")
+    mark = status_tablet(page).locator("mark.pay-grade-mark")
+    expect(mark).to_have_text("the legend")
+    page.keyboard.type("Only if it changes what I review")
+    page.keyboard.press("Enter")
+    expect(mark_float(page)).to_be_hidden()
+    assert delivery.asked == []  # nothing is sent to the agent
+
+    # From the keyboard: the mark can be reached, pressed, and left again.
+    mark = status_tablet(page).locator("mark.pay-grade-mark")
+    expect(mark).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(mark_float(page)).to_contain_text("Only if it changes what I review")
+    expect(mark_float(page).get_by_role("button", name="Edit comment")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(mark).to_be_focused()
+
+    mark.click()
+    mark_float(page).get_by_role("button", name="Remove mark").click()
+    expect(status_tablet(page).locator("mark")).to_have_count(0)
+    texts = [line.text for line in desk.history(10).latest]
+    assert texts == [
+        "Removed the mark on “the legend” from 'Flame map legend' (r1)",
+        "Commented on “the legend” on 'Flame map legend': \"Only if it changes what I review\"",
+        "Marked “the legend” on 'Flame map legend' (r1) as below my pay grade",
+        "Looked at the desk",
+    ]
+
+
+def test_explain_in_chat_cant_be_pressed_for_an_agent_outside_herdr(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post_marked(desk, pane_id=None)
+    page.goto(url)
+    select_text(page, "the legend")
+    explain = mark_float(page).get_by_role("button", name="Explain in chat")
+    expect(explain).to_be_disabled()
+    expect(explain).to_have_attribute("title", "able-crane posted this outside herdr, so there's no pane to send it to.")
+    expect(mark_float(page).get_by_role("button", name="Below my pay grade")).to_be_enabled()
+
+
+def test_text_that_is_already_marked_or_in_a_picture_cant_be_marked_again(page: sync_api.Page, desk: Desk, url: str) -> None:
+    post_marked(desk)
+    page.goto(url)
+    open_what_changed(page)
+    select_text(page, "in svg")
+    page.mouse.move(0, 0)
+    expect(mark_float(page)).to_be_hidden()
+
+    select_text(page, "the same duration buckets")
+    mark_float(page).get_by_role("button", name="Below my pay grade").click()
+    expect(mark_float(page).get_by_role("textbox")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(mark_float(page)).to_be_hidden()
+    select_text(page, "duration")
+    expect(mark_float(page)).to_have_text("Part of that is already marked")

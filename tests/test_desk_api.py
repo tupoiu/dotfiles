@@ -838,7 +838,7 @@ def test_a_status_update_at_an_earlier_revision_says_what_it_said_then_with_no_a
     assert asked["revision"] == {"number": 2, "label": "r2 of 3", "is_latest": False, "previous_number": 1}
     assert asked["volatile"] == {
         "age": "3d", "wait_note": "", "freshness": "posted 3 days ago", "freshness_tone": "idle",
-        "choice_outcome_label": "", "entry_age_by_id": {},
+        "choice_outcome_label": "", "entry_age_by_id": {}, "mark_label_by_id": {},
     }
     assert (asked["flag"], asked["tone"]) == (None, "")
     assert (asked["mute_groups"], asked["can_put_away"], asked["editable_note"]) == ([], False, None)
@@ -2176,3 +2176,199 @@ def test_desk_history_prints_the_counts_the_days_the_papers_and_the_latest(fx: F
 
     with pytest.raises(cli.PostError, match="Not Found"):
         cli.history("http://testserver", 5, refused)
+
+
+# --- marks: the text Peter highlights on a status update -------------------------
+
+MARKED_BODY = (
+    "# Flame map legend\n\nCheck the legend & the colours.\n\n"
+    "## What changed\n\nThe flame map uses *the same duration buckets* as the trace view.\n"
+)
+EXPLAIN_LINE = (
+    "[desk] Peter asked you to explain part of your status update fix-auth (r1): "
+    '"the same duration buckets as". Explain it in chat. Don\'t post a status update for it.'
+)
+
+
+def mark(
+    fx: Fixture,
+    quote: str,
+    start: int,
+    kind: str = "explain",
+    block_index: int | None = 0,
+    revision: int = 1,
+):
+    return fx.client.post(
+        "/api/papers/marks",
+        json={
+            "paper_id": STATUS_PAPER_ID, "revision": revision, "kind": kind, "block_index": block_index,
+            "start": start, "quote": quote,
+        },
+    )
+
+
+def send_mark(fx: Fixture, mark_id: int):
+    return fx.client.post("/api/papers/marks/send", json={"mark_id": mark_id})
+
+
+def status_paper(fx: Fixture) -> dict[str, Any]:
+    return fx.papers()[STATUS_PAPER_ID]
+
+
+def test_marked_text_is_drawn_on_its_paper_and_sent_to_the_agent(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    assert status_paper(fx)["highlighting"] == {"explain_problem": "", "sending_label": "Sending to able-crane…"}
+
+    # "The flame map uses " is 19 characters. The space after the selection isn't marked.
+    reply = mark(fx, "the same duration buckets as ", 19)
+    assert reply.status_code == 200, reply.text
+    mark_id = reply.json()["mark_id"]
+    paper = status_paper(fx)
+    assert paper["blocks"][0]["html"] == (
+        f'<p>The flame map uses <em><mark class="chat-mark" data-mark-id="{mark_id}">the same duration buckets</mark></em>'
+        f'<mark class="chat-mark" data-mark-id="{mark_id}"> as</mark> the trace view.</p>'
+    )
+    # It's drawn at once, and sent with the next request.
+    assert fx.delivery.asked == []
+    assert paper["marks"] == [
+        {
+            "id": mark_id, "kind": "explain", "kind_label": "Explain in chat", "comment": "", "status": "Not sent yet.", "status_tone": "failed",
+            "can_retry": True, "remove_label": "Remove mark",
+        }
+    ]
+
+    fx.clock.now += 60
+    assert send_mark(fx, mark_id).json() == fx.client.get("/api/desk").json()
+    assert fx.delivery.asked == [(PANE_ID, EXPLAIN_LINE)]
+    assert fx.delivery.agent_session_ids == [SESSION_ID]
+    (shown,) = status_paper(fx)["marks"]
+    assert (shown["status"], shown["status_tone"], shown["can_retry"], shown["remove_label"]) == (
+        "Sent to able-crane's chat", "sent", False, "Remove mark from paper",
+    )
+    assert status_paper(fx)["volatile"]["mark_label_by_id"] == {str(mark_id): ANY}
+    assert status_paper(fx)["volatile"]["mark_label_by_id"][str(mark_id)].startswith("Explain in chat · r1 · ")
+
+    # Sending it again, as a page that's behind can, types nothing more.
+    send_mark(fx, mark_id)
+    assert len(fx.delivery.asked) == 1
+
+
+def test_an_explanation_that_is_not_typed_can_be_asked_for_again(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    mark_id = mark(fx, "duration", 28).json()["mark_id"]
+    fx.delivery.outcome = AgentNotWaiting("working")
+    send_mark(fx, mark_id)
+    (shown,) = status_paper(fx)["marks"]
+    assert (shown["status"], shown["status_tone"], shown["can_retry"]) == (
+        "Not delivered: able-crane is busy. Try again when it's waiting.", "failed", True,
+    )
+
+    fx.delivery.outcome = Delivered()
+    send_mark(fx, mark_id)
+    assert len(fx.delivery.asked) == 2
+    assert history_texts(fx) == [
+        "Asked for an explanation of “duration” on 'Flame map legend' (r1) (not delivered)",
+        "Asked again for an explanation of “duration” on 'Flame map legend' (r1)",
+    ]
+
+
+def test_text_below_peters_pay_grade_is_marked_with_a_comment_and_kept_in_the_history(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    # The lead's text is "Check the legend & the colours.": the "&" is one character.
+    mark_id = mark(fx, "the colours", 19, kind="pay_grade", block_index=None).json()["mark_id"]
+    paper = status_paper(fx)
+    assert paper["lead_html"] == (
+        f'<p>Check the legend &amp; <mark class="pay-grade-mark" data-mark-id="{mark_id}">the colours</mark>.</p>'
+    )
+    assert paper["marks"][0]["remove_label"] == "Remove mark"
+    assert fx.delivery.asked == []  # nothing is sent to the agent
+
+    fx.client.post("/api/papers/marks/comment", json={"mark_id": mark_id, "comment": "  Only if it changes\nwhat I review "})
+    assert status_paper(fx)["marks"][0]["comment"] == "Only if it changes what I review"
+    fx.client.post("/api/papers/marks/comment", json={"mark_id": mark_id, "comment": "Only if it changes what I review"})
+    fx.client.post("/api/papers/marks/remove", json={"mark_id": mark_id})
+    assert status_paper(fx)["marks"] == []
+    assert status_paper(fx)["lead_html"] == "<p>Check the legend &amp; the colours.</p>"
+
+    assert history_texts(fx) == [
+        "Marked “the colours” on 'Flame map legend' (r1) as below my pay grade",
+        'Commented on “the colours” on \'Flame map legend\': "Only if it changes what I review"',
+        "Removed the mark on “the colours” from 'Flame map legend' (r1)",
+    ]
+    counts = {count["kind"]: count["count"] for count in history(fx)["counts"]}
+    assert counts == {"pay_grade": 1, "comment_mark": 1, "remove_mark": 1}
+    with closing(sqlite3.connect(fx.db_path)) as db:
+        (detail,) = db.execute("SELECT detail FROM history WHERE kind = 'pay_grade'").fetchone()
+    assert detail == f'{{"mark_id": {mark_id}, "quote": "the colours", "revision": 1}}'
+
+
+def test_a_mark_goes_on_the_nearest_copy_of_its_text_when_the_page_counted_differently(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    # The text isn't at 50: the copy at 48 is nearer than the one at 19.
+    mark_id = mark(fx, "the", 50).json()["mark_id"]
+    assert f'buckets</em> as <mark class="chat-mark" data-mark-id="{mark_id}">the</mark> trace' in (
+        status_paper(fx)["blocks"][0]["html"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("quote", "start", "block_index", "error"),
+    [
+        ("not in the text", 0, 0, "doesn't say"),
+        ("buckets", 0, 3, "has no block 3"),
+        ("duration", 30, 0, "Part of that is already marked. Remove that mark first."),
+    ],
+)
+def test_a_mark_that_cant_go_anywhere_is_refused(
+    fx: Fixture, quote: str, start: int, block_index: int, error: str
+) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    assert mark(fx, "same duration", 23).status_code == 200
+
+    reply = mark(fx, quote, start, block_index=block_index)
+    assert (reply.status_code, error in reply.json()["error"]) == (409, True)
+    assert len(status_paper(fx)["marks"]) == 1
+
+
+def test_a_mark_stays_on_the_revision_it_was_made_on(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    mark_id = mark(fx, "duration", 28).json()["mark_id"]
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)  # the same again, as revision 2
+
+    assert status_paper(fx)["marks"] == []
+    earlier = fx.client.get("/api/papers/revision", params={"paper_id": STATUS_PAPER_ID, "revision": 1}).json()
+    assert [shown["id"] for shown in earlier["marks"]] == [mark_id]
+    assert f'data-mark-id="{mark_id}"' in earlier["blocks"][0]["html"]
+    # An earlier revision can be marked too, and its explanation goes to the pane of the latest.
+    later_id = mark(fx, "buckets", 37, revision=1).json()["mark_id"]
+    send_mark(fx, later_id)
+    ((_, line),) = fx.delivery.asked
+    assert "status update fix-auth (r1): \"buckets\"" in line
+
+
+def test_an_agent_outside_herdr_cant_be_asked_to_explain(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY))
+    problem = "able-crane posted this outside herdr, so there's no pane to send it to."
+    assert status_paper(fx)["highlighting"]["explain_problem"] == problem
+    reply = mark(fx, "duration", 28)
+    assert (reply.status_code, reply.json()["error"]) == (409, problem)
+    # Below my pay grade asks nothing of the agent.
+    assert mark(fx, "duration", 28, kind="pay_grade").status_code == 200
+
+
+def test_marks_are_only_on_status_updates_and_need_a_mark_that_exists(fx: Fixture) -> None:
+    note_id = fx.write_note("# Today\n\nBuy milk.")
+    assert fx.papers()[note_id]["highlighting"] is None
+    reply = fx.client.post(
+        "/api/papers/marks",
+        json={"paper_id": note_id, "revision": 1, "kind": "pay_grade", "block_index": None, "start": 0, "quote": "Buy"},
+    )
+    assert reply.status_code == 409
+    for url in ("/api/papers/marks/send", "/api/papers/marks/remove"):
+        assert fx.client.post(url, json={"mark_id": 99}).status_code == 404
+
+
+def test_a_mark_is_not_an_action_so_undo_leaves_it(fx: Fixture) -> None:
+    fx.put(doc(body=MARKED_BODY), **FROM_PANE)
+    mark(fx, "duration", 28, kind="pay_grade")
+    assert fx.client.get("/api/desk").json()["undo"] is None

@@ -23,6 +23,7 @@ from desk.domain import (
     DeliveryFailed,
     HistoryEvent,
     LocalWorktree,
+    Mark,
     NotConfirmed,
     NotEntered,
     Note,
@@ -145,7 +146,8 @@ def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     assert user_version(path) == len(store_module._MIGRATIONS) >= 4
     assert table_names(path) == {
         "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look", "action_log",
-        "choice_attempts", "history",
+        "choice_attempts", "history", "marks",
+        "sqlite_sequence",  # SQLite's own, for the marks' AUTOINCREMENT: a removed mark's id isn't given again
     }
     assert store.latest_statuses() == [] and store.latest_notes() == []
     assert store.last_looked_at() is None
@@ -523,3 +525,39 @@ def test_a_version_8_database_starts_its_history_with_what_its_other_tables_say_
     Store(path).add_history_event(HistoryEvent(kind="look", at=800.0))
     assert [event.kind for event in Store(path).history()][-2:] == ["put_away", "look"]
     assert len(Store(path).history()) == 8
+
+
+# --- marks ----------------------------------------------------------------------
+
+
+def test_marks_are_read_back_with_the_revision_they_were_made_on(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    key = StatusKey("able-crane", "fix-auth")
+    for revision in (1, 2):
+        store.save_status(status_update(revision), "# raw")
+    on_first = Mark(0, key, 1, "pay_grade", None, 0, 4, "Lead", 120.0, comment="Not for me")
+    on_latest = Mark(0, key, 2, "explain", 0, 3, 9, "bucket", 130.0, outcome=AgentNotWaiting("working"))
+    first_id = store.add_mark(on_first)
+    latest_id = store.add_mark(on_latest)
+
+    reopened = Store(path)
+    assert reopened.marks(key, 1) == [replace(on_first, id=first_id)]
+    assert reopened.latest_marks() == [replace(on_latest, id=latest_id)]
+    assert reopened.mark(latest_id) == replace(on_latest, id=latest_id)
+
+    reopened.save_mark_outcome(latest_id, Delivered())
+    reopened.save_mark_comment(latest_id, "Why buckets?")
+    assert reopened.mark(latest_id) == replace(on_latest, id=latest_id, outcome=Delivered(), comment="Why buckets?")
+
+
+def test_a_removed_marks_id_isnt_given_again(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    key = StatusKey("able-crane", "fix-auth")
+    store.save_status(status_update(1), "# raw")
+    mark = Mark(0, key, 1, "pay_grade", None, 0, 4, "Lead", 120.0)
+    removed = store.add_mark(mark)
+    store.remove_mark(removed)
+
+    assert store.mark(removed) is None and store.latest_marks() == []
+    assert store.add_mark(mark) > removed  # the history names marks by id

@@ -299,6 +299,33 @@ sources of remote images are removed. Pictures must be attached, not linked.
     in the pane. If the agent posted again while the page held the
     paper still, the choice you pressed isn't delivered: the paper is drawn
     as it is now, and says so.
+- **Marking text**: select text in an open status update's lead or one of its
+  `##` blocks, and a control opens 9px above it with two buttons. Nothing on
+  the paper moves.
+  - **Explain in chat** marks the text pale green, with a chat icon, and types
+    a line into the agent's pane the way a desk choice is typed, with the same
+    checks: `[desk] Peter asked you to explain part of your status update
+    flame-legend (r3): "the same duration buckets". Explain it in chat. Don't
+    post a status update for it.` The control says "Sending to vivid-ibis…",
+    then "Sent to vivid-ibis's chat" for 4 seconds, or why it wasn't delivered,
+    with "Try again" while nothing was typed. It's greyed out, with the reason
+    in its tooltip, on an update posted outside herdr or without its session.
+  - **Below my pay grade** marks the text grey, in quieter ink, with a dotted
+    line under it, and asks why in one line: Enter saves it, Escape leaves the
+    mark with no comment. Nothing is sent to the agent: it's kept for the retro.
+  - Pressing a mark (or Enter on it, from the keyboard) says what it is and
+    when it was made, "Below my pay grade · r3 · today 14:02", with its
+    comment and, on a chat mark, what became of sending it. From there you can
+    add or edit the comment and remove the mark. Removing a chat mark doesn't
+    take back what was typed into the pane, so it's "Remove mark from paper".
+  - A mark stays on the revision it was made on. Marks on an earlier revision
+    show when you go back to it, and you can mark that revision too: the line
+    names it, and it goes to the pane of the latest revision. A later revision
+    shows none of the marks before it, even when it says the same.
+  - Text that's partly marked already can't be marked again until that mark
+    is removed. Text in a picture can't be marked. Marking, commenting and
+    removing aren't actions (see "Undo and redo"), and each is kept in the
+    history.
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
@@ -340,7 +367,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   - The server keeps the log, so it's the same in every window and it's still
     there after a reload or a restart.
   - Only those are actions. Saving a note, choosing a revision, pressing
-    a choice, zooming and looking aren't, and neither is what an agent's post does to a paper
+    a choice, marking text, zooming and looking aren't, and neither is what an agent's post does to a paper
     (ending a mute, opening a contracted paper). Asking for what a paper
     already is isn't one either.
   - When an agent asks for something else or changes state, what you did to
@@ -362,8 +389,11 @@ sources of remote images are removed. Pictures must be attached, not linked.
   (`--latest N` for more).
   - What's kept: each look (the page loading, or the update button), each
     action, each undo and redo, each press of a desk choice with whether it
-    was delivered, and each save of a note. Each has its time and its paper's
-    title as it was then.
+    was delivered, each save of a note, and the text you mark: each "Explain
+    in chat" sent (and each "Try again") with whether it was delivered, each
+    "Below my pay grade", each comment on a mark and each mark removed, with
+    the text it marks and the revision it's on. Each has its time and its
+    paper's title as it was then.
   - It's apart from the action log, which is for undo and keeps only what can
     still be undone: its latest 200 actions, less those on a paper whose agent
     has since asked for something else, less those you undid before doing
@@ -434,7 +464,7 @@ The backend holds the logic; the page draws what it's given.
 | Layer | Files | Job |
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post` and `desk history`, loading config and wiring |
-| Business logic | `service.py`, `papers.py`, `history.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, parsing status documents and notes |
+| Business logic | `service.py`, `papers.py`, `history.py`, `marking.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, where marked text is and drawing it into the HTML, parsing status documents and notes |
 | Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice delivered to its agent through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
@@ -479,6 +509,10 @@ The API:
 - In `GET /api/desk`, each paper's `priority_options` is the list its priority is chosen from: each has an `id`, a `label` ("Low priority"), a `short_label` that the list shows ("Low"), and `selected` on the one that's the paper's priority now. It's empty on a pull request, on a note and at an earlier revision.
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /api/history?latest=50`: what Peter has done on the desk, counted, with the latest `latest` events listed (50 unless it says, 10,000 at most). `event_count` is how many events the history has and `since_label` the day of the first ("Thu 10 Dec 2026", or "" when there's none). `counts` is one entry for each kind of event that's in it, the most frequent first: its `kind` ("put_away"), its `label` ("Put a paper away"), its `count`, and how many of those were done to a status update, a pull request and a note (`status_count`, `pr_count`, `note_count`; a look is done to none). `days` is one entry for each day that has an event, the latest first, with its `label`, its `event_count` and its own `counts`. `most_used_papers` is up to 10 papers, the one with the most events first: `paper_id`, `kind_label` ("Pull request"), `title` and `event_count`. `latest` is the latest events, newest first: `at_label` ("Fri 11 Dec 17:35"), `text` ("Put away 'Flame map legend'") and `paper_id` (null on a look). Days and times are in the server's time zone. It only reads.
+- `POST /api/papers/marks`: Peter marks text he selected on a status update. The body is `{"paper_id": ..., "revision": 3, "kind": "explain" | "pay_grade", "block_index": 0, "start": 19, "quote": "the same duration buckets"}`: the revision he saw, which part the text is in (`block_index` null for the lead), where it starts in that part's text and what it is. A part's text is what the browser's text nodes hold once its HTML is drawn (`marking.text_of`), counted in code points. Space at the ends of `quote` isn't marked. If the text isn't at `start`, the mark goes on its copy nearest to `start`. It answers with the whole desk and the new mark's `mark_id`. An "explain" mark isn't sent yet: that's the next route. Text the part doesn't have, a block it doesn't have, text that overlaps a mark on that part, a paper that isn't a status update, one that's muted or put away, and an "explain" mark on an update with no pane or no agent session are a 409; a revision the paper doesn't have is a 404.
+- `POST /api/papers/marks/send`: ask the agent to explain an "explain" mark's text. The body is `{"mark_id": 12}`. Like a choice, the line goes to the pane of the update's latest revision, and a line that isn't delivered isn't an HTTP error: the mark's `status` says what went wrong. Once its line was typed, whether or not it was then delivered, sending it again changes nothing.
+- `POST /api/papers/marks/comment` with `{"mark_id": 12, "comment": "..."}` (up to 2,000 characters, on one line; "" clears it), and `POST /api/papers/marks/remove` with `{"mark_id": 12}`. A mark id that no mark has is a 404. All four mark routes answer with the whole desk.
+- In `GET /api/desk`, a status update's `lead_html` and the `html` of its blocks have its marks drawn in, as `<mark class="chat-mark" data-mark-id="12">` or `class="pay-grade-mark"`, one for each element the marked text is in. `marks` lists them: each with its `id`, `kind`, `kind_label` ("Below my pay grade"), `comment`, `status` (what became of sending it: "Sent to vivid-ibis's chat", or what went wrong; "" on a "pay_grade" mark), `status_tone` ("sent", "failed" or ""), `can_retry` and `remove_label`. `volatile.mark_label_by_id` says what each is and when it was made ("Below my pay grade · r3 · today 14:02"), so the time isn't part of the `fingerprint`. `highlighting` is null on a pull request and a note; on a status update its `explain_problem` says why "Explain in chat" can't be pressed ("" when it can) and `sending_label` is what the control says while it sends.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

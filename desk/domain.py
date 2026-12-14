@@ -186,6 +186,35 @@ class ChoiceAttempt:
     outcome: ChoiceOutcome
 
 
+# What Peter says of the text he marks on a status update. "explain": he asked its agent, in its
+# pane, to explain it in chat. "pay_grade": it was below his pay grade, which is kept for the retro.
+MarkKind = Literal["explain", "pay_grade"]
+
+
+@dataclass(frozen=True)
+class Mark:
+    """Part of the text of one revision of a status update, that Peter marked.
+
+    It's in one part of the revision: its lead, or one of its blocks. A mark stays with the
+    revision it was made on: a later revision shows none of the marks of the ones before.
+    """
+
+    id: int
+    key: StatusKey
+    revision: int
+    kind: MarkKind
+    block_index: int | None  # which of the revision's blocks it's in. None: its lead
+    # Where it starts and ends in the text of that part, in characters (see `marking`).
+    start: int
+    end: int
+    quote: str  # the text it marks
+    made_at: float
+    comment: str = ""  # what Peter wrote about it, for the retro. "": nothing
+    # What became of asking the agent to explain it, the latest time. None: it hasn't been sent,
+    # or it's not an "explain" mark.
+    outcome: DeliveryOutcome | None = None
+
+
 @dataclass(frozen=True)
 class StatusUpdate:
     """A posted status update, with what the desk knows about when and where it came from,
@@ -366,7 +395,20 @@ class ActionLog:
     undone: tuple[Action, ...] = ()
 
 
-HistoryKind = Literal[ActionKind, "undo", "redo", "choose", "write_note", "rewrite_note", "look"]
+HistoryKind = Literal[
+    ActionKind,
+    "undo",
+    "redo",
+    "choose",
+    "write_note",
+    "rewrite_note",
+    "look",
+    "explain",
+    "explain_again",
+    "pay_grade",
+    "comment_mark",
+    "remove_mark",
+]
 
 
 @dataclass(frozen=True)
@@ -384,6 +426,15 @@ class HistoryEvent:
     - `undo` and `redo`: `action`, the kind of the action that was undone or redone.
     - `choose`: the `label` he pressed, the `revision` it's kept with, and whether it was `delivered`.
     - `write_note` and `rewrite_note`: the `revision` that was saved.
+
+    The events about text he marked on a status update have the `mark_id`, the `quote` (the text
+    it marks) and the `revision` it's on, and:
+
+    - `explain` and `explain_again` (he asked the agent to explain it, for the first time, or
+      again after the line wasn't typed): whether it was `delivered`.
+    - `pay_grade` (he marked it as below his pay grade): nothing more.
+    - `comment_mark`: the `comment` he saved; "" when he cleared it.
+    - `remove_mark`: the mark's `kind`.
     """
 
     kind: HistoryKind

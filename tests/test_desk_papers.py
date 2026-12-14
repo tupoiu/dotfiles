@@ -1036,3 +1036,30 @@ def test_the_priority_is_part_of_the_fingerprint() -> None:
 )
 def test_what_choosing_a_priority_changes_in_the_papers_prefs(chosen: str, agents: str, changes: dict) -> None:
     assert prefs_for_priority(chosen, agents) == changes
+
+
+# --- marks ---------------------------------------------------------------------
+
+
+def test_the_line_that_asks_for_an_explanation_is_one_line_and_cuts_a_long_quote_short() -> None:
+    from desk.papers import MAX_QUOTED_CHARACTERS, explain_line
+
+    key = StatusKey("vivid-ibis", "flame-legend")
+    assert explain_line(key, 3, "the same\nduration\tbuckets") == (
+        "[desk] Peter asked you to explain part of your status update flame-legend (r3): "
+        '"the same duration buckets". Explain it in chat. Don\'t post a status update for it.'
+    )
+    long_line = explain_line(key, 1, "word " * 200)
+    quoted = long_line.split('"')[1]
+    assert len(quoted) <= MAX_QUOTED_CHARACTERS and quoted.endswith("...")
+
+
+def test_a_mark_says_when_it_was_made_in_the_desks_time_zone() -> None:
+    from datetime import datetime, timezone
+
+    from desk.papers import _day_and_time
+
+    now = datetime(2026, 12, 14, 9, 30, tzinfo=timezone.utc).timestamp()
+    assert _day_and_time(now - 3600, now, timezone.utc) == "today 08:30"
+    assert _day_and_time(now - 12 * 3600, now, timezone.utc) == "yesterday 21:30"
+    assert _day_and_time(now - 3 * 86400, now, timezone.utc) == "Fri 11 Dec 09:30"

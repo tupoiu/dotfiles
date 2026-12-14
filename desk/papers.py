@@ -11,8 +11,10 @@ import json
 from html import escape
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta, tzinfo
 from typing import Literal, get_args
 
+from . import marking
 from .domain import (
     Action,
     ActionKind,
@@ -24,11 +26,14 @@ from .domain import (
     ChoiceAttempt,
     Delivered,
     DeliveryFailed,
+    DeliveryOutcome,
     Done,
     Failed,
     LineTyped,
     Link,
     LocalWorktree,
+    Mark,
+    MarkKind,
     NeedsInput,
     NotConfirmed,
     NotEntered,
@@ -92,6 +97,7 @@ class Rules:
     status_needs_input: UrgencyRule
     stale_after_seconds: float  # seconds without a post from a working agent
     diffweb_url: str | None  # None: no "Open in diffweb" links
+    timezone: tzinfo | None = None  # for days and times, such as "today 14:02". None: this machine's
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,9 @@ class Volatile:
     choice_outcome_label: str = ""
     # The age that follows the text of each entry that has one, by the entry's id: {"ready_for": "3h"}.
     entry_age_by_id: Mapping[str, str] = field(default_factory=dict)
+    # What each of the paper's marks is, and when it was made, by the mark's id:
+    # {"12": "Below my pay grade · r3 · today 14:02"}.
+    mark_label_by_id: Mapping[str, str] = field(default_factory=dict)
 
 
 # How an entry is coloured, where entries with one id differ: a pull request's number by whether
@@ -221,6 +230,35 @@ class DeskChoiceView:
 
 
 @dataclass(frozen=True)
+class MarkView:
+    """Text that Peter marked on the revision a paper shows. It's drawn in the paper's HTML, as
+    `<mark>` elements with this `id` in `data-mark-id`; this is what pressing it shows.
+
+    `Volatile.mark_label_by_id` says what kind of mark it is, and when it was made.
+    """
+
+    id: int
+    kind: MarkKind
+    kind_label: str  # "Below my pay grade"
+    comment: str  # "": none
+    # What became of asking the agent to explain it: "Sent to vivid-ibis's chat", or what went
+    # wrong. "" on a "pay_grade" mark.
+    status: str
+    status_tone: Literal["", "sent", "failed"]
+    can_retry: bool  # "Try again" sends it to the agent again: nothing was typed, and it can be
+    remove_label: str  # "Remove mark", or "Remove mark from paper" once it may have been sent
+
+
+@dataclass(frozen=True)
+class HighlightingView:
+    """What the control that opens over text Peter selects on a status update needs to know."""
+
+    # Why "Explain in chat" can't be pressed: the agent can't be sent anything. "": it can.
+    explain_problem: str
+    sending_label: str  # what the control says while it sends: "Sending to vivid-ibis…"
+
+
+@dataclass(frozen=True)
 class PaperView:
     id: str
     kind: Literal["pr", "status", "note"]
@@ -264,6 +302,10 @@ class PaperView:
     # The priorities Peter can choose for the paper, one of them selected. Empty: its priority
     # can't be chosen, as on a pull request, a note or an earlier revision.
     priority_options: tuple[PriorityOption, ...] = ()
+    # The marks on the revision shown. Each is drawn in `lead_html` or the HTML of a block.
+    marks: tuple[MarkView, ...] = ()
+    # None: text on the paper can't be marked, as on a pull request or a note.
+    highlighting: HighlightingView | None = None
     # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
@@ -314,13 +356,25 @@ def build_view(
     now: float,
     looked_at: float | None,
     action_log: ActionLog,
+    marks: Sequence[Mark] = (),
 ) -> DeskView:
-    """`looked_at` is when Peter last looked at the desk, for marking what changed since. None: he never has."""
+    """`looked_at` is when Peter last looked at the desk, for marking what changed since. None: he never has.
+
+    `marks` are the marks on the latest revision of each status update.
+    """
+    marks_by_paper_id: dict[str, list[Mark]] = {}
+    for mark in marks:
+        marks_by_paper_id.setdefault(mark.key.paper_id, []).append(mark)
     ranked: list[tuple[tuple[float, ...], PaperView]] = []
     muted: list[OffDeskPaperView] = []
     put_away: list[OffDeskPaperView] = []
     for paper, changed_at, rank in [
-        *(_status_paper(s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now, looked_at) for s in statuses),
+        *(
+            _status_paper(
+                s, prefs.get(s.key.paper_id, PaperPrefs()), rules, now, looked_at, marks_by_paper_id.get(s.key.paper_id, ())
+            )
+            for s in statuses
+        ),
         *(_note_paper(note, content, prefs.get(note.paper_id, PaperPrefs()), now) for note, content in notes),
         *(
             _pr_paper(
@@ -416,8 +470,14 @@ def prefs_for_priority(chosen: PaperPriority, agents_priority: Priority) -> dict
 
 
 def _status_paper(
-    update: StatusUpdate, prefs: PaperPrefs, rules: Rules, now: float, looked_at: float | None
+    update: StatusUpdate,
+    prefs: PaperPrefs,
+    rules: Rules,
+    now: float,
+    looked_at: float | None,
+    marks: Sequence[Mark],
 ) -> tuple[PaperView, float, tuple[float, ...]]:
+    """`marks` are the marks on `update`, the latest revision."""
     state = update.content.state
     priority = paper_priority(update.content.priority, prefs)
     is_low_priority = priority == "low"
@@ -461,6 +521,7 @@ def _status_paper(
     else:
         section = "needs_me" if isinstance(state, NeedsInput | Failed) else "agents"
     urgent = flag is not None and flag.level == "urgent"
+    highlighting = highlighting_view(update)
     paper = _status_view(
         update,
         section=section,
@@ -483,15 +544,25 @@ def _status_paper(
             freshness=freshness,
             freshness_tone=freshness_tone,
             choice_outcome_label=_choice_outcome_label(update.choice_attempt, now),
+            mark_label_by_id=_mark_labels(marks, now, rules.timezone),
         ),
         revision=_shown_revision(update.revision, latest_number=update.revision),
         # A repost of the same content doesn't move `changed_at`, so it isn't a change.
         changed_since_look=_is_since_look(update.changed_at, looked_at),
+        marks=marks,
+        highlighting=highlighting,
     )
     return paper, update.changed_at, rank
 
 
-def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpdate, now: float) -> PaperView:
+def status_at_revision(
+    latest: PaperView,
+    latest_number: int,
+    update: StatusUpdate,
+    now: float,
+    marks: Sequence[Mark] = (),
+    timezone: tzinfo | None = None,
+) -> PaperView:
     """A status update's paper as it read at `update`, a revision before its latest.
 
     It says what that revision said and when it was posted. It says nothing of how the
@@ -501,6 +572,10 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
     contracted and whether it changed since Peter's last look are the paper's own, so
     they're `latest`'s. Its priority label is the revision's: it's there if the agent
     posted that revision as low priority, whatever priority the paper has now.
+
+    `marks` are the marks on `update`. They can be made and sent as on the latest revision: an
+    explanation is asked of the agent in the pane of its latest revision, so whether one can be
+    is `latest`'s. Times are in `timezone` (None: this machine's).
     """
     posted_ago = now - update.posted_at
     chosen = update.choice_attempt is not None and isinstance(update.choice_attempt.outcome, Delivered)
@@ -522,9 +597,12 @@ def status_at_revision(latest: PaperView, latest_number: int, update: StatusUpda
                 freshness=f"posted {_duration_words(posted_ago)} ago",
                 freshness_tone="idle",
                 choice_outcome_label=_choice_outcome_label(update.choice_attempt, now) if chosen else "",
+                mark_label_by_id=_mark_labels(marks, now, timezone),
             ),
             revision=_shown_revision(update.revision, latest_number),
             changed_since_look=latest.changed_since_look,
+            marks=marks,
+            highlighting=latest.highlighting,
         )
     )
 
@@ -549,8 +627,13 @@ def _status_view(
     volatile: Volatile,
     revision: ShownRevision,
     changed_since_look: bool,
+    marks: Sequence[Mark],
+    highlighting: HighlightingView | None,
 ) -> PaperView:
-    """What one revision of a status update says, on a paper that stands as the other arguments say."""
+    """What one revision of a status update says, on a paper that stands as the other arguments say.
+
+    `marks` are the marks on `update`, and `highlighting` whether the agent can be sent text to explain.
+    """
     content = update.content
     match content.state:
         case NeedsInput(kind=kind, what_html=what_html):
@@ -580,10 +663,13 @@ def _status_view(
         title=content.headline,
         title_html=content.headline_html,
         note_html=note,
-        lead_html=content.lead_html,
+        lead_html=marking.with_marks(content.lead_html, _spans(marks, None)),
         todos=content.todos,
         todo_summary=f"TODO progress · {todos_done} of {len(content.todos)} done" if content.todos else "",
-        blocks=content.blocks,
+        blocks=tuple(
+            replace(block, html=marking.with_marks(block.html, _spans(marks, index)))
+            for index, block in enumerate(content.blocks)
+        ),
         links=content.links,
         source_label=f"- {agent_label}",
         agent_label=agent_label,
@@ -602,7 +688,117 @@ def _status_view(
         volatile=volatile,
         priority_label=priority_label,
         priority_options=priority_options,
+        marks=tuple(_mark_view(mark, update.key.agent, highlighting) for mark in marks),
+        highlighting=highlighting,
     )
+
+
+# --- marks --------------------------------------------------------------------
+#
+# Peter selects text on a status update, and marks it: "Explain in chat" asks its agent to explain
+# it, and "Below my pay grade" keeps, for the retro, that it wasn't worth his time.
+
+_MARK_CLASSES: dict[MarkKind, str] = {"explain": "chat-mark", "pay_grade": "pay-grade-mark"}
+_MARK_KIND_LABELS: dict[MarkKind, str] = {"explain": "Explain in chat", "pay_grade": "Below my pay grade"}
+# How much of the marked text the line typed into the agent's pane quotes.
+MAX_QUOTED_CHARACTERS = 280
+
+
+def part_html(update: StatusUpdate, block_index: int | None) -> str | None:
+    """The HTML of one part of a status update, where text can be marked: its lead (`block_index`
+    None) or one of its blocks. None: it has no such block."""
+    if block_index is None:
+        return update.content.lead_html
+    blocks = update.content.blocks
+    return blocks[block_index].html if 0 <= block_index < len(blocks) else None
+
+
+def explain_line(key: StatusKey, revision: int, quote: str) -> str:
+    """The line that's typed into the agent's pane when Peter asks it to explain `quote`, text he
+    marked on revision `revision` of the status update `key`. One line of printable text, like a
+    choice's (see `delivery_line`)."""
+    quoted = _printable_line(quote)
+    if len(quoted) > MAX_QUOTED_CHARACTERS:
+        quoted = quoted[: MAX_QUOTED_CHARACTERS - 3].rstrip() + "..."
+    return (
+        f'[desk] Peter asked you to explain part of your status update {key.task} ({_revision_label(revision)}): '
+        f'"{quoted}". Explain it in chat. Don\'t post a status update for it.'
+    )
+
+
+def highlighting_view(update: StatusUpdate) -> HighlightingView:
+    """Whether the agent of `update`, the latest revision, can be asked to explain what Peter marks."""
+    agent = update.key.agent
+    if update.pane_id is None:
+        problem = f"{agent} posted this outside herdr, so there's no pane to send it to."
+    elif update.agent_session_id is None:
+        problem = (
+            f"desk doesn't know which session of {agent} posted this, "
+            "so it can't tell whether that session is the one in the pane now."
+        )
+    else:
+        problem = ""
+    return HighlightingView(explain_problem=problem, sending_label=f"Sending to {agent}…")
+
+
+def _spans(marks: Sequence[Mark], block_index: int | None) -> list[marking.Span]:
+    return [
+        marking.Span(mark.id, _MARK_CLASSES[mark.kind], mark.start, mark.end)
+        for mark in marks
+        if mark.block_index == block_index
+    ]
+
+
+def _mark_view(mark: Mark, agent: str, highlighting: HighlightingView | None) -> MarkView:
+    if mark.kind == "pay_grade":
+        return MarkView(
+            id=mark.id,
+            kind=mark.kind,
+            kind_label=_MARK_KIND_LABELS[mark.kind],
+            comment=mark.comment,
+            status="",
+            status_tone="",
+            can_retry=False,
+            remove_label="Remove mark",
+        )
+    can_send = highlighting is not None and not highlighting.explain_problem
+    match mark.outcome:
+        case None:
+            status = "Not sent yet." if can_send or highlighting is None else highlighting.explain_problem
+        case Delivered():
+            status = f"Sent to {agent}'s chat"
+        case outcome:
+            status = _delivery_problem(outcome, agent)
+    return MarkView(
+        id=mark.id,
+        kind=mark.kind,
+        kind_label=_MARK_KIND_LABELS[mark.kind],
+        comment=mark.comment,
+        status=status,
+        status_tone="sent" if isinstance(mark.outcome, Delivered) else "failed",
+        can_retry=can_send and not isinstance(mark.outcome, LineTyped),
+        # Once its line may be in the agent's pane, removing the mark doesn't take that back.
+        remove_label="Remove mark" if mark.outcome is None else "Remove mark from paper",
+    )
+
+
+def _mark_labels(marks: Sequence[Mark], now: float, timezone: tzinfo | None) -> dict[str, str]:
+    return {
+        str(mark.id): f"{_MARK_KIND_LABELS[mark.kind]} · {_revision_label(mark.revision)} · "
+        f"{_day_and_time(mark.made_at, now, timezone)}"
+        for mark in marks
+    }
+
+
+def _day_and_time(at: float, now: float, timezone: tzinfo | None) -> str:
+    """When something happened, in words: "today 14:02", "yesterday 09:15", "Fri 11 Dec 17:35"."""
+    time = datetime.fromtimestamp(at, timezone)
+    today = datetime.fromtimestamp(now, timezone).date()
+    if time.date() == today:
+        return f"today {time:%H:%M}"
+    if time.date() == today - timedelta(days=1):
+        return f"yesterday {time:%H:%M}"
+    return f"{time:%a} {time.day} {time:%b %H:%M}"
 
 
 # --- desk choices -------------------------------------------------------------
@@ -671,7 +867,15 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
 
 def _problem_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> str:
     """What went wrong with the choice Peter pressed last, and what he can do about it."""
-    match attempt.outcome:
+    if isinstance(attempt.outcome, Superseded):
+        problem = f'Not delivered: {agent} posted again after it offered "{attempt.label}".'
+        return f"{problem} These are its choices now." if offers_choices else problem
+    return _delivery_problem(attempt.outcome, agent)
+
+
+def _delivery_problem(outcome: DeliveryOutcome, agent: str) -> str:
+    """What went wrong with typing a line into the agent's pane, and what Peter can do about it."""
+    match outcome:
         case AgentNotWaiting(agent_status="working"):
             return f"Not delivered: {agent} is busy. Try again when it's waiting."
         case AgentNotWaiting(agent_status="blocked"):
@@ -693,10 +897,7 @@ def _problem_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> 
             return f"Not entered: {reason}. Look at {agent}'s pane."
         case NotConfirmed():
             return f"Typed into {agent}'s pane, but desk couldn't confirm {agent} started on it. Look at its pane."
-        case Superseded():
-            problem = f'Not delivered: {agent} posted again after it offered "{attempt.label}".'
-            return f"{problem} These are its choices now." if offers_choices else problem
-    raise AssertionError(f"a delivered choice has no problem to report: {attempt}")
+    raise AssertionError(f"a delivered line has no problem to report: {outcome}")
 
 
 def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:

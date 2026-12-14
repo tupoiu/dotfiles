@@ -1063,4 +1063,133 @@ body { padding-block-end: 44px; }
 .zoom-control button:disabled { cursor: default; color: #8a8d82; }
 .zoom-control button:focus-visible { outline-offset: -3px; }
 
+/* --- text Peter marks on a status update -------------------------------------
+   As drawn in mockups/highlight.html. Selected text is pale blue. Marked for an explanation:
+   pale green, with the chat icon. Below my pay grade: grey, in quieter ink, with a dotted line
+   under it. */
+
+.tablet ::selection { background: #cddfed; color: var(--ink); }
+.chat-mark, .pay-grade-mark { border-radius: 2px; cursor: pointer; }
+.chat-mark { background: #e3eee4; color: var(--ink); }
+.pay-grade-mark {
+  background: #ecebe5;
+  color: var(--quiet);
+  text-decoration: underline dotted #68645e 1px;
+  text-underline-offset: .2em;
+}
+.chat-mark:focus-visible, .pay-grade-mark:focus-visible { outline: 2px solid var(--mine); outline-offset: 1px; }
+/* Not a picture of the paper's own, so none of what `.rich svg` gives those. */
+.rich .mark-icon {
+  display: inline;
+  width: 14px;
+  height: 14px;
+  margin-inline: .2em;
+  vertical-align: -.17em;
+  background: none;
+  border: 0;
+}
+.chat-mark .mark-icon { color: var(--mine); }
+.pay-grade-mark .mark-icon { color: #68645e; }
+
+/* The control that opens over the text Peter selects, 9px above its first line and centred on it
+   (or below its last, with no room above). It's beside <main>, so the desk's zoom doesn't size it.
+   Nothing on the paper moves when it opens. */
+.float {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  white-space: nowrap;
+  border: 1px solid #8f8672;
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: 0 1px #fffefa inset, 0 2px 4px #49341e30, 0 10px 18px -8px #49341e80;
+  color: var(--mine);
+  font: 600 .8rem/1.2 "DM Sans", system-ui, sans-serif;
+}
+.float::after {
+  content: "";
+  position: absolute;
+  left: var(--arrow-x, 50%);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border: solid #8f8672;
+  border-width: 0 1px 1px 0;
+  background: var(--paper);
+  transform: translateX(-50%) rotate(45deg);
+}
+.float.below::after { bottom: auto; top: -6px; border-width: 1px 0 0 1px; }
+.float > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--mine);
+  font: inherit;
+}
+.float > button:first-child { border-radius: 5px 0 0 5px; }
+.float > button:last-child { border-radius: 0 5px 5px 0; }
+.float > button + button { border-inline-start: 1px solid #c9c0ab; }
+.float > button:hover:not(:disabled) { background: #ece3d0; }
+.float > button:focus-visible { outline-offset: -3px; }
+.float > button:disabled { color: #8a8d82; cursor: default; }
+.float .icon { width: 14px; height: 14px; }
+@media (pointer: coarse) {
+  .float > button { height: 44px; }
+}
+
+/* The same control, saying what happened to "Explain in chat". */
+.float.is-receipt { align-items: center; gap: 7px; height: 34px; padding: 0 12px; font: 500 .74rem/1.2 var(--mono); }
+.float.is-receipt.is-sent { border-color: #7fa58c; background: #eef5ee; }
+.float.is-receipt.is-sent::after { border-color: #7fa58c; background: #eef5ee; }
+.float.is-receipt.is-failed { border-color: #b98a84; background: #fff3ec; color: #813029; padding-inline-end: 0; }
+.float.is-receipt.is-failed::after { border-color: #b98a84; background: #fff3ec; }
+.float.is-receipt.is-failed > button {
+  margin-inline-start: 5px;
+  border-inline-start: 1px solid #d9b5ae;
+  font: 600 .8rem/1.2 "DM Sans", system-ui, sans-serif;
+}
+.float.is-receipt.is-failed:not(:has(button)) { padding-inline-end: 12px; }
+.lamp { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #3d7656; }
+.lamp.is-sending { background: #b5701a; }
+.lamp.is-failed { background: var(--urgent); }
+
+/* The comment on a mark: one line, in the control's place. */
+.float.is-comment { display: grid; gap: 5px; width: min(26rem, calc(100vw - 24px)); padding: 8px; white-space: normal; }
+.float.is-comment input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--mine);
+  border-radius: 3px;
+  background: #fffefa;
+  color: var(--ink);
+  font: 400 .86rem/1 "DM Sans", system-ui, sans-serif;
+  outline: 2px solid #214c7040;
+  outline-offset: 1px;
+}
+.float-label, .float-hint { color: var(--quiet); font: 500 .68rem/1.3 var(--mono); }
+.float-label { color: #55524b; letter-spacing: .06em; text-transform: uppercase; }
+
+/* What a mark says when it's pressed. */
+.float.is-mark-detail { display: grid; gap: 6px; width: min(24rem, calc(100vw - 24px)); padding: 9px 10px 8px; white-space: normal; }
+.float.is-mark-detail .float-text { color: var(--ink); font: 400 .86rem/1.4 "DM Sans", system-ui, sans-serif; }
+.float-status { font: 500 .74rem/1.35 var(--mono); }
+.float-status.sent { color: #3d7656; }
+.float-status.failed { color: #813029; }
+.float-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.float-row > button {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #a59b85;
+  border-radius: 2px;
+  background: #f6f0e4;
+  color: var(--ink);
+  font: 600 .76rem/1 "DM Sans", system-ui, sans-serif;
+}
+.float-row > button:hover { background: #ece3d0; }
+
 [hidden] { display: none !important; }

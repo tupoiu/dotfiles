@@ -23,11 +23,13 @@ from .domain import (
     ChoiceOutcome,
     Delivered,
     DeliveryFailed,
+    DeliveryOutcome,
     Done,
     Failed,
     HistoryEvent,
     Link,
     LocalWorktree,
+    Mark,
     NeedsInput,
     NeedsKind,
     NotConfirmed,
@@ -206,7 +208,32 @@ SELECT at, kind, paper_id, paper_title, detail FROM (
 )
 ORDER BY at;
 """,
+    # 10: the text Peter marks on a status update. Removing a mark deletes its row; the history
+    # keeps that he made it.
+    """
+CREATE TABLE marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,     -- the revision of the status update it's on
+    kind TEXT NOT NULL,            -- 'explain' or 'pay_grade'
+    block_index INTEGER,           -- which of the revision's blocks it's in; NULL: its lead
+    start INTEGER NOT NULL,        -- where it starts and ends in that part's text, in characters
+    end INTEGER NOT NULL,
+    quote TEXT NOT NULL,           -- the text it marks
+    comment TEXT NOT NULL DEFAULT '',
+    outcome TEXT,                  -- JSON: what became of asking the agent to explain it; NULL: not sent
+    made_at REAL NOT NULL
+);
+CREATE INDEX marks_by_revision ON marks (agent, task, revision);
+""",
 )
+
+_SELECT_MARKS = """
+SELECT m.id, m.agent, m.task, m.revision, m.kind, m.block_index, m.start, m.end, m.quote, m.made_at, m.comment,
+       m.outcome
+FROM marks m
+"""
 
 _SELECT_STATUSES = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name, r.pane_id, r.agent_session_id,
@@ -313,6 +340,68 @@ class Store:
                     json.dumps(_outcome_to_json(attempt.outcome)),
                 ),
             )
+
+    # --- marks ----------------------------------------------------------------
+
+    def add_mark(self, mark: Mark) -> int:
+        """Keep a new mark. Its `id` is ignored: the answer is the id it's given."""
+        with self._db() as db:
+            cursor = db.execute(
+                "INSERT INTO marks (agent, task, revision, kind, block_index, start, end, quote, comment, outcome,"
+                " made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    mark.key.agent,
+                    mark.key.task,
+                    mark.revision,
+                    mark.kind,
+                    mark.block_index,
+                    mark.start,
+                    mark.end,
+                    mark.quote,
+                    mark.comment,
+                    None if mark.outcome is None else json.dumps(_outcome_to_json(mark.outcome)),
+                    mark.made_at,
+                ),
+            )
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
+
+    def mark(self, mark_id: int) -> Mark | None:
+        with self._db() as db:
+            row = db.execute(_SELECT_MARKS + " WHERE m.id = ?", (mark_id,)).fetchone()
+        return _mark(row) if row else None
+
+    def marks(self, key: StatusKey, revision: int) -> list[Mark]:
+        """The marks on one revision of a status update, in the order they were made."""
+        with self._db() as db:
+            rows = db.execute(
+                _SELECT_MARKS + " WHERE m.agent = ? AND m.task = ? AND m.revision = ? ORDER BY m.id",
+                (key.agent, key.task, revision),
+            )
+            return [_mark(row) for row in rows]
+
+    def latest_marks(self) -> list[Mark]:
+        """The marks on the latest revision of each status update, in the order they were made."""
+        with self._db() as db:
+            rows = db.execute(
+                _SELECT_MARKS
+                + " JOIN (SELECT agent, task, MAX(revision) AS revision FROM status_revisions GROUP BY agent, task)"
+                " latest ON m.agent = latest.agent AND m.task = latest.task AND m.revision = latest.revision"
+                " ORDER BY m.id"
+            )
+            return [_mark(row) for row in rows]
+
+    def save_mark_outcome(self, mark_id: int, outcome: DeliveryOutcome) -> None:
+        with self._db() as db:
+            db.execute("UPDATE marks SET outcome = ? WHERE id = ?", (json.dumps(_outcome_to_json(outcome)), mark_id))
+
+    def save_mark_comment(self, mark_id: int, comment: str) -> None:
+        with self._db() as db:
+            db.execute("UPDATE marks SET comment = ? WHERE id = ?", (comment, mark_id))
+
+    def remove_mark(self, mark_id: int) -> None:
+        with self._db() as db:
+            db.execute("DELETE FROM marks WHERE id = ?", (mark_id,))
 
     # --- notes ----------------------------------------------------------------
 
@@ -516,6 +605,27 @@ def _pull_request(raw: dict[str, Any]) -> PullRequest:
             "last_activity": PrActivity(**last_activity) if last_activity else None,
             "worktree": LocalWorktree(**worktree) if worktree else None,
         }
+    )
+
+
+def _mark(row: tuple[Any, ...]) -> Mark:
+    """A mark from a row of `_SELECT_MARKS`."""
+    mark_id, agent, task, revision, kind, block_index, start, end, quote, made_at, comment, outcome = row
+    stored_outcome = None if outcome is None else _outcome_from_json(json.loads(outcome))
+    # Only a delivery is kept with a mark, never the `Superseded` of a choice.
+    assert not isinstance(stored_outcome, Superseded)
+    return Mark(
+        id=mark_id,
+        key=StatusKey(agent=agent, task=task),
+        revision=revision,
+        kind=kind,
+        block_index=block_index,
+        start=start,
+        end=end,
+        quote=quote,
+        made_at=made_at,
+        comment=comment,
+        outcome=stored_outcome,
     )
 
 

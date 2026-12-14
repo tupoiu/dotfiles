@@ -16,7 +16,24 @@ type Volatile = {
   choice_outcome_label?: string;
   // The age that follows each entry that has one, by the entry's id. Missing when the server is older than entries.
   entry_age_by_id?: Record<string, string>;
+  // What each of the paper's marks is, and when it was made, by the mark's id. Missing when the server is older than marks.
+  mark_label_by_id?: Record<string, string>;
 };
+// Text Peter marked on the revision a paper shows. It's drawn in the paper's HTML as <mark> elements
+// with its id in `data-mark-id`; this is what pressing it shows. `status` says what became of
+// sending it to the agent ("" on a "pay_grade" mark), and `can_retry` whether it can be sent again.
+type MarkView = {
+  id: number;
+  kind: "explain" | "pay_grade";
+  kind_label: string;
+  comment: string;
+  status: string;
+  status_tone: "" | "sent" | "failed";
+  can_retry: boolean;
+  remove_label: string;
+};
+// Whether the agent of a status update can be asked to explain text ("" in `explain_problem`: it can).
+type Highlighting = { explain_problem: string; sending_label: string };
 // One thing diffweb's HUD says about a pull request. The server words it and puts the entries in
 // order; the page draws the label, the text and the age (`Volatile.entry_age_by_id`) in that order.
 // `icon` names the icon it's drawn as, with `text` as the icon's name ("": it's drawn as text).
@@ -81,6 +98,10 @@ type Paper = {
   volatile: Volatile;
   // What a low-priority status update says of its priority ("": it isn't one). Missing when the server is older than priorities.
   priority_label?: string;
+  // The marks on the revision shown, and whether text can be marked (null: it can't, as on a pull
+  // request or a note). Missing when the server is older than marks.
+  marks?: MarkView[];
+  highlighting?: Highlighting | null;
   fingerprint: string;
 };
 type OffDeskPaper = { id: string; title: string; label: string };
@@ -743,7 +764,7 @@ function buildPaper(paper: Paper): HTMLElement {
   const body = el("div", "paper-body");
   if (paper.note_html) body.append(rich(paper.note_html, "paper-note"));
   body.append(el("p", "wait-note"));
-  if (paper.lead_html) body.append(rich(paper.lead_html, "rich status-lead"));
+  if (paper.lead_html) body.append(markablePart(rich(paper.lead_html, "rich status-lead"), paper, "lead"));
   if (paper.desk_choice) body.append(deskChoiceMenu(tablet, paper, paper.desk_choice));
   if (paper.todos.length) {
     const progress = el("progress", "todo-progress");
@@ -758,7 +779,9 @@ function buildPaper(paper: Paper): HTMLElement {
     }
     body.append(disclosure(paper.id, "todos", paper.todo_summary, progress, list));
   }
-  paper.blocks.forEach((block, i) => body.append(disclosure(paper.id, String(i), block.title, rich(block.html))));
+  paper.blocks.forEach((block, i) =>
+    body.append(disclosure(paper.id, String(i), block.title, markablePart(rich(block.html), paper, String(i)))),
+  );
   if (paper.links.length) {
     const links = el("div", "links");
     for (const link of paper.links) {
@@ -795,6 +818,7 @@ function buildPaper(paper: Paper): HTMLElement {
   body.append(footer);
 
   tablet.append(summary, body);
+  decorateMarks(tablet, paper);
   if (paper.agent_label) {
     // Who posted it, sideways along the edge, in view however far the paper is scrolled (desk.css).
     // The footer already says it, so it's hidden from screen readers.
@@ -956,6 +980,353 @@ function showLinkedPaper(): void {
   tablet.classList.add("linked");
 }
 
+// --- marks: text Peter highlights on a status update -------------------------------
+//
+// Peter selects text in a status update's lead or one of its blocks, and a control opens over it:
+// "Explain in chat" asks the agent, in its pane, to explain it, and "Below my pay grade" keeps, for
+// the retro, that it wasn't worth his time. The server keeps the marks and draws them into the
+// paper's HTML. Where a mark is, it counts in characters (code points) of the part's text nodes.
+
+const MARK_ICON: Record<MarkView["kind"], string> = { explain: "chat-icon", pay_grade: "dotted-icon" };
+// How long "Sent to ...'s chat" stays.
+const SENT_RECEIPT_MS = 4_000;
+// The control sits this far from the text it points at, and at least this far inside the window.
+const FLOAT_GAP_PX = 9;
+const FLOAT_MARGIN_PX = 12;
+// How far from its ends the control's arrow can be.
+const FLOAT_ARROW_INSET_PX = 14;
+
+// What the control is showing: the buttons for selected text, what became of "Explain in chat",
+// the comment on a mark, or what a mark holds.
+type FloatState = "toolbar" | "receipt" | "comment" | "detail";
+// What the control points at: the text Peter selected, or a mark (its first <mark> element).
+type FloatAnchor = { range: Range } | { paperId: string; markId: number };
+// The selected text, where it can be marked.
+type MarkableSelection = { range: Range; tablet: HTMLElement; paper: Paper; part: HTMLElement };
+
+// One control for the page, beside <main> (see the page's corner), so the desk's zoom doesn't size it.
+const markFloat = el("div", "float");
+markFloat.hidden = true;
+let floatState: FloatState | null = null;
+let floatAnchor: FloatAnchor | null = null;
+let floatTimer: number | undefined;
+// Whether a button or a finger is down: the control waits for a selection to be finished.
+let pointerIsDown = false;
+
+/** Mark `node`, a part of a status update's text, as one that text can be marked in: "lead", or a block's position. */
+function markablePart(node: HTMLElement, paper: Paper, part: string): HTMLElement {
+  if (paper.highlighting) node.dataset.markPart = part;
+  return node;
+}
+
+/** Give each mark of `paper` its icon, at its end, and make it pressable from the keyboard at its start. */
+function decorateMarks(tablet: HTMLElement, paper: Paper): void {
+  for (const mark of paper.marks ?? []) {
+    const segments = tablet.querySelectorAll<HTMLElement>(`mark[data-mark-id="${mark.id}"]`);
+    const first = segments[0];
+    const last = segments[segments.length - 1];
+    if (!first || !last) continue;
+    last.append(icon(MARK_ICON[mark.kind], "icon mark-icon"));
+    first.tabIndex = 0;
+    first.setAttribute("role", "button");
+    first.setAttribute("aria-haspopup", "dialog");
+    first.setAttribute("aria-description", mark.kind_label);
+  }
+}
+
+function shownPaper(paperId: string): Paper | undefined {
+  return shown ? papersOnDesk(shown).find((paper) => paper.id === paperId) : undefined;
+}
+
+function shownMark(paperId: string, markId: number): MarkView | undefined {
+  return shownPaper(paperId)?.marks?.find((mark) => mark.id === markId);
+}
+
+/** The text Peter has selected, if it's all in one part of an open status update whose text can be marked. */
+function markableSelection(): MarkableSelection | null {
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  const elementOf = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement);
+  const part = elementOf(range.startContainer)?.closest<HTMLElement>("[data-mark-part]");
+  if (!part || part !== elementOf(range.endContainer)?.closest("[data-mark-part]")) return null;
+  // A picture's text isn't marked.
+  if (elementOf(range.startContainer)?.closest("svg") || elementOf(range.endContainer)?.closest("svg")) return null;
+  const tablet = part.closest<HTMLElement>(".tablet.is-open");
+  const paper = tablet?.dataset.paperId ? shownPaper(tablet.dataset.paperId) : undefined;
+  if (!tablet || !paper?.highlighting || !range.toString().trim()) return null;
+  return { range, tablet, paper, part };
+}
+
+/** How many characters (code points, as the server counts them) `text` has. */
+function codePointCount(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}
+
+function floatButton(symbol: string, label: string, onClick: () => void): HTMLButtonElement {
+  const node = button("", onClick);
+  if (symbol) node.append(icon(symbol));
+  node.append(label);
+  return node;
+}
+
+/** The parts of a receipt: a lamp of the tone's colour, and what it says. */
+function receipt(tone: "sending" | "sent" | "failed", text: string): Node[] {
+  const lamp = el("span", tone === "sent" ? "lamp" : `lamp is-${tone}`);
+  return [lamp, el("span", "float-receipt-text", text)];
+}
+
+function showFloat(state: FloatState, classes: string, children: Node[], anchor: FloatAnchor, label: string): void {
+  window.clearTimeout(floatTimer);
+  floatState = state;
+  floatAnchor = anchor;
+  markFloat.className = `float ${classes}`.trim();
+  markFloat.setAttribute("role", state === "receipt" ? "status" : state === "toolbar" ? "group" : "dialog");
+  if (label) markFloat.setAttribute("aria-label", label);
+  else markFloat.removeAttribute("aria-label");
+  markFloat.replaceChildren(...children);
+  markFloat.hidden = false;
+  positionFloat();
+}
+
+function hideFloat(): void {
+  window.clearTimeout(floatTimer);
+  floatState = null;
+  floatAnchor = null;
+  markFloat.hidden = true;
+  markFloat.replaceChildren();
+}
+
+/** The first <mark> element of a mark on the page. */
+function markElement(paperId: string, markId: number): HTMLElement | null {
+  return built.get(paperId)?.el.querySelector<HTMLElement>(`mark[data-mark-id="${markId}"]`) ?? null;
+}
+
+/** The lines of what the control points at, in the window's coordinates. Empty: it's no longer on the page. */
+function anchorLines(anchor: FloatAnchor): DOMRect[] {
+  let rects: DOMRect[];
+  if ("range" in anchor) {
+    if (!anchor.range.startContainer.isConnected) return [];
+    rects = [...anchor.range.getClientRects()];
+  } else {
+    const segments = built.get(anchor.paperId)?.el.querySelectorAll(`mark[data-mark-id="${anchor.markId}"]`) ?? [];
+    rects = [...segments].flatMap((segment) => [...segment.getClientRects()]);
+  }
+  return rects.filter((rect) => rect.width > 0 && rect.height > 0);
+}
+
+/**
+ * Put the control 9px above the first line of what it points at, centred on that line, at least 12px
+ * inside the window; or below its last line if there's no room above.
+ */
+function positionFloat(): void {
+  if (markFloat.hidden || !floatAnchor) return;
+  const lines = anchorLines(floatAnchor);
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+  if (!first || !last) {
+    hideFloat();
+    return;
+  }
+  const width = markFloat.offsetWidth;
+  const height = markFloat.offsetHeight;
+  const below = first.top - FLOAT_GAP_PX - height < FLOAT_MARGIN_PX;
+  const line = below ? last : first;
+  const anchorX = line.left + line.width / 2;
+  const viewportWidth = document.documentElement.clientWidth;
+  const left = Math.min(Math.max(anchorX - width / 2, FLOAT_MARGIN_PX), viewportWidth - FLOAT_MARGIN_PX - width);
+  const arrowX = Math.min(Math.max(anchorX - left, FLOAT_ARROW_INSET_PX), width - FLOAT_ARROW_INSET_PX);
+  markFloat.classList.toggle("below", below);
+  markFloat.style.left = `${left + window.scrollX}px`;
+  markFloat.style.top = `${(below ? line.bottom + FLOAT_GAP_PX : line.top - FLOAT_GAP_PX - height) + window.scrollY}px`;
+  markFloat.style.setProperty("--arrow-x", `${arrowX}px`);
+}
+
+/** Open the control over the text Peter selected: "Explain in chat" and "Below my pay grade". */
+function showToolbar(selection: MarkableSelection): void {
+  const anchor = { range: selection.range.cloneRange() };
+  const marks = [...selection.part.querySelectorAll("mark[data-mark-id]")];
+  if (marks.some((mark) => selection.range.intersectsNode(mark))) {
+    showFloat("toolbar", "is-receipt is-failed", receipt("failed", "Part of that is already marked"), anchor, "");
+    return;
+  }
+  const highlighting = selection.paper.highlighting;
+  const explain = floatButton("chat-icon", "Explain in chat", () => void markSelection(selection, "explain"));
+  if (highlighting?.explain_problem) {
+    explain.disabled = true;
+    explain.title = highlighting.explain_problem;
+  }
+  const payGrade = floatButton("dotted-icon", "Below my pay grade", () => void markSelection(selection, "pay_grade"));
+  showFloat("toolbar", "", [explain, payGrade], anchor, "Selected text");
+}
+
+/** Show or take away the control for what's selected now. Only the buttons for selected text follow the selection. */
+function updateToolbar(): void {
+  const selection = markableSelection();
+  if (selection) showToolbar(selection);
+  else if (floatState === "toolbar") hideFloat();
+}
+
+/** Mark the selected text. "Explain in chat" then sends it to the agent; "Below my pay grade" asks for a comment. */
+async function markSelection(selection: MarkableSelection, kind: MarkView["kind"]): Promise<void> {
+  const { range, tablet, paper, part } = selection;
+  const before = document.createRange();
+  before.setStart(part, 0);
+  before.setEnd(range.startContainer, range.startOffset);
+  const body = {
+    paper_id: paper.id,
+    // The revision the paper shows now: see deskChoiceMenu().
+    revision: drawnRevisions.get(tablet)?.number,
+    kind,
+    block_index: part.dataset.markPart === "lead" ? null : Number(part.dataset.markPart),
+    start: codePointCount(before.toString()),
+    quote: range.toString(),
+  };
+  hideFloat();
+  document.getSelection()?.removeAllRanges();
+  const view = (await send("POST", "/api/papers/marks", body)) as (DeskView & { mark_id?: number }) | null;
+  if (!view) return;
+  drawWhatPeterDid(view, [paper.id]);
+  if (view.mark_id === undefined) return;
+  if (kind === "explain") await sendMark(paper.id, view.mark_id);
+  else showCommentField(paper.id, view.mark_id);
+}
+
+/** Ask the agent to explain a mark's text, and say what became of that. */
+async function sendMark(paperId: string, markId: number): Promise<void> {
+  const anchor = { paperId, markId };
+  const sending = shownPaper(paperId)?.highlighting?.sending_label ?? "Sending…";
+  showFloat("receipt", "is-receipt", receipt("sending", sending), anchor, "");
+  const view = await send("POST", "/api/papers/marks/send", { mark_id: markId });
+  if (!view) {
+    hideFloat();
+    return;
+  }
+  drawWhatPeterDid(view, [paperId]);
+  const mark = shownMark(paperId, markId);
+  if (!mark) {
+    hideFloat();
+    return;
+  }
+  if (mark.status_tone === "sent") {
+    showFloat("receipt", "is-receipt is-sent", receipt("sent", mark.status), anchor, "");
+    // There's nothing on it to press, so it goes even from under the pointer.
+    floatTimer = window.setTimeout(hideFloat, SENT_RECEIPT_MS);
+    return;
+  }
+  const retry = mark.can_retry ? [button("Try again", () => void sendMark(paperId, markId))] : [];
+  showFloat("receipt", "is-receipt is-failed", [...receipt("failed", mark.status), ...retry], anchor, "");
+  retry[0]?.focus({ preventScroll: true });
+}
+
+/** The one-line comment on a mark, in the control's place. Enter saves it; Escape closes it and leaves the mark as it is. */
+function showCommentField(paperId: string, markId: number): void {
+  const mark = shownMark(paperId, markId);
+  if (!mark) return;
+  const input = el("input");
+  input.type = "text";
+  input.value = mark.comment;
+  input.setAttribute("aria-label", "Why (optional)");
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    void saveComment(paperId, markId, input.value);
+  });
+  showFloat(
+    "comment",
+    "is-comment",
+    [el("span", "float-label", mark.kind_label), input, el("span", "float-hint", "Enter saves · Esc closes · kept for the retro")],
+    { paperId, markId },
+    `Comment: ${mark.kind_label}`,
+  );
+  input.focus({ preventScroll: true });
+}
+
+async function saveComment(paperId: string, markId: number, comment: string): Promise<void> {
+  const view = await send("POST", "/api/papers/marks/comment", { mark_id: markId, comment });
+  if (!view) return;
+  hideFloat();
+  drawWhatPeterDid(view, [paperId]);
+  markElement(paperId, markId)?.focus({ preventScroll: true });
+}
+
+/** What a mark holds, when it's pressed: what it is and when it was made, its comment, and what became of sending it. */
+function showMarkDetail(paperId: string, markId: number, byKeyboard: boolean): void {
+  const paper = shownPaper(paperId);
+  const mark = shownMark(paperId, markId);
+  if (!paper || !mark) return;
+  const label = paper.volatile.mark_label_by_id?.[String(markId)] ?? mark.kind_label;
+  const parts: Node[] = [el("span", "float-label", label)];
+  if (mark.comment) parts.push(el("span", "float-text", mark.comment));
+  if (mark.status) parts.push(el("span", `float-status ${mark.status_tone}`, mark.status));
+  const row = el("span", "float-row");
+  row.append(button(mark.comment ? "Edit comment" : "Add comment", () => showCommentField(paperId, markId)));
+  if (mark.can_retry) row.append(button("Try again", () => void sendMark(paperId, markId)));
+  row.append(button(mark.remove_label, () => void removeMark(paperId, markId)));
+  parts.push(row);
+  showFloat("detail", "is-mark-detail", parts, { paperId, markId }, label);
+  if (byKeyboard) row.querySelector("button")?.focus({ preventScroll: true });
+}
+
+async function removeMark(paperId: string, markId: number): Promise<void> {
+  const view = await send("POST", "/api/papers/marks/remove", { mark_id: markId });
+  if (!view) return;
+  hideFloat();
+  drawWhatPeterDid(view, [paperId]);
+}
+
+/** The mark that `target` is in, and its paper. */
+function markAt(target: EventTarget | null): { paperId: string; markId: number } | null {
+  const mark = target instanceof Element ? target.closest<HTMLElement>("mark[data-mark-id]") : null;
+  const paperId = mark?.closest<HTMLElement>(".tablet")?.dataset.paperId;
+  return mark && paperId ? { paperId, markId: Number(mark.dataset.markId) } : null;
+}
+
+function listenForMarks(): void {
+  document.body.append(markFloat);
+  // Pressing the control's buttons mustn't take the selection away before they act on it.
+  markFloat.addEventListener("mousedown", (event) => {
+    if (floatState === "toolbar" && !(event.target instanceof HTMLInputElement)) event.preventDefault();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    pointerIsDown = true;
+    // A press anywhere else closes the control.
+    if (!(event.target instanceof Node && markFloat.contains(event.target))) hideFloat();
+  });
+  document.addEventListener("pointerup", (event) => {
+    pointerIsDown = false;
+    if (event.target instanceof Node && markFloat.contains(event.target)) return;
+    // Once the selection is finished: the browser may still change it on this event.
+    window.setTimeout(updateToolbar, 0);
+  });
+  // A selection made from the keyboard.
+  document.addEventListener("selectionchange", () => {
+    if (!pointerIsDown && floatState !== "comment") updateToolbar();
+  });
+  document.addEventListener("click", (event) => {
+    const found = markAt(event.target);
+    // A click that ends a selection isn't a press of the mark.
+    if (!found || !document.getSelection()?.isCollapsed) return;
+    showMarkDetail(found.paperId, found.markId, false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && floatState) {
+      const anchor = floatAnchor;
+      const hadKeyboard = markFloat.contains(document.activeElement);
+      hideFloat();
+      if (hadKeyboard && anchor && "markId" in anchor) markElement(anchor.paperId, anchor.markId)?.focus();
+      return;
+    }
+    const found = (event.key === "Enter" || event.key === " ") && markAt(event.target);
+    if (!found) return;
+    event.preventDefault();
+    showMarkDetail(found.paperId, found.markId, true);
+  });
+  window.addEventListener("resize", positionFloat);
+}
+
 // --- what's shown and what's held ---------------------------------------------
 //
 // The page shows the desk as it was at Peter's last look, so that nothing changes under him
@@ -1097,6 +1468,7 @@ function draw(): void {
   render(shown);
   setUndoControl(latest);
   setUpdateButtonLabel(countHeldUpdates(shown, latest));
+  positionFloat(); // the text it points at may have moved, or been redrawn
 }
 
 /**
@@ -1404,6 +1776,7 @@ const corner = el("div", "desk-corner");
 corner.append(confirmation, undoControl, updateButton, zoomControl(desk));
 desk.after(corner);
 document.addEventListener("keydown", handleUndoKeys);
+listenForMarks();
 void look();
 setInterval(() => void refresh(), POLL_MS);
 window.addEventListener("hashchange", showLinkedPaper);

@@ -8,7 +8,7 @@ the latest events as sentences.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Literal, cast, get_args
@@ -28,6 +28,8 @@ _KIND_LABELS: dict[HistoryKind, str] = {
     "mute": "Muted a paper",
     "unmute": "Unmuted a paper",
     "choose": "Pressed a desk choice",
+    "explain": "Asked an agent to explain",
+    "pay_grade": "Marked text below my pay grade",
     "write_note": "Wrote a note",
     "rewrite_note": "Edited a note",
     "make_urgent": "Made a paper urgent",
@@ -35,9 +37,14 @@ _KIND_LABELS: dict[HistoryKind, str] = {
     "make_low_priority": "Made a paper low priority",
     "undo": "Undid an action",
     "redo": "Redid an action",
+    "explain_again": "Asked again for an explanation",
+    "comment_mark": "Commented on marked text",
+    "remove_mark": "Removed a mark",
 }
 _PAPER_KIND_LABELS: dict[PaperKind, str] = {"status": "Status update", "pr": "Pull request", "note": "Note"}
 MOST_USED_PAPER_COUNT = 10
+# How much of the text a mark marks its sentence quotes.
+_QUOTED_CHARACTERS = 60
 
 
 @dataclass(frozen=True)
@@ -181,7 +188,28 @@ def _sentence(event: HistoryEvent) -> str:
             return f"Edited the note {paper} (r{detail['revision']})"
         case "look":
             return "Looked at the desk"
+        case "explain" | "explain_again":
+            again = " again" if event.kind == "explain_again" else ""
+            outcome = "" if detail.get("delivered") else " (not delivered)"
+            return f"Asked{again} for an explanation of {_quote(detail)} on {paper} (r{detail['revision']}){outcome}"
+        case "pay_grade":
+            return f"Marked {_quote(detail)} on {paper} (r{detail['revision']}) as below my pay grade"
+        case "comment_mark":
+            comment = detail.get("comment")
+            if not comment:
+                return f"Cleared the comment on {_quote(detail)} on {paper}"
+            return f'Commented on {_quote(detail)} on {paper}: "{comment}"'
+        case "remove_mark":
+            return f"Removed the mark on {_quote(detail)} from {paper} (r{detail['revision']})"
     raise ValueError(f"unknown kind of history event {event.kind!r}")
+
+
+def _quote(detail: Mapping[str, str | int | bool]) -> str:
+    """The text a mark marks, in quotes, cut short if it's long."""
+    quote = " ".join(str(detail["quote"]).split())
+    if len(quote) > _QUOTED_CHARACTERS:
+        quote = quote[: _QUOTED_CHARACTERS - 1].rstrip() + "…"
+    return f"“{quote}”"
 
 
 def _local(at: float, timezone: tzinfo | None) -> datetime:
