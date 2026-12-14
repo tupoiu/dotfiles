@@ -70,7 +70,7 @@ class HerdrDelivery:
         `Delivered` means the agent was seen to start on the line; in a pane where herdr sees no
         agent there's nothing to see, and it means the line was typed and entered.
         """
-        # The caller makes the line (papers.delivery_line). It's checked again here, where it's
+        # The caller makes the line (papers.delivery_line or papers.explain_request_line). It's checked again here, where it's
         # typed: in a terminal a line end would enter the line early, and a control character
         # could be a key press.
         if not line or not line.isprintable():

@@ -242,15 +242,16 @@ class MarkView:
     kind_label: str  # "Below my pay grade"
     comment: str  # "": none
     # What became of asking the agent to explain it: "Sent to vivid-ibis's chat", or what went
-    # wrong. "" on a "pay_grade" mark.
+    # wrong. Before it's sent: "Not sent yet.", or why it can't be. "" on a "pay_grade" mark.
     status: str
-    status_tone: Literal["", "sent", "failed"]
-    can_retry: bool  # "Try again" sends it to the agent again: nothing was typed, and it can be
-    remove_label: str  # "Remove mark", or "Remove mark from paper" once it may have been sent
+    status_tone: Literal["", "sent", "failed"]  # "": it's not sent yet, or it's a "pay_grade" mark
+    # "Try again" can be pressed: none of its line is in the agent's pane, and the agent can be sent it.
+    can_retry: bool
+    remove_label: str  # "Remove mark", or "Remove mark from paper" once its line may be in the pane
 
 
 @dataclass(frozen=True)
-class HighlightingView:
+class MarkControlView:
     """What the control that opens over text Peter selects on a status update needs to know."""
 
     # Why "Explain in chat" can't be pressed: the agent can't be sent anything. "": it can.
@@ -305,7 +306,7 @@ class PaperView:
     # The marks on the revision shown. Each is drawn in `lead_html` or the HTML of a block.
     marks: tuple[MarkView, ...] = ()
     # None: text on the paper can't be marked, as on a pull request or a note.
-    highlighting: HighlightingView | None = None
+    mark_control: MarkControlView | None = None
     # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
@@ -358,9 +359,9 @@ def build_view(
     action_log: ActionLog,
     marks: Sequence[Mark] = (),
 ) -> DeskView:
-    """`looked_at` is when Peter last looked at the desk, for marking what changed since. None: he never has.
+    """`looked_at` is when Peter last looked at the desk, so that what changed since is outlined. None: he never has.
 
-    `marks` are the marks on the latest revision of each status update.
+    `marks` are the marks shown on the latest revision of each status update (see `Mark`).
     """
     marks_by_paper_id: dict[str, list[Mark]] = {}
     for mark in marks:
@@ -521,7 +522,7 @@ def _status_paper(
     else:
         section = "needs_me" if isinstance(state, NeedsInput | Failed) else "agents"
     urgent = flag is not None and flag.level == "urgent"
-    highlighting = highlighting_view(update)
+    mark_control = mark_control_view(update)
     paper = _status_view(
         update,
         section=section,
@@ -550,7 +551,7 @@ def _status_paper(
         # A repost of the same content doesn't move `changed_at`, so it isn't a change.
         changed_since_look=_is_since_look(update.changed_at, looked_at),
         marks=marks,
-        highlighting=highlighting,
+        mark_control=mark_control,
     )
     return paper, update.changed_at, rank
 
@@ -573,7 +574,7 @@ def status_at_revision(
     they're `latest`'s. Its priority label is the revision's: it's there if the agent
     posted that revision as low priority, whatever priority the paper has now.
 
-    `marks` are the marks on `update`. They can be made and sent as on the latest revision: an
+    `marks` are the marks shown on `update`. They can be made and sent as on the latest revision: an
     explanation is asked of the agent in the pane of its latest revision, so whether one can be
     is `latest`'s. Times are in `timezone` (None: this machine's).
     """
@@ -602,7 +603,7 @@ def status_at_revision(
             revision=_shown_revision(update.revision, latest_number),
             changed_since_look=latest.changed_since_look,
             marks=marks,
-            highlighting=latest.highlighting,
+            mark_control=latest.mark_control,
         )
     )
 
@@ -628,11 +629,11 @@ def _status_view(
     revision: ShownRevision,
     changed_since_look: bool,
     marks: Sequence[Mark],
-    highlighting: HighlightingView | None,
+    mark_control: MarkControlView | None,
 ) -> PaperView:
     """What one revision of a status update says, on a paper that stands as the other arguments say.
 
-    `marks` are the marks on `update`, and `highlighting` whether the agent can be sent text to explain.
+    `marks` are the marks shown on `update`, and `mark_control` whether the agent can be sent text to explain.
     """
     content = update.content
     match content.state:
@@ -688,8 +689,8 @@ def _status_view(
         volatile=volatile,
         priority_label=priority_label,
         priority_options=priority_options,
-        marks=tuple(_mark_view(mark, update.key.agent, highlighting) for mark in marks),
-        highlighting=highlighting,
+        marks=tuple(_mark_view(mark, update.key.agent, mark_control) for mark in marks),
+        mark_control=mark_control,
     )
 
 
@@ -700,8 +701,8 @@ def _status_view(
 
 _MARK_CLASSES: dict[MarkKind, str] = {"explain": "chat-mark", "pay_grade": "pay-grade-mark"}
 _MARK_KIND_LABELS: dict[MarkKind, str] = {"explain": "Explain in chat", "pay_grade": "Below my pay grade"}
-# How much of the marked text the line typed into the agent's pane quotes.
-MAX_QUOTED_CHARACTERS = 280
+# How many characters of the marked text the line typed into the agent's pane quotes, at most.
+MAX_PANE_LINE_QUOTE_CHARACTERS = 280
 
 
 def part_html(update: StatusUpdate, block_index: int | None) -> str | None:
@@ -713,20 +714,20 @@ def part_html(update: StatusUpdate, block_index: int | None) -> str | None:
     return blocks[block_index].html if 0 <= block_index < len(blocks) else None
 
 
-def explain_line(key: StatusKey, revision: int, quote: str) -> str:
+def explain_request_line(key: StatusKey, revision: int, quote: str) -> str:
     """The line that's typed into the agent's pane when Peter asks it to explain `quote`, text he
     marked on revision `revision` of the status update `key`. One line of printable text, like a
     choice's (see `delivery_line`)."""
     quoted = _printable_line(quote)
-    if len(quoted) > MAX_QUOTED_CHARACTERS:
-        quoted = quoted[: MAX_QUOTED_CHARACTERS - 3].rstrip() + "..."
+    if len(quoted) > MAX_PANE_LINE_QUOTE_CHARACTERS:
+        quoted = quoted[: MAX_PANE_LINE_QUOTE_CHARACTERS - 3].rstrip() + "..."
     return (
         f'[desk] Peter asked you to explain part of your status update {key.task} ({_revision_label(revision)}): '
         f'"{quoted}". Explain it in chat. Don\'t post a status update for it.'
     )
 
 
-def highlighting_view(update: StatusUpdate) -> HighlightingView:
+def mark_control_view(update: StatusUpdate) -> MarkControlView:
     """Whether the agent of `update`, the latest revision, can be asked to explain what Peter marks."""
     agent = update.key.agent
     if update.pane_id is None:
@@ -738,7 +739,7 @@ def highlighting_view(update: StatusUpdate) -> HighlightingView:
         )
     else:
         problem = ""
-    return HighlightingView(explain_problem=problem, sending_label=f"Sending to {agent}…")
+    return MarkControlView(explain_problem=problem, sending_label=f"Sending to {agent}…")
 
 
 def _spans(marks: Sequence[Mark], block_index: int | None) -> list[marking.Span]:
@@ -749,7 +750,7 @@ def _spans(marks: Sequence[Mark], block_index: int | None) -> list[marking.Span]
     ]
 
 
-def _mark_view(mark: Mark, agent: str, highlighting: HighlightingView | None) -> MarkView:
+def _mark_view(mark: Mark, agent: str, mark_control: MarkControlView | None) -> MarkView:
     if mark.kind == "pay_grade":
         return MarkView(
             id=mark.id,
@@ -761,10 +762,10 @@ def _mark_view(mark: Mark, agent: str, highlighting: HighlightingView | None) ->
             can_retry=False,
             remove_label="Remove mark",
         )
-    can_send = highlighting is not None and not highlighting.explain_problem
+    can_send = mark_control is not None and not mark_control.explain_problem
     match mark.outcome:
         case None:
-            status = "Not sent yet." if can_send or highlighting is None else highlighting.explain_problem
+            status = "Not sent yet." if can_send or mark_control is None else mark_control.explain_problem
         case Delivered():
             status = f"Sent to {agent}'s chat"
         case outcome:
@@ -775,10 +776,10 @@ def _mark_view(mark: Mark, agent: str, highlighting: HighlightingView | None) ->
         kind_label=_MARK_KIND_LABELS[mark.kind],
         comment=mark.comment,
         status=status,
-        status_tone="sent" if isinstance(mark.outcome, Delivered) else "failed",
+        status_tone="" if mark.outcome is None else "sent" if isinstance(mark.outcome, Delivered) else "failed",
         can_retry=can_send and not isinstance(mark.outcome, LineTyped),
         # Once its line may be in the agent's pane, removing the mark doesn't take that back.
-        remove_label="Remove mark" if mark.outcome is None else "Remove mark from paper",
+        remove_label="Remove mark from paper" if isinstance(mark.outcome, LineTyped) else "Remove mark",
     )
 
 

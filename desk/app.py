@@ -272,13 +272,13 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     @app.post("/api/papers/marks")
     def api_mark(body: MarkRequest) -> Any:
-        mark_id = desk.mark(body.paper_id, body.revision, body.kind, body.block_index, body.start, body.quote)
+        mark_id = desk.mark_text(body.paper_id, body.revision, body.kind, body.block_index, body.start, body.quote)
         return {**asdict(desk.view()), "mark_id": mark_id}
 
-    @app.post("/api/papers/marks/send")
-    def api_send_mark(body: MarkIdRequest) -> Any:
-        # Like a choice, a mark that isn't delivered is in the view, on its paper, not an HTTP error.
-        desk.send_mark(body.mark_id)
+    @app.post("/api/papers/marks/explain")
+    def api_ask_to_explain(body: MarkIdRequest) -> Any:
+        # Like a choice, a request that isn't delivered is in the view, on its mark, not an HTTP error.
+        desk.ask_to_explain(body.mark_id)
         return asdict(desk.view())
 
     @app.post("/api/papers/marks/comment")

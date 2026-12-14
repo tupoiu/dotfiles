@@ -51,8 +51,8 @@ nothing for you to do, and a post never fails over any of it:
 - The name of the pane's tab, which the paper shows beside your agent name
   ("- calm-heron · tooling"), so Peter can find you.
 - The pane's id (`$HERDR_PANE_ID`), which is where desk delivers a choice
-  Peter presses.
-- The id of your agent session. desk delivers a choice only while herdr says
+  Peter presses, and his "Explain in chat" requests about text he marks.
+- The id of your agent session. desk delivers either only while herdr says
   that session is still the one in the pane.
 
 The session's id is `$CLAUDE_CODE_SESSION_ID` when Claude Code has set it, and
@@ -60,7 +60,7 @@ otherwise herdr's id for the agent session in the pane. The tab's name comes
 from herdr. `desk post` runs up to three herdr commands, and each gets 2
 seconds to answer. Outside herdr, or if herdr fails or is too slow, the update
 is posted without what herdr didn't say. An update with no pane or no session
-shows its choices, and they can't be pressed.
+shows its choices, and they can't be pressed; nor can "Explain in chat".
 
 herdr keeps one session for each pane: the last that reported from it. If you
 run another `claude` under your own session (`claude -p`, say), herdr names
@@ -146,7 +146,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   line) and the revision label ("r5"), both on a paper with no held change, the browser tab's title, the count in the
   heading, the notices, and what the undo and redo buttons would do. What you do
   to a paper yourself (mute, put away, take out, contract, expand, save a
-  note, choose a revision, press a choice, undo, redo) is drawn at once, on that paper only:
+  note, choose a revision, press a choice, mark text, undo, redo) is drawn at once, on that paper only:
   it's drawn as it is now, and whatever else is held stays held.
 - **Since you last looked**: a status update that's new, or says something new,
   since the look before your last one has a brass outline in place of the dark
@@ -316,16 +316,22 @@ sources of remote images are removed. Pictures must be attached, not linked.
   - Pressing a mark (or Enter on it, from the keyboard) says what it is and
     when it was made, "Below my pay grade · r3 · today 14:02", with its
     comment and, on a chat mark, what became of sending it. From there you can
-    add or edit the comment and remove the mark. Removing a chat mark doesn't
-    take back what was typed into the pane, so it's "Remove mark from paper".
-  - A mark stays on the revision it was made on. Marks on an earlier revision
-    show when you go back to it, and you can mark that revision too: the line
-    names it, and it goes to the pane of the latest revision. A later revision
-    shows none of the marks before it, even when it says the same.
+    add or edit the comment and remove the mark. Removing a chat mark whose
+    line was typed doesn't take that back, so it's "Remove mark from paper".
+  - A mark is shown on the revision it was made on, and on every revision of
+    the update that says exactly the same, so a repost of the same content
+    keeps it. A revision that says something else shows none of it. Marks on
+    an earlier revision show when you go back to it, and you can mark that
+    revision too: the line names it, and it goes to the pane of the latest
+    revision. If the agent posted again while the page held the paper still,
+    the paper stays at the revision you marked, as if you'd gone back to it.
+  - The marked text arrives in the agent's pane as yours, in quotes. It's the
+    agent's own text, which can include what it copied from elsewhere (a PR's
+    description): read what you mark for an explanation.
   - Text that's partly marked already can't be marked again until that mark
     is removed. Text in a picture can't be marked. Marking, commenting and
     removing aren't actions (see "Undo and redo"), and each is kept in the
-    history.
+    history (a chat mark when it's sent).
 - **Urgency**: a review request is IMPORTANT 1 day after your review was asked
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
@@ -440,8 +446,8 @@ A key that desk doesn't know is an error at startup. `github.repos` defaults
 to diffweb's `hud.repos`.
 
 `choice_delivery.deliverable_agent_statuses` is one of the two safety rules for
-desk choices (the other, which has no setting, is that the pane still holds
-the agent session that posted). A choice is typed into an agent's pane only
+desk choices and "Explain in chat" (the other, which has no setting, is that the pane still holds
+the agent session that posted). A choice, or a request to explain, is typed into an agent's pane only
 while herdr reports one of these statuses for the pane, and what's typed
 arrives as if you typed it. herdr's
 statuses: `idle` and `done` both mean the agent is ready for input (`done`:
@@ -465,7 +471,7 @@ The backend holds the logic; the page draws what it's given.
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post` and `desk history`, loading config and wiring |
 | Business logic | `service.py`, `papers.py`, `history.py`, `marking.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, where marked text is and drawing it into the HTML, parsing status documents and notes |
-| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice delivered to its agent through herdr |
+| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice, or a request to explain marked text, typed into its agent's pane through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 
@@ -499,7 +505,7 @@ The API:
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
 - Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id, except that a note can't be muted (409).
 - `GET /api/papers/revisions?paper_id=...`: the revisions of a paper on the desk, newest first, as `{"revisions": [...]}`. Each has its `number`, its `label` ("r2"), its `title`, an `age_label` ("3 hours ago") and `is_latest`. A pull request has none.
-- `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited.
+- `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited. Its `marks` are those shown on that revision, and its `mark_control` is the latest revision's.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision. It changes nothing else, unless a choice had been pressed on the revision before: the new revision offers the choices afresh, which is a change to `desk_choice` and so to the fingerprint.
 - In `GET /api/desk`, a pull request's `entries_before_title` and `entries_under_title` are its entries: what a row of diffweb's HUD says about it, worded and ordered by the server, for the title's line and for the line under it. Both are empty on a status update and on a note. Each entry has an `id` (`repo`, `number`, `diffweb`, `worktree`, `author`, `ready_for`, `last_activity` or `needs_reply`), a `label` that's drawn before its text ("ready for"; "" when it needs none), its `text` ("widgets", "#412", "amy approved ·"), a `tooltip`, the `url` it links to (null when it isn't a link), an `icon` ("diffweb" when it's drawn as that icon with `text` as the icon's name, else ""), and a `tone` for its colour ("open" or "draft" on the number, "mine" or "theirs" on the author, else ""). The age that follows an entry's text is in `volatile.entry_age_by_id` (`{"ready_for": "3h", "last_activity": "2h"}`), so the ages aren't part of the `fingerprint` and everything else about the entries is.
@@ -510,9 +516,9 @@ The API:
 - In `GET /api/desk`, `undo` is the action that undo would reverse and `redo` the one that redo would do again; each is null when there's none. Each has a `label` for its button ("Undo: put away 'Flame map legend'"), a `done_label` that says it as done ("Put away 'Flame map legend'"), which the page confirms an action with, and the `paper_id` of the paper it was done to, which is the paper the page draws again after an undo or a redo.
 - `GET /api/history?latest=50`: what Peter has done on the desk, counted, with the latest `latest` events listed (50 unless it says, 10,000 at most). `event_count` is how many events the history has and `since_label` the day of the first ("Thu 10 Dec 2026", or "" when there's none). `counts` is one entry for each kind of event that's in it, the most frequent first: its `kind` ("put_away"), its `label` ("Put a paper away"), its `count`, and how many of those were done to a status update, a pull request and a note (`status_count`, `pr_count`, `note_count`; a look is done to none). `days` is one entry for each day that has an event, the latest first, with its `label`, its `event_count` and its own `counts`. `most_used_papers` is up to 10 papers, the one with the most events first: `paper_id`, `kind_label` ("Pull request"), `title` and `event_count`. `latest` is the latest events, newest first: `at_label` ("Fri 11 Dec 17:35"), `text` ("Put away 'Flame map legend'") and `paper_id` (null on a look). Days and times are in the server's time zone. It only reads.
 - `POST /api/papers/marks`: Peter marks text he selected on a status update. The body is `{"paper_id": ..., "revision": 3, "kind": "explain" | "pay_grade", "block_index": 0, "start": 19, "quote": "the same duration buckets"}`: the revision he saw, which part the text is in (`block_index` null for the lead), where it starts in that part's text and what it is. A part's text is what the browser's text nodes hold once its HTML is drawn (`marking.text_of`), counted in code points. Space at the ends of `quote` isn't marked. If the text isn't at `start`, the mark goes on its copy nearest to `start`. It answers with the whole desk and the new mark's `mark_id`. An "explain" mark isn't sent yet: that's the next route. Text the part doesn't have, a block it doesn't have, text that overlaps a mark on that part, a paper that isn't a status update, one that's muted or put away, and an "explain" mark on an update with no pane or no agent session are a 409; a revision the paper doesn't have is a 404.
-- `POST /api/papers/marks/send`: ask the agent to explain an "explain" mark's text. The body is `{"mark_id": 12}`. Like a choice, the line goes to the pane of the update's latest revision, and a line that isn't delivered isn't an HTTP error: the mark's `status` says what went wrong. Once its line was typed, whether or not it was then delivered, sending it again changes nothing.
+- `POST /api/papers/marks/explain`: ask the agent to explain an "explain" mark's text. The body is `{"mark_id": 12}`. Like a choice, the line goes to the pane of the update's latest revision, and a line that isn't delivered isn't an HTTP error: the mark's `status` says what went wrong. Once its line was typed, whether or not it was then delivered, sending it again changes nothing.
 - `POST /api/papers/marks/comment` with `{"mark_id": 12, "comment": "..."}` (up to 2,000 characters, on one line; "" clears it), and `POST /api/papers/marks/remove` with `{"mark_id": 12}`. A mark id that no mark has is a 404. All four mark routes answer with the whole desk.
-- In `GET /api/desk`, a status update's `lead_html` and the `html` of its blocks have its marks drawn in, as `<mark class="chat-mark" data-mark-id="12">` or `class="pay-grade-mark"`, one for each element the marked text is in. `marks` lists them: each with its `id`, `kind`, `kind_label` ("Below my pay grade"), `comment`, `status` (what became of sending it: "Sent to vivid-ibis's chat", or what went wrong; "" on a "pay_grade" mark), `status_tone` ("sent", "failed" or ""), `can_retry` and `remove_label`. `volatile.mark_label_by_id` says what each is and when it was made ("Below my pay grade · r3 · today 14:02"), so the time isn't part of the `fingerprint`. `highlighting` is null on a pull request and a note; on a status update its `explain_problem` says why "Explain in chat" can't be pressed ("" when it can) and `sending_label` is what the control says while it sends.
+- In `GET /api/desk`, a status update's `lead_html` and the `html` of its blocks have its marks drawn in, as `<mark class="chat-mark" data-mark-id="12">` or `class="pay-grade-mark"`, one for each element the marked text is in. `marks` lists them: each with its `id`, `kind`, `kind_label` ("Below my pay grade"), `comment`, `status` (what became of sending it: "Sent to vivid-ibis's chat", or what went wrong; before it's sent, "Not sent yet." or why it can't be; "" on a "pay_grade" mark), `status_tone` ("sent", "failed", or "" before it's sent and on a "pay_grade" mark), `can_retry` and `remove_label`. A mark is listed on each revision that says exactly what the one it was made on says. `volatile.mark_label_by_id` says what each is and when it was made ("Below my pay grade · r3 · today 14:02"), so the time isn't part of the `fingerprint`. `mark_control` is null on a pull request and a note; on a status update its `explain_problem` says why "Explain in chat" can't be pressed ("" when it can) and `sending_label` is what the control says while it sends.
 - `GET /attachments/{id}`: an attached picture.
 
 ## Test it

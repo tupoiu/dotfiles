@@ -56,9 +56,9 @@ HerdrAgentStatus = Literal["idle", "done", "working", "blocked", "unknown"]
 
 
 class ChoiceDelivery(_Section):
-    """How a choice Peter presses is delivered to the agent that offered it."""
+    """How a choice Peter presses, or his request to explain text he marked, is delivered to the agent."""
 
-    # A choice is typed into the agent's pane only while herdr reports one of these for the pane.
+    # A line is typed into the agent's pane only while herdr reports one of these for the pane.
     # What's typed arrives as if Peter typed it, so the default is the two that mean the agent is
     # waiting for input: typed into a busy agent, a prompt or a shell, it could do something else.
     deliverable_agent_statuses: list[HerdrAgentStatus] = Field(default_factory=lambda: ["idle", "done"])

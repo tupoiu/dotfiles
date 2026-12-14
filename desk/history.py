@@ -43,8 +43,8 @@ _KIND_LABELS: dict[HistoryKind, str] = {
 }
 _PAPER_KIND_LABELS: dict[PaperKind, str] = {"status": "Status update", "pr": "Pull request", "note": "Note"}
 MOST_USED_PAPER_COUNT = 10
-# How much of the text a mark marks its sentence quotes.
-_QUOTED_CHARACTERS = 60
+# How many characters of a mark's text its sentence in the history quotes, at most.
+_HISTORY_QUOTE_CHARACTERS = 60
 
 
 @dataclass(frozen=True)
@@ -207,8 +207,8 @@ def _sentence(event: HistoryEvent) -> str:
 def _quote(detail: Mapping[str, str | int | bool]) -> str:
     """The text a mark marks, in quotes, cut short if it's long."""
     quote = " ".join(str(detail["quote"]).split())
-    if len(quote) > _QUOTED_CHARACTERS:
-        quote = quote[: _QUOTED_CHARACTERS - 1].rstrip() + "…"
+    if len(quote) > _HISTORY_QUOTE_CHARACTERS:
+        quote = quote[: _HISTORY_QUOTE_CHARACTERS - 1].rstrip() + "…"
     return f"“{quote}”"
 
 

@@ -534,15 +534,16 @@ def test_marks_are_read_back_with_the_revision_they_were_made_on(tmp_path: Path)
     path = tmp_path / "desk.db"
     store = Store(path)
     key = StatusKey("able-crane", "fix-auth")
-    for revision in (1, 2):
-        store.save_status(status_update(revision), "# raw")
+    store.save_status(status_update(1), "# raw")
+    second = status_update(2)
+    store.save_status(replace(second, content=replace(second.content, headline="Merged")), "# raw")
     on_first = Mark(0, key, 1, "pay_grade", None, 0, 4, "Lead", 120.0, comment="Not for me")
     on_latest = Mark(0, key, 2, "explain", 0, 3, 9, "bucket", 130.0, outcome=AgentNotWaiting("working"))
     first_id = store.add_mark(on_first)
     latest_id = store.add_mark(on_latest)
 
     reopened = Store(path)
-    assert reopened.marks(key, 1) == [replace(on_first, id=first_id)]
+    assert reopened.marks_shown_on(key, 1) == [replace(on_first, id=first_id)]
     assert reopened.latest_marks() == [replace(on_latest, id=latest_id)]
     assert reopened.mark(latest_id) == replace(on_latest, id=latest_id)
 
@@ -561,3 +562,18 @@ def test_a_removed_marks_id_isnt_given_again(tmp_path: Path) -> None:
 
     assert store.mark(removed) is None and store.latest_marks() == []
     assert store.add_mark(mark) > removed  # the history names marks by id
+
+
+def test_a_mark_is_shown_on_each_revision_that_says_the_same(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    key = StatusKey("able-crane", "fix-auth")
+    first = status_update(1)
+    store.save_status(first, "# raw")
+    mark_id = store.add_mark(Mark(0, key, 1, "pay_grade", None, 0, 4, "Lead", 120.0))
+    store.save_status(status_update(2), "# raw")  # says the same
+    store.save_status(replace(status_update(3), content=replace(first.content, headline="Merged")), "# raw")
+    store.save_status(status_update(4), "# raw")  # says what revision 1 said again
+
+    shown_on = {revision: [mark.id for mark in store.marks_shown_on(key, revision)] for revision in (1, 2, 3, 4)}
+    assert shown_on == {1: [mark_id], 2: [mark_id], 3: [], 4: [mark_id]}
+    assert [mark.revision for mark in store.latest_marks()] == [1]  # it's still the mark made on revision 1

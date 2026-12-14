@@ -2208,7 +2208,7 @@ def mark(
 
 
 def send_mark(fx: Fixture, mark_id: int):
-    return fx.client.post("/api/papers/marks/send", json={"mark_id": mark_id})
+    return fx.client.post("/api/papers/marks/explain", json={"mark_id": mark_id})
 
 
 def status_paper(fx: Fixture) -> dict[str, Any]:
@@ -2217,7 +2217,7 @@ def status_paper(fx: Fixture) -> dict[str, Any]:
 
 def test_marked_text_is_drawn_on_its_paper_and_sent_to_the_agent(fx: Fixture) -> None:
     fx.put(doc(body=MARKED_BODY), **FROM_PANE)
-    assert status_paper(fx)["highlighting"] == {"explain_problem": "", "sending_label": "Sending to able-crane…"}
+    assert status_paper(fx)["mark_control"] == {"explain_problem": "", "sending_label": "Sending to able-crane…"}
 
     # "The flame map uses " is 19 characters. The space after the selection isn't marked.
     reply = mark(fx, "the same duration buckets as ", 19)
@@ -2232,7 +2232,7 @@ def test_marked_text_is_drawn_on_its_paper_and_sent_to_the_agent(fx: Fixture) ->
     assert fx.delivery.asked == []
     assert paper["marks"] == [
         {
-            "id": mark_id, "kind": "explain", "kind_label": "Explain in chat", "comment": "", "status": "Not sent yet.", "status_tone": "failed",
+            "id": mark_id, "kind": "explain", "kind_label": "Explain in chat", "comment": "", "status": "Not sent yet.", "status_tone": "",
             "can_retry": True, "remove_label": "Remove mark",
         }
     ]
@@ -2259,8 +2259,8 @@ def test_an_explanation_that_is_not_typed_can_be_asked_for_again(fx: Fixture) ->
     fx.delivery.outcome = AgentNotWaiting("working")
     send_mark(fx, mark_id)
     (shown,) = status_paper(fx)["marks"]
-    assert (shown["status"], shown["status_tone"], shown["can_retry"]) == (
-        "Not delivered: able-crane is busy. Try again when it's waiting.", "failed", True,
+    assert (shown["status"], shown["status_tone"], shown["can_retry"], shown["remove_label"]) == (
+        "Not delivered: able-crane is busy. Try again when it's waiting.", "failed", True, "Remove mark",
     )
 
     fx.delivery.outcome = Delivered()
@@ -2330,11 +2330,20 @@ def test_a_mark_that_cant_go_anywhere_is_refused(
     assert len(status_paper(fx)["marks"]) == 1
 
 
-def test_a_mark_stays_on_the_revision_it_was_made_on(fx: Fixture) -> None:
+def test_a_mark_is_shown_on_each_revision_that_says_the_same(fx: Fixture) -> None:
     fx.put(doc(body=MARKED_BODY), **FROM_PANE)
     mark_id = mark(fx, "duration", 28).json()["mark_id"]
+    before = status_paper(fx)
     fx.put(doc(body=MARKED_BODY), **FROM_PANE)  # the same again, as revision 2
 
+    # A repost of the same content keeps the marks, so the paper doesn't change.
+    after = status_paper(fx)
+    assert (after["revision"]["number"], after["fingerprint"]) == (2, before["fingerprint"])
+    assert [shown["id"] for shown in after["marks"]] == [mark_id]
+    # Text that overlaps it can't be marked on the new revision either.
+    assert mark(fx, "duration", 28, revision=2).status_code == 409
+
+    fx.put(doc(body=MARKED_BODY + "\nAnd more.\n"), **FROM_PANE)  # revision 3 says something else
     assert status_paper(fx)["marks"] == []
     earlier = fx.client.get("/api/papers/revision", params={"paper_id": STATUS_PAPER_ID, "revision": 1}).json()
     assert [shown["id"] for shown in earlier["marks"]] == [mark_id]
@@ -2349,7 +2358,7 @@ def test_a_mark_stays_on_the_revision_it_was_made_on(fx: Fixture) -> None:
 def test_an_agent_outside_herdr_cant_be_asked_to_explain(fx: Fixture) -> None:
     fx.put(doc(body=MARKED_BODY))
     problem = "able-crane posted this outside herdr, so there's no pane to send it to."
-    assert status_paper(fx)["highlighting"]["explain_problem"] == problem
+    assert status_paper(fx)["mark_control"]["explain_problem"] == problem
     reply = mark(fx, "duration", 28)
     assert (reply.status_code, reply.json()["error"]) == (409, problem)
     # Below my pay grade asks nothing of the agent.
@@ -2358,13 +2367,13 @@ def test_an_agent_outside_herdr_cant_be_asked_to_explain(fx: Fixture) -> None:
 
 def test_marks_are_only_on_status_updates_and_need_a_mark_that_exists(fx: Fixture) -> None:
     note_id = fx.write_note("# Today\n\nBuy milk.")
-    assert fx.papers()[note_id]["highlighting"] is None
+    assert fx.papers()[note_id]["mark_control"] is None
     reply = fx.client.post(
         "/api/papers/marks",
         json={"paper_id": note_id, "revision": 1, "kind": "pay_grade", "block_index": None, "start": 0, "quote": "Buy"},
     )
     assert reply.status_code == 409
-    for url in ("/api/papers/marks/send", "/api/papers/marks/remove"):
+    for url in ("/api/papers/marks/explain", "/api/papers/marks/remove"):
         assert fx.client.post(url, json={"mark_id": 99}).status_code == 404
 
 

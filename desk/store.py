@@ -209,7 +209,9 @@ SELECT at, kind, paper_id, paper_title, detail FROM (
 ORDER BY at;
 """,
     # 10: the text Peter marks on a status update. Removing a mark deletes its row; the history
-    # keeps that he made it.
+    # keeps what he did with it. (History rows can now also be 'explain', 'explain_again',
+    # 'pay_grade', 'comment_mark' and 'remove_mark'. This comment is outside the script, which a
+    # database may have had, so it can be corrected.)
     """
 CREATE TABLE marks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,6 +236,15 @@ SELECT m.id, m.agent, m.task, m.revision, m.kind, m.block_index, m.start, m.end,
        m.outcome
 FROM marks m
 """
+# The marks with each revision they're shown on (`shown`): every revision of their status update
+# that says the same as the one they were made on.
+_SELECT_MARKS_AS_SHOWN = (
+    _SELECT_MARKS
+    + """
+JOIN status_revisions made ON made.agent = m.agent AND made.task = m.task AND made.revision = m.revision
+JOIN status_revisions shown ON shown.agent = m.agent AND shown.task = m.task AND shown.content = made.content
+"""
+)
 
 _SELECT_STATUSES = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name, r.pane_id, r.agent_session_id,
@@ -369,27 +380,27 @@ class Store:
     def mark(self, mark_id: int) -> Mark | None:
         with self._db() as db:
             row = db.execute(_SELECT_MARKS + " WHERE m.id = ?", (mark_id,)).fetchone()
-        return _mark(row) if row else None
+        return _mark_from_row(row) if row else None
 
-    def marks(self, key: StatusKey, revision: int) -> list[Mark]:
-        """The marks on one revision of a status update, in the order they were made."""
+    def marks_shown_on(self, key: StatusKey, revision: int) -> list[Mark]:
+        """The marks shown on one revision of a status update (see `Mark`), in the order they were made."""
         with self._db() as db:
             rows = db.execute(
-                _SELECT_MARKS + " WHERE m.agent = ? AND m.task = ? AND m.revision = ? ORDER BY m.id",
+                _SELECT_MARKS_AS_SHOWN + " WHERE shown.agent = ? AND shown.task = ? AND shown.revision = ? ORDER BY m.id",
                 (key.agent, key.task, revision),
             )
-            return [_mark(row) for row in rows]
+            return [_mark_from_row(row) for row in rows]
 
     def latest_marks(self) -> list[Mark]:
-        """The marks on the latest revision of each status update, in the order they were made."""
+        """The marks shown on the latest revision of each status update, in the order they were made."""
         with self._db() as db:
             rows = db.execute(
-                _SELECT_MARKS
+                _SELECT_MARKS_AS_SHOWN
                 + " JOIN (SELECT agent, task, MAX(revision) AS revision FROM status_revisions GROUP BY agent, task)"
-                " latest ON m.agent = latest.agent AND m.task = latest.task AND m.revision = latest.revision"
+                " latest ON shown.agent = latest.agent AND shown.task = latest.task AND shown.revision = latest.revision"
                 " ORDER BY m.id"
             )
-            return [_mark(row) for row in rows]
+            return [_mark_from_row(row) for row in rows]
 
     def save_mark_outcome(self, mark_id: int, outcome: DeliveryOutcome) -> None:
         with self._db() as db:
@@ -608,7 +619,7 @@ def _pull_request(raw: dict[str, Any]) -> PullRequest:
     )
 
 
-def _mark(row: tuple[Any, ...]) -> Mark:
+def _mark_from_row(row: tuple[Any, ...]) -> Mark:
     """A mark from a row of `_SELECT_MARKS`."""
     mark_id, agent, task, revision, kind, block_index, start, end, quote, made_at, comment, outcome = row
     stored_outcome = None if outcome is None else _outcome_from_json(json.loads(outcome))

@@ -2093,3 +2093,25 @@ def test_text_that_is_already_marked_or_in_a_picture_cant_be_marked_again(page: 
     expect(mark_float(page)).to_be_hidden()
     select_text(page, "duration")
     expect(mark_float(page)).to_have_text("Part of that is already marked")
+
+
+def test_marking_a_paper_whose_newer_revision_is_held_keeps_it_at_the_revision_marked(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    post_marked(desk)
+    page.goto(url)
+    expect(status_tablet(page)).to_be_visible()
+    desk.post_status(
+        f"---\nagent: able-crane\ntask: fix-auth\nstate: working\n---\n{MARKED_DOC}\nSomething new.\n",
+        fragments={}, attachments={}, expected=StatusKey("able-crane", "fix-auth"), tab_name="desk 1", pane_id=PANE_ID,
+        agent_session_id="71810d70-5843-4b67-b681-c830bf33dde5",
+    )
+    poll(page)
+    expect_held(page, "Show 1 update")
+
+    select_text(page, "the legend")
+    mark_float(page).get_by_role("button", name="Below my pay grade").click()
+
+    expect(mark_float(page).get_by_role("textbox", name="Why (optional)")).to_be_focused()
+    expect(status_tablet(page).locator("mark.pay-grade-mark")).to_have_text("the legend")
+    expect(revision_label(page)).to_have_text("r1 of 2")

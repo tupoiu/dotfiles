@@ -1042,16 +1042,16 @@ def test_what_choosing_a_priority_changes_in_the_papers_prefs(chosen: str, agent
 
 
 def test_the_line_that_asks_for_an_explanation_is_one_line_and_cuts_a_long_quote_short() -> None:
-    from desk.papers import MAX_QUOTED_CHARACTERS, explain_line
+    from desk.papers import MAX_PANE_LINE_QUOTE_CHARACTERS, explain_request_line
 
     key = StatusKey("vivid-ibis", "flame-legend")
-    assert explain_line(key, 3, "the same\nduration\tbuckets") == (
+    assert explain_request_line(key, 3, "the same\nduration\tbuckets") == (
         "[desk] Peter asked you to explain part of your status update flame-legend (r3): "
         '"the same duration buckets". Explain it in chat. Don\'t post a status update for it.'
     )
-    long_line = explain_line(key, 1, "word " * 200)
+    long_line = explain_request_line(key, 1, "word " * 200)
     quoted = long_line.split('"')[1]
-    assert len(quoted) <= MAX_QUOTED_CHARACTERS and quoted.endswith("...")
+    assert len(quoted) <= MAX_PANE_LINE_QUOTE_CHARACTERS and quoted.endswith("...")
 
 
 def test_a_mark_says_when_it_was_made_in_the_desks_time_zone() -> None:

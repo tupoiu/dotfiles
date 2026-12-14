@@ -108,19 +108,20 @@ class Desk:
         # what the look didn't show is marked at the next one. Each thing Peter does to a paper
         # reads its prefs and the action log and then writes both, so those take turns too.
         self._writing = threading.Lock()
-        # One choice at a time, so two presses can't both be delivered for one revision. It's a
-        # lock of its own because a delivery waits on herdr, and an agent's post mustn't wait on that.
+        # One line typed into a pane at a time (a choice, or a mark sent to be explained), so two
+        # presses can't both type for one revision or one mark. It's a lock of its own because a
+        # delivery waits on herdr, and an agent's post mustn't wait on that.
         self._choosing = threading.Lock()
 
     def view(self) -> DeskView:
-        """The desk as it is now. It marks what changed since Peter's last look."""
+        """The desk as it is now. It outlines what changed since Peter's last look."""
         return self._view(self._clock(), self._store.last_looked_at())
 
     def look(self) -> DeskView:
         """Peter looks at the desk: the page loaded, or he asked it for the latest state.
 
-        The answer is the desk to show him. It marks what changed since his look before
-        this one, and the next view marks what changes from now.
+        The answer is the desk to show him. It outlines what changed since his look before
+        this one, and the next view outlines what changes from now.
         """
         with self._writing:
             now = self._clock()
@@ -296,7 +297,7 @@ class Desk:
             case StatusUpdate() as update:
                 stored_update = self._store.status_revision(update.key, revision)
                 if stored_update:
-                    marks = self._store.marks(update.key, revision)
+                    marks = self._store.marks_shown_on(update.key, revision)
                     return papers.status_at_revision(
                         latest, latest_number, stored_update, now, marks, self._rules.timezone
                     )
@@ -469,21 +470,21 @@ class Desk:
     # What's typed can't be taken back, and a mark that's removed is still in the history, so
     # marks aren't actions: they're not in the action log, and undo doesn't touch them.
 
-    def mark(self, paper_id: str, revision: int, kind: MarkKind, block_index: int | None, start: int, quote: str) -> int:
+    def mark_text(self, paper_id: str, revision: int, kind: MarkKind, block_index: int | None, start: int, quote: str) -> int:
         """Peter marks text he selected on a status update, on the revision `revision` that he
         saw. It's in its lead (`block_index` None) or one of its blocks, and it's `quote`, which
         starts at `start` in that part's text. The answer is the new mark's id.
 
         A "pay_grade" mark is kept in the history at once. An "explain" mark isn't sent yet:
-        that's `send_mark`, so the page can draw the mark while the agent is sent it.
+        that's `ask_to_explain`, so the page can draw the mark while the agent is sent it.
         """
         with self._writing:
             paper = self._paper_on_desk(self.view(), paper_id)
             update = self._status_or_note(paper_id)
-            if not isinstance(update, StatusUpdate) or paper.highlighting is None:
+            if not isinstance(update, StatusUpdate) or paper.mark_control is None:
                 raise NotAllowed(f"{paper_id} isn't a status update, so its text can't be marked")
-            if kind == "explain" and paper.highlighting.explain_problem:
-                raise NotAllowed(paper.highlighting.explain_problem)
+            if kind == "explain" and paper.mark_control.explain_problem:
+                raise NotAllowed(paper.mark_control.explain_problem)
             shown = self._store.status_revision(update.key, revision)
             if shown is None:
                 raise UnknownRevision(f"{paper_id} has no revision {revision}")
@@ -496,7 +497,7 @@ class Desk:
             mark_start, mark_end = placed
             if any(
                 other.block_index == block_index and other.start < mark_end and mark_start < other.end
-                for other in self._store.marks(update.key, revision)
+                for other in self._store.marks_shown_on(update.key, revision)
             ):
                 raise NotAllowed("Part of that is already marked. Remove that mark first.")
             mark = Mark(
@@ -512,10 +513,10 @@ class Desk:
             )
             mark_id = self._store.add_mark(mark)
             if kind == "pay_grade":
-                self._remember_mark("pay_grade", replace(mark, id=mark_id), update.content.headline, {})
+                self._record_mark_event("pay_grade", replace(mark, id=mark_id), update.content.headline, {})
             return mark_id
 
-    def send_mark(self, mark_id: int) -> None:
+    def ask_to_explain(self, mark_id: int) -> None:
         """Ask the agent to explain the text of an "explain" mark, in its pane, or ask again.
 
         Like a choice, it's typed into the pane of the agent's latest revision, and what became of
@@ -523,7 +524,7 @@ class Desk:
         sending it again changes nothing.
         """
         with self._choosing:
-            mark = self._mark(mark_id)
+            mark = self._stored_mark(mark_id)
             if mark.kind != "explain":
                 raise NotAllowed("Only text marked for an explanation is sent to the agent")
             if isinstance(mark.outcome, LineTyped):
@@ -532,12 +533,12 @@ class Desk:
             latest = self._store.latest_status(mark.key)
             assert latest is not None  # a mark is on a status update
             if latest.pane_id is None or latest.agent_session_id is None:
-                raise NotAllowed(papers.highlighting_view(latest).explain_problem)
+                raise NotAllowed(papers.mark_control_view(latest).explain_problem)
             outcome = self._delivery.deliver(
-                latest.pane_id, latest.agent_session_id, papers.explain_line(mark.key, mark.revision, mark.quote)
+                latest.pane_id, latest.agent_session_id, papers.explain_request_line(mark.key, mark.revision, mark.quote)
             )
             self._store.save_mark_outcome(mark.id, outcome)
-            self._remember_mark(
+            self._record_mark_event(
                 "explain" if mark.outcome is None else "explain_again",
                 mark,
                 latest.content.headline,
@@ -548,31 +549,31 @@ class Desk:
         """Peter writes what he thinks of text he marked, for the retro, in place of what he wrote before."""
         comment = " ".join(comment.split())
         with self._writing:
-            mark = self._mark(mark_id)
+            mark = self._stored_mark(mark_id)
             if comment == mark.comment:
                 return
             self._store.save_mark_comment(mark.id, comment)
-            self._remember_mark("comment_mark", mark, self._headline(mark.key), {"comment": comment})
+            self._record_mark_event("comment_mark", mark, self._latest_headline(mark.key), {"comment": comment})
 
     def remove_mark(self, mark_id: int) -> None:
         """Take a mark off its paper. Whatever was typed into the agent's pane for it stays there."""
         with self._writing:
-            mark = self._mark(mark_id)
+            mark = self._stored_mark(mark_id)
             self._store.remove_mark(mark.id)
-            self._remember_mark("remove_mark", mark, self._headline(mark.key), {"kind": mark.kind})
+            self._record_mark_event("remove_mark", mark, self._latest_headline(mark.key), {"kind": mark.kind})
 
-    def _mark(self, mark_id: int) -> Mark:
+    def _stored_mark(self, mark_id: int) -> Mark:
         mark = self._store.mark(mark_id)
         if mark is None:
             raise UnknownMark(f"desk has no mark {mark_id}")
         return mark
 
-    def _headline(self, key: StatusKey) -> str:
+    def _latest_headline(self, key: StatusKey) -> str:
         latest = self._store.latest_status(key)
         assert latest is not None  # a mark is on a status update
         return latest.content.headline
 
-    def _remember_mark(
+    def _record_mark_event(
         self, kind: HistoryKind, mark: Mark, paper_title: str, detail: Mapping[str, str | int | bool]
     ) -> None:
         self._store.add_history_event(

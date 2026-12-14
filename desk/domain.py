@@ -116,10 +116,11 @@ class StatusContent:
     priority: Priority = "normal"
 
 
-# --- what became of a choice Peter pressed -------------------------------------
+# --- what became of a line typed into an agent's pane ------------------------------
 #
-# Each outcome says whether the choice's line was typed into the agent's pane. After one that
-# says it was, or may have been, no choice is typed for that revision again (`LineTyped`).
+# A choice Peter pressed, or his request to explain text he marked, is a line typed into the
+# agent's pane. Each outcome says whether it was. After one that says it was, or may have been,
+# that line isn't typed again: no other choice for that revision, and not a mark's line (`LineTyped`).
 
 
 @dataclass(frozen=True)
@@ -195,8 +196,9 @@ MarkKind = Literal["explain", "pay_grade"]
 class Mark:
     """Part of the text of one revision of a status update, that Peter marked.
 
-    It's in one part of the revision: its lead, or one of its blocks. A mark stays with the
-    revision it was made on: a later revision shows none of the marks of the ones before.
+    It's in one part of the revision: its lead, or one of its blocks. It's shown on every revision
+    of the update that says the same as that one, so a repost of the same content keeps it, and a
+    revision that says something else shows none of it.
     """
 
     id: int
@@ -230,11 +232,11 @@ class StatusUpdate:
     changed_at: float
     # When the update entered its current kind of state (working, waiting, ...).
     state_since: float
-    # The herdr pane it was posted from, where a choice is delivered. None: it wasn't posted
-    # from one. Like `tab_name`, it's not part of `content`.
+    # The herdr pane it was posted from, where a choice, or a request to explain marked text, is
+    # delivered. None: it wasn't posted from one. Like `tab_name`, it's not part of `content`.
     pane_id: str | None = None
-    # herdr's id for the agent session that posted it, so that a choice is only typed while that
-    # session is still the one in the pane. None: not known, so no choice is delivered.
+    # herdr's id for the agent session that posted it, so that a line is only typed while that
+    # session is still the one in the pane. None: not known, so nothing is delivered.
     agent_session_id: str | None = None
     # None: Peter hasn't pressed a choice on this revision.
     choice_attempt: ChoiceAttempt | None = None

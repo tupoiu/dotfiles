@@ -33,7 +33,7 @@ type MarkView = {
   remove_label: string;
 };
 // Whether the agent of a status update can be asked to explain text ("" in `explain_problem`: it can).
-type Highlighting = { explain_problem: string; sending_label: string };
+type MarkControl = { explain_problem: string; sending_label: string };
 // One thing diffweb's HUD says about a pull request. The server words it and puts the entries in
 // order; the page draws the label, the text and the age (`Volatile.entry_age_by_id`) in that order.
 // `icon` names the icon it's drawn as, with `text` as the icon's name ("": it's drawn as text).
@@ -101,7 +101,7 @@ type Paper = {
   // The marks on the revision shown, and whether text can be marked (null: it can't, as on a pull
   // request or a note). Missing when the server is older than marks.
   marks?: MarkView[];
-  highlighting?: Highlighting | null;
+  mark_control?: MarkControl | null;
   fingerprint: string;
 };
 type OffDeskPaper = { id: string; title: string; label: string };
@@ -139,7 +139,7 @@ let shown: DeskView | null = null;
 let latest: DeskView | null = null;
 // Whether a look is on its way to the server.
 let lookIsInFlight = false;
-// Whether the server has POST /api/look. One from before looks doesn't, and marks nothing.
+// Whether the server has POST /api/look. One from before looks doesn't, and outlines nothing.
 let serverTakesLooks = true;
 // The tablets on the page, so that drawing rebuilds only the ones whose fingerprint changed.
 const built = new Map<string, { fingerprint: string; el: HTMLElement }>();
@@ -152,7 +152,7 @@ const pinnedRevisionByPaperId = new Map<string, number>();
 const drawnRevisions = new WeakMap<HTMLElement, ShownRevision>();
 let firstRender = true;
 // Goes up with everything Peter does on this page that's sent to the server or changes which view a
-// paper shows: an action, a look, a note save, a revision choice, a desk choice, an undo or a redo.
+// paper shows: an action, a look, a note save, a revision choice, a desk choice, a mark, an undo or a redo.
 // A poll or a look that started before one of those can then tell that its answer is older.
 let actions = 0;
 // What went wrong with the last action, kept on screen for a while.
@@ -572,9 +572,10 @@ function revisionCorner(tablet: HTMLElement, paper: Paper): HTMLElement {
 }
 
 /**
- * Say which revision the tablet shows, in its revision corner, and mark the tablet on an earlier one.
+ * Say which revision the tablet shows, in its revision corner, and tell the tablet when it's an earlier one.
  * The corner is made on first use, in the footer's left corner. It's updated in place from then on:
- * the revision isn't part of the fingerprint, so a new post with the same content doesn't rebuild the tablet.
+ * the revision isn't part of the fingerprint, so a new post with the same content doesn't rebuild the tablet
+ * (unless the revision before had a choice pressed on it).
  */
 function updateRevisionCorner(tablet: HTMLElement, paper: Paper): void {
   const revision = paper.revision;
@@ -764,7 +765,7 @@ function buildPaper(paper: Paper): HTMLElement {
   const body = el("div", "paper-body");
   if (paper.note_html) body.append(rich(paper.note_html, "paper-note"));
   body.append(el("p", "wait-note"));
-  if (paper.lead_html) body.append(markablePart(rich(paper.lead_html, "rich status-lead"), paper, "lead"));
+  if (paper.lead_html) body.append(tagMarkablePart(rich(paper.lead_html, "rich status-lead"), paper, "lead"));
   if (paper.desk_choice) body.append(deskChoiceMenu(tablet, paper, paper.desk_choice));
   if (paper.todos.length) {
     const progress = el("progress", "todo-progress");
@@ -780,7 +781,7 @@ function buildPaper(paper: Paper): HTMLElement {
     body.append(disclosure(paper.id, "todos", paper.todo_summary, progress, list));
   }
   paper.blocks.forEach((block, i) =>
-    body.append(disclosure(paper.id, String(i), block.title, markablePart(rich(block.html), paper, String(i)))),
+    body.append(disclosure(paper.id, String(i), block.title, tagMarkablePart(rich(block.html), paper, String(i)))),
   );
   if (paper.links.length) {
     const links = el("div", "links");
@@ -855,8 +856,8 @@ function updateVolatile(tablet: HTMLElement, volatile: Volatile): void {
 }
 
 /**
- * Mark the tablet of a paper that's new or changed since Peter's look before the last one: a
- * different outline (desk.css), and the same in words. Like the revision, the mark isn't part of
+ * Outline the tablet of a paper that's new or changed since Peter's look before the last one: a
+ * different outline (desk.css), and the same in words. Like the revision, the outline isn't part of
  * the fingerprint, so it comes and goes without the tablet being rebuilt.
  */
 function updateChangedMark(tablet: HTMLElement, paper: Paper): void {
@@ -1013,9 +1014,9 @@ let floatTimer: number | undefined;
 // Whether a button or a finger is down: the control waits for a selection to be finished.
 let pointerIsDown = false;
 
-/** Mark `node`, a part of a status update's text, as one that text can be marked in: "lead", or a block's position. */
-function markablePart(node: HTMLElement, paper: Paper, part: string): HTMLElement {
-  if (paper.highlighting) node.dataset.markPart = part;
+/** Let text in `node`, a part of a status update, be marked: tag it with its part, "lead" or a block's position. */
+function tagMarkablePart(node: HTMLElement, paper: Paper, part: string): HTMLElement {
+  if (paper.mark_control) node.dataset.markPart = part;
   return node;
 }
 
@@ -1054,7 +1055,7 @@ function markableSelection(): MarkableSelection | null {
   if (elementOf(range.startContainer)?.closest("svg") || elementOf(range.endContainer)?.closest("svg")) return null;
   const tablet = part.closest<HTMLElement>(".tablet.is-open");
   const paper = tablet?.dataset.paperId ? shownPaper(tablet.dataset.paperId) : undefined;
-  if (!tablet || !paper?.highlighting || !range.toString().trim()) return null;
+  if (!tablet || !paper?.mark_control || !range.toString().trim()) return null;
   return { range, tablet, paper, part };
 }
 
@@ -1152,11 +1153,11 @@ function showToolbar(selection: MarkableSelection): void {
     showFloat("toolbar", "is-receipt is-failed", receipt("failed", "Part of that is already marked"), anchor, "");
     return;
   }
-  const highlighting = selection.paper.highlighting;
+  const control = selection.paper.mark_control;
   const explain = floatButton("chat-icon", "Explain in chat", () => void markSelection(selection, "explain"));
-  if (highlighting?.explain_problem) {
+  if (control?.explain_problem) {
     explain.disabled = true;
-    explain.title = highlighting.explain_problem;
+    explain.title = control.explain_problem;
   }
   const payGrade = floatButton("dotted-icon", "Below my pay grade", () => void markSelection(selection, "pay_grade"));
   showFloat("toolbar", "", [explain, payGrade], anchor, "Selected text");
@@ -1186,20 +1187,28 @@ async function markSelection(selection: MarkableSelection, kind: MarkView["kind"
   };
   hideFloat();
   document.getSelection()?.removeAllRanges();
-  const view = (await send("POST", "/api/papers/marks", body)) as (DeskView & { mark_id?: number }) | null;
+  let view = (await send("POST", "/api/papers/marks", body)) as (DeskView & { mark_id?: number }) | null;
   if (!view) return;
+  // The page may have held the paper at the revision Peter marked while the agent posted again.
+  // Drawn as the server has it now, the paper would lose the mark he just made, so it stays at
+  // the revision he marked: pinned, as if he'd gone back to it.
+  const nowShowing = papersOnDesk(view).find((onDesk) => onDesk.id === paper.id)?.revision?.number;
+  if (body.revision !== undefined && nowShowing !== undefined && nowShowing !== body.revision) {
+    pinnedRevisionByPaperId.set(paper.id, body.revision);
+    view = { ...(await fetchPinnedRevisions(view)), mark_id: view.mark_id };
+  }
   drawWhatPeterDid(view, [paper.id]);
   if (view.mark_id === undefined) return;
-  if (kind === "explain") await sendMark(paper.id, view.mark_id);
+  if (kind === "explain") await askToExplain(paper.id, view.mark_id);
   else showCommentField(paper.id, view.mark_id);
 }
 
 /** Ask the agent to explain a mark's text, and say what became of that. */
-async function sendMark(paperId: string, markId: number): Promise<void> {
+async function askToExplain(paperId: string, markId: number): Promise<void> {
   const anchor = { paperId, markId };
-  const sending = shownPaper(paperId)?.highlighting?.sending_label ?? "Sending…";
+  const sending = shownPaper(paperId)?.mark_control?.sending_label ?? "Sending…";
   showFloat("receipt", "is-receipt", receipt("sending", sending), anchor, "");
-  const view = await send("POST", "/api/papers/marks/send", { mark_id: markId });
+  const view = await send("POST", "/api/papers/marks/explain", { mark_id: markId });
   if (!view) {
     hideFloat();
     return;
@@ -1216,7 +1225,7 @@ async function sendMark(paperId: string, markId: number): Promise<void> {
     floatTimer = window.setTimeout(hideFloat, SENT_RECEIPT_MS);
     return;
   }
-  const retry = mark.can_retry ? [button("Try again", () => void sendMark(paperId, markId))] : [];
+  const retry = mark.can_retry ? [button("Try again", () => void askToExplain(paperId, markId))] : [];
   showFloat("receipt", "is-receipt is-failed", [...receipt("failed", mark.status), ...retry], anchor, "");
   retry[0]?.focus({ preventScroll: true });
 }
@@ -1263,7 +1272,7 @@ function showMarkDetail(paperId: string, markId: number, byKeyboard: boolean): v
   if (mark.status) parts.push(el("span", `float-status ${mark.status_tone}`, mark.status));
   const row = el("span", "float-row");
   row.append(button(mark.comment ? "Edit comment" : "Add comment", () => showCommentField(paperId, markId)));
-  if (mark.can_retry) row.append(button("Try again", () => void sendMark(paperId, markId)));
+  if (mark.can_retry) row.append(button("Try again", () => void askToExplain(paperId, markId)));
   row.append(button(mark.remove_label, () => void removeMark(paperId, markId)));
   parts.push(row);
   showFloat("detail", "is-mark-detail", parts, { paperId, markId }, label);
@@ -1472,8 +1481,8 @@ function draw(): void {
 }
 
 /**
- * Draw what Peter just did to the papers `paperIds`: an action, a note save, a revision choice or
- * a desk choice. `view` is the desk as the server has it now: those papers are drawn as it has
+ * Draw what Peter just did to the papers `paperIds`: an action, a note save, a revision choice,
+ * a desk choice or a mark. `view` is the desk as the server has it now: those papers are drawn as it has
  * them, and whatever else it has differently stays held.
  */
 function drawWhatPeterDid(view: DeskView, paperIds: string[]): void {

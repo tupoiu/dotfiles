@@ -24,9 +24,10 @@ _VOID_ELEMENTS = frozenset(
 )
 # The browser drops one newline straight after the start tag of these.
 _DROPS_FIRST_NEWLINE = frozenset({"pre", "listing", "textarea"})
-# Elements whose own text is only the space between their children. A mark of that space would be
-# out of place there (in a table, the browser moves it out), and there'd be nothing to see.
-_HOLDS_ONLY_ELEMENTS = frozenset(
+# Elements whose own text is only the space between their children ("": the part's top level). A
+# mark of that space would be out of place there (in a table, the browser moves it out), and
+# there'd be nothing to see.
+_ELEMENTS_WITH_ONLY_SPACE_AS_TEXT = frozenset(
     {"", "table", "thead", "tbody", "tfoot", "tr", "colgroup", "ul", "ol", "dl", "details", "figure", "blockquote"}
 )
 
@@ -72,7 +73,8 @@ def with_marks(part_html: str, spans: Sequence[Span]) -> str:
 
     A span that crosses the start or end of an element is drawn as several `<mark>`s, one in each
     element, so the HTML stays well nested. Each has the span's class and `data-mark-id`. Text
-    inside an `<svg>` isn't marked, and nor is the space between the children of a list or a table.
+    inside an `<svg>` isn't marked, and nor is space alone between the children of a list, a table or
+    the like, or across a line end.
     Spans mustn't overlap.
     """
     if not spans:
@@ -159,7 +161,7 @@ def _pieces(part_html: str) -> Iterator[tuple[str, str, tuple[str, ...]]]:
                 open_elements.append(token.name)
             drop_newline = not token.closing and token.name in _DROPS_FIRST_NEWLINE
             continue
-        inside = tuple(open_elements)
+        enclosing = tuple(open_elements)
         i = 0
         while i < len(token):
             entity = _ENTITY.match(token, i) if token[i] == "&" else None
@@ -167,7 +169,7 @@ def _pieces(part_html: str) -> Iterator[tuple[str, str, tuple[str, ...]]]:
             chars = html.unescape(raw) if entity else raw
             if drop_newline and i == 0 and chars == "\n":
                 chars = ""
-            yield raw, chars, inside
+            yield raw, chars, enclosing
             i += len(raw)
         drop_newline = False
 
@@ -180,23 +182,23 @@ def _runs(part_html: str, ordered: Sequence[Span]) -> Iterator[tuple[str, str, S
     raw_run: list[str] = []
     text_run: list[str] = []
     run_span: Span | None = None
-    run_inside: tuple[str, ...] = ()
+    run_enclosing: tuple[str, ...] = ()
 
     def finished() -> tuple[str, str, Span | None]:
         text = "".join(text_run)
         span = run_span
-        if span is not None and not _markable(text, run_inside):
+        if span is not None and not _markable(text, run_enclosing):
             span = None
         return "".join(raw_run), text, span
 
-    for raw, chars, inside in _pieces(part_html):
+    for raw, chars, enclosing in _pieces(part_html):
         while span_index < len(ordered) and ordered[span_index].end <= position:
             span_index += 1
         span: Span | None = None
         if chars and span_index < len(ordered) and ordered[span_index].start <= position:
             span = ordered[span_index]
         # A tag ends the run, and so does a change of span.
-        if raw_run and (not chars or span is not run_span or inside != run_inside):
+        if raw_run and (not chars or span is not run_span or enclosing != run_enclosing):
             yield finished()
             raw_run, text_run = [], []
         if not chars:
@@ -204,16 +206,16 @@ def _runs(part_html: str, ordered: Sequence[Span]) -> Iterator[tuple[str, str, S
             continue
         raw_run.append(raw)
         text_run.append(chars)
-        run_span, run_inside = span, inside
+        run_span, run_enclosing = span, enclosing
         position += len(chars)
     if raw_run:
         yield finished()
 
 
-def _markable(text: str, inside: tuple[str, ...]) -> bool:
-    if "svg" in inside:
+def _markable(text: str, enclosing: tuple[str, ...]) -> bool:
+    if "svg" in enclosing:
         return False
     if text.strip():
         return True
     # Only space: between the children of a list, a table or the like, or between two lines.
-    return (inside[-1] if inside else "") not in _HOLDS_ONLY_ELEMENTS and "\n" not in text
+    return (enclosing[-1] if enclosing else "") not in _ELEMENTS_WITH_ONLY_SPACE_AS_TEXT and "\n" not in text
