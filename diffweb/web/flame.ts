@@ -14,6 +14,7 @@ export interface MapFile {
   removed: number;
   kind: Kind;
   project: string;  // its folder, "" for the repo root
+  test?: number;    // of a file of code: its lines that are the Rust tests inside it
 }
 
 export interface Split { code: number; test: number; docs: number }
@@ -39,7 +40,11 @@ const linesOf = (f: MapFile) => f.added + f.removed;
 
 export function split(files: MapFile[]): Split {
   const t: Split = { code: 0, test: 0, docs: 0 };
-  for (const f of files) t[f.kind] += linesOf(f);
+  for (const f of files) {
+    const inside = f.kind === "code" ? Math.min(f.test ?? 0, linesOf(f)) : 0;
+    t[f.kind] += linesOf(f) - inside;
+    t.test += inside;
+  }
   return t;
 }
 
@@ -127,6 +132,10 @@ export function diffstat(files: MapFile[]): string {
 // a project: its path, file count, diffstat and code/tests/docs split.
 export function tipFor(node: MapNode, label = node.path): string {
   const only = node.files.length === 1 && node.kids.size === 0 ? node.files[0]! : null;
+  if (only && only.test) {
+    const t = split([only]);
+    return `${label}\n${diffstat([only])} \u00b7 code ${fmt(t.code)} \u00b7 tests ${fmt(t.test)}`;
+  }
   if (only) return `${label}\n${diffstat([only])} \u00b7 ${KIND_NAME[only.kind]}`;
   const t = split(node.files);
   return `${label}/\n${plural(node.files.length, "file")} \u00b7 ${diffstat(node.files)}\n` +

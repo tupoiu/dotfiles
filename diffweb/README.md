@@ -87,7 +87,7 @@ noise:
 tests:                     # what "hide tests" leaves out; git glob pathspecs
   paths: ["**/test_*.py", "**/*_test.*", "**/*.test.*", "**/*.spec.*",
           "**/conftest.py", "**/tests/**", "**/test/**", "**/__tests__/**",
-          "**/testdata/**"]
+          "**/testdata/**", "**/tests.rs"]
 emphasis:                  # files drawn with a coloured rail; the first matching rule wins
   - {label: proto, paths: ["*.proto"], color: purple, header: filled}
   - {label: dependencies, paths: [pyproject.toml, Cargo.toml], color: orange}

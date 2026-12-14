@@ -899,6 +899,17 @@ def test_commit_stats_agree_with_the_diff_on_a_copy(world: dict[str, Path]) -> N
     assert gitio.commit_stats(str(repo), start, "HEAD")[head] == diff == (1, 1)
 
 
+def test_a_rust_tests_rs_file_is_a_test_file_by_default(world: dict[str, Path]) -> None:
+    """`#[cfg(test)] mod tests;` keeps a module's tests in `tests.rs`."""
+    repo = world["repo"]
+    (repo / "src").mkdir()
+    (repo / "src" / "tests.rs").write_text("fn t() {}\n")
+    (repo / "src" / "lib.rs").write_text("fn f() {}\n")
+    git(repo, "add", "-A")
+    spec = gitio.test_pathspecs(DiffwebConfig().tests.paths, exclude=False)
+    assert [r["path"] for r in gitio.numstat(str(repo), "HEAD", INDEX, spec)] == ["src/tests.rs"]
+
+
 def test_commit_test_stats_count_test_files_and_rust_tests_in_a_file(world: dict[str, Path]) -> None:
     repo = world["repo"]
     start = git(repo, "rev-parse", "HEAD").strip()

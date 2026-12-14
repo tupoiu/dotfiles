@@ -163,6 +163,20 @@ def test_diff_carries_the_whole_map_and_a_scope_narrows_the_rest(client: TestCli
     assert "projects/api/tests/test_app.py" not in {m["path"] for m in hidden["map"]}
 
 
+def test_the_map_counts_the_rust_tests_inside_a_file_as_tests(client: TestClient, repo: Path) -> None:
+    """A file of code with a `mod tests` region: shown, those lines are its
+    `test`; hidden, they're off its lines. Scoped or not, the map agrees."""
+    write(repo, {"projects/api/src/lib.rs": "fn f() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "add lib.rs")
+    lib = "projects/api/src/lib.rs"
+    for scope in ("", "projects/web"):
+        shown = {m["path"]: m for m in diff(client, scope=scope)["map"]}[lib]
+        assert (shown["added"], shown["kind"], shown["test"]) == (6, "code", 4), scope
+        hidden = {m["path"]: m for m in diff(client, scope=scope, tests="false")["map"]}[lib]
+        assert (hidden["added"], "test" in hidden) == (2, False), scope
+
+
 @pytest.mark.parametrize("bad", ["../etc", "-x", ":(glob)*", "a//b"])
 def test_a_suspicious_scope_is_refused(client: TestClient, bad: str) -> None:
     r = client.get(f"/api/w/{client.wt}/diff", params={"base": "master", "scope": bad})  # type: ignore[attr-defined]

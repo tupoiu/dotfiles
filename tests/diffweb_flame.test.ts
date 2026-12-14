@@ -79,6 +79,14 @@ test("tooltips: a file's path, diffstat and kind; a folder's count, diffstat and
   expect(diffstat(FILES)).toBe("+1,000 −0");
 });
 
+test("a file's Rust tests inside it count as tests, in its tooltip and its folder's split", () => {
+  const lib = { ...f("api/src/lib.rs", 100, "api"), test: 40 };
+  const api = buildProjects([lib, f("api/src/app.py", 10, "api")])[0]!.root;
+  const src = api.kids.get("src")!;
+  expect(tipFor(src.kids.get("lib.rs")!)).toBe("api/src/lib.rs\n+100 −0 · code 60 · tests 40");
+  expect(tipFor(src)).toBe("api/src/\n2 files · +110 −0\ncode 70 · tests 40 · docs 0");
+});
+
 test("boxes are exactly proportional to their lines", () => {
   const html = mapHtml([f("infra/a.py", 75000, "infra"), f("web/b.ts", 30, "web")], 1, "", "r");
   expect(html).toContain('class="pbox" style="flex: 75000 1 0; min-width: 6px"');

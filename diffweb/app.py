@@ -371,9 +371,11 @@ def in_scope(path: str, scope: str) -> bool:
 
 
 def _map_rows(
-    wt: Worktree, end: str, rows: list[dict[str, object]], tests: set[str]
+    wt: Worktree, end: str, rows: list[dict[str, object]], tests: set[str], in_file: dict[str, int] | None = None
 ) -> list[dict[str, object]]:
-    """The flame map's data: each file's lines, kind and project."""
+    """The flame map's data: each file's lines, kind and project, and for a
+    file of code, how many of its lines are the Rust tests inside it."""
+    in_file = in_file or {}
     paths = [gitio.rename_target(str(r["path"])) for r in rows]
     owner = projects.project_of(wt.path, end, paths)
     return [
@@ -383,9 +385,21 @@ def _map_rows(
             "removed": r["removed"] or 0,
             "kind": projects.kind_of(p, tests),
             "project": owner[p],
+            **({"test": in_file[p]} if in_file.get(p) else {}),
         }
         for p, r in zip(paths, rows)
     ]
+
+
+def _map_rust_tests(
+    wt: Worktree, s: str, e: str, unscoped: list[str], hidden: bool
+) -> dict[str, rust_tests.Hidden]:
+    """The Rust tests inside each `.rs` file of the whole range, for the map of
+    a scoped page: the scoped diff only covers the scope. Only `.rs` files are
+    diffed, as only they can hold them."""
+    diff = gitio.diff_text(wt.path, s, e, spec=[*unscoped, ":(glob)**/*.rs"])
+    _, found = hide_rust_tests(wt.path, s, e, diff)
+    return {p: i for p, i in found.items() if i.added or i.removed or (hidden and i.whole_file)}
 
 
 @app.get("/api/w/{wt_id}/diff")
@@ -525,7 +539,27 @@ def api_diff(
 
     with timer.stage("map"):
         test_set = {gitio.rename_target(str(r["path"])) for r in all_test_rows or []}
-        map_rows = range_numstat(unscoped) if scope else stats
+        # Each file of code's Rust tests: with tests hidden, taken off its
+        # lines (as the files' stats are); shown, counted as tests in the map.
+        map_tests: dict[str, int] = {}
+        if not scope:
+            map_rows = stats  # already without hidden tests
+            map_tests = {p: i.added + i.removed for p, i in in_file.items()} if not patterns else {}
+        else:
+            map_rows = range_numstat(unscoped)
+            if test_rows is not None and renderer == "line" and not remerge:
+                found = _map_rust_tests(wt, s, e, unscoped, hidden=bool(patterns))
+                found = {p: i for p, i in found.items() if p not in test_set}
+                if patterns:
+                    map_rows = [
+                        {**row, "added": int(row["added"] or 0) - i.added, "removed": int(row["removed"] or 0) - i.removed}
+                        if (i := found.get(gitio.rename_target(str(row["path"])))) and row["added"] is not None
+                        else row
+                        for row in map_rows
+                        if not (found.get(gitio.rename_target(str(row["path"]))) or rust_tests.Hidden()).whole_file
+                    ]
+                else:
+                    map_tests = {p: i.added + i.removed for p, i in found.items()}
 
     payload = {
         "renderer": renderer,
@@ -533,7 +567,7 @@ def api_diff(
         "end": e,
         "base": base,
         "scope": scope,
-        "map": _map_rows(wt, e, map_rows, test_set),
+        "map": _map_rows(wt, e, map_rows, test_set, map_tests),
         "merge": merge,
         "remerge": remerge,
         "files": stats,

@@ -83,6 +83,8 @@ class Tests(BaseModel):
             "**/test/**",
             "**/__tests__/**",
             "**/testdata/**",
+            # A Rust test module in a file of its own (`#[cfg(test)] mod tests;`).
+            "**/tests.rs",
         ]
     )
 
