@@ -37,7 +37,8 @@ ME = "me-login"
 
 def _pr(n: int, repo: str = "acme/widgets", branch: str = "feature", draft: bool = False,
         state: str = "OPEN", ready: str | None = None, updated: str = "2026-10-05T10:00:00Z",
-        author: str = ME, reviews: list[tuple[str, str, str]] = ()) -> dict:
+        author: str = ME, reviews: list[tuple[str, str, str]] = (),
+        requests: list[tuple[str, str, str]] = ()) -> dict:
     return {
         "id": f"PR_{n}",
         "number": n,
@@ -55,6 +56,8 @@ def _pr(n: int, repo: str = "acme/widgets", branch: str = "feature", draft: bool
         "ready": {"nodes": [{"createdAt": ready}] if ready else []},
         "latestReviews": {"nodes": [{"author": {"login": who}, "state": state_, "submittedAt": at}
                                     for who, state_, at in reviews]},
+        "requests": {"nodes": [{"createdAt": at, "requestedReviewer": {"__typename": kind, "login": who}}
+                               for kind, who, at in requests]},
     }
 
 
@@ -66,7 +69,11 @@ OVERVIEW = {
         ]},
         "closed": {"issueCount": 1, "nodes": [_pr(4, state="MERGED")]},
         "review": {"issueCount": 2, "nodes": [
-            _pr(5, author="alice", ready="2026-10-03T09:00:00Z"),
+            # Requested, re-requested, and a team request with my name after both.
+            _pr(5, author="alice", ready="2026-10-03T09:00:00Z", requests=[
+                ("User", ME, "2026-10-03T09:00:00Z"), ("User", "carol", "2026-10-05T09:00:00Z"),
+                ("User", ME, "2026-10-04T09:00:00Z"), ("Team", ME, "2026-10-06T09:00:00Z"),
+            ]),
             _pr(6, author="bob", draft=True),
         ]},
         # The search cutoff in the tests is 2026-10-02.
@@ -86,6 +93,7 @@ DETAILS = {
         "nodes": [
             {
                 "id": "PR_1",
+                "bodyHTML": "<p>Fixes <code>x</code></p>",
                 "reviewDecision": "CHANGES_REQUESTED",
                 "author": {"login": ME},
                 # erin approved, then commented: the approval is what counts.
@@ -273,6 +281,10 @@ def test_overview_parses_the_three_sections(fake_gh: Path, tmp_path: Path) -> No
     # Ready for review when it left draft; a never-draft PR was ready when opened.
     assert review[0]["ready_at"] == github.timestamp("2026-10-03T09:00:00Z")
     assert review[1]["ready_at"] == review[1]["created_at"]
+    # The latest direct request of me: not carol's, and not a team's.
+    assert review[0]["review_requested_at"] == github.timestamp("2026-10-04T09:00:00Z")
+    assert review[1]["review_requested_at"] is None
+    assert mine["prs"][0]["review_requested_at"] is None
     sent = json.loads(calls(tmp_path, "overview")[0].split(" ", 1)[1])
     assert sent["limit"] == 50 and "repo:acme/widgets" in sent["mine"]
 
@@ -293,6 +305,8 @@ def test_reviewed_keeps_my_reviews_since_the_cutoff(fake_gh: Path) -> None:
 def test_details_parse_reviewers_and_activity(fake_gh: Path) -> None:
     found = github.details(["PR_1", "PR_2"], ME, str(fake_gh), 10)
     one = found["PR_1"]
+    assert one["body_html"] == "<p>Fixes <code>x</code></p>"
+    assert found["PR_2"]["body_html"] == ""
     assert one["decision"] == "CHANGES_REQUESTED"
     assert one["pending"] == [{"kind": "user", "name": "carol"}, {"kind": "team", "name": "acme/core"}]
     assert one["reviewed"] == [

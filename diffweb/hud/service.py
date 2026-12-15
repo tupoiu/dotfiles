@@ -102,7 +102,7 @@ def _overview_scope(config: DiffwebConfig, today: date) -> tuple[str, date]:
     cutoff = github.workday_cutoff(today, hud.closed_workdays)
     # The last part is the payload's shape: bump it when the sections change, so
     # an overview stored by an older version is not read as this one.
-    return _scope(sorted(hud.repos), cutoff.isoformat(), hud.limit, "reviewed"), cutoff
+    return _scope(sorted(hud.repos), cutoff.isoformat(), hud.limit, "requested-at"), cutoff
 
 
 _GITHUB_REMOTE = re.compile(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$")
@@ -183,7 +183,7 @@ def details(state: State, config: DiffwebConfig, mode: Mode = "cached", today: d
         state,
         "hud:details",
         # The last part is the payload's shape, as in `_overview_scope`.
-        _scope(ids, viewer, "reviewed"),
+        _scope(ids, viewer, "body-html"),
         mode,
         lambda: github.details(ids, viewer, config.tools.gh_path, config.hud.timeout_seconds),
     )

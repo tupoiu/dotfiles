@@ -382,6 +382,32 @@ then polls every two minutes while the tab is visible. The refresh glyph asks
 GitHub straight away. A failed refresh keeps the old rows and says how old they
 are. The code is in `hud/`, apart from the diff viewer.
 
+### From Claude: the HUD's JSON, for other programs
+
+desk reads its pull requests from these instead of asking GitHub itself, so
+both share the HUD's cache. Each takes `?mode=cached|fresh|force` (as above)
+and answers `{data, checked_at, stale, error}`. All times are unix seconds.
+
+- `GET /api/hud`: `data` is `{viewer, cutoff, sections: {mine, closed, review,
+  reviewed}}`, each section `{total, prs}`. A PR is `{id, number, title, url,
+  repo, branch, author, status, created_at, updated_at, closed_at, ready_at,
+  review_requested_at, worktree}`, plus `my_review` in *reviewed*.
+  `review_requested_at` is when my review was last requested directly (a
+  re-request moves it on). It's null outside *review*, and when only a team
+  was asked.
+- `GET /api/hud/details`: `data` is `{pr id: {body_html, decision, pending,
+  reviewed, last_activity, needs_reply}}` for every PR in the stored overview.
+  `body_html` is GitHub's own rendering of the description, *not sanitised*:
+  clean it before putting it in a page. It's here, not in the overview, to
+  keep the first paint small.
+- `GET /api/hud/checks`: `data` is `{pr id: {ci, ready_to_merge}}`, for my
+  open PRs that aren't drafts.
+
+The details and checks answer for the stored overview, so ask for `/api/hud`
+first. None of these count as looking at a PR: only the PR page does that.
+A change to what a payload holds also changes the key it's stored under, so a
+payload stored by an older diffweb is never read as a newer one.
+
 ### From Claude: tests tab
 
 The *Tests* tab (key `3`) lists each test the range adds, changes or removes,

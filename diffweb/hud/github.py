@@ -36,6 +36,14 @@ fragment pr on PullRequest {
   }
 }
 
+# Only the "review" search asks for this: when my review was last requested,
+# so a re-request starts the wait again.
+fragment requested on PullRequest {
+  requests: timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } } } }
+  }
+}
+
 fragment reviews on PullRequest {
   latestReviews(first: 50) { nodes { author { login } state submittedAt } }
 }
@@ -47,7 +55,7 @@ query($mine: String!, $closed: String!, $review: String!, $reviewed: String!, $l
   viewer { login }
   mine: search(query: $mine, type: ISSUE, first: $limit) { issueCount nodes { ...pr } }
   closed: search(query: $closed, type: ISSUE, first: $limit) { issueCount nodes { ...pr } }
-  review: search(query: $review, type: ISSUE, first: $limit) { issueCount nodes { ...pr } }
+  review: search(query: $review, type: ISSUE, first: $limit) { issueCount nodes { ...pr ...requested } }
   reviewed: search(query: $reviewed, type: ISSUE, first: $limit) { issueCount nodes { ...pr ...reviews } }
 }
 """
@@ -59,6 +67,7 @@ query($ids: [ID!]!) {
   nodes(ids: $ids) {
     ... on PullRequest {
       id
+      bodyHTML
       reviewDecision
       author { login }
       opinions: latestOpinionatedReviews(first: 50) { nodes { state author { __typename login } } }
@@ -174,7 +183,19 @@ def timestamp(value: str | None) -> float | None:
         return None
 
 
-def _pr(node: dict[str, Any]) -> dict[str, Any]:
+def review_requested_at(node: dict[str, Any], viewer: str | None) -> float | None:
+    """When my review was last requested directly (as a user, not a team), or None."""
+    times = [
+        timestamp(n.get("createdAt"))
+        for n in (node.get("requests") or {}).get("nodes") or []
+        if n and viewer and (n.get("requestedReviewer") or {}).get("__typename") == "User"
+        and n["requestedReviewer"].get("login") == viewer
+    ]
+    times = [t for t in times if t is not None]
+    return max(times) if times else None
+
+
+def _pr(node: dict[str, Any], viewer: str | None = None) -> dict[str, Any]:
     ready = [n for n in (node.get("ready") or {}).get("nodes") or [] if n]
     created = timestamp(node.get("createdAt"))
     state = node["state"]
@@ -194,13 +215,15 @@ def _pr(node: dict[str, Any]) -> dict[str, Any]:
         "closed_at": timestamp(node.get("mergedAt") or node.get("closedAt")),
         # A PR that was never a draft was ready the moment it was opened.
         "ready_at": timestamp(ready[-1].get("createdAt")) if ready else created,
+        # Only asked for in the "review" section; None everywhere else.
+        "review_requested_at": review_requested_at(node, viewer),
     }
 
 
-def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
+def _section(data: dict[str, Any], name: str, viewer: str | None = None) -> dict[str, Any]:
     found = data.get(name) or {}
     # Search nodes that are not PRs (or that we cannot see) come back as {}.
-    prs = [_pr(n) for n in found.get("nodes") or [] if n and n.get("id")]
+    prs = [_pr(n, viewer) for n in found.get("nodes") or [] if n and n.get("id")]
     return {"total": found.get("issueCount", len(prs)), "prs": prs}
 
 
@@ -233,7 +256,7 @@ def overview(
     queries = search_strings(repos, cutoff)
     data = run_graphql(OVERVIEW_QUERY, {**queries, "limit": limit}, gh_path, timeout)
     viewer = (data.get("viewer") or {}).get("login")
-    sections = {name: _section(data, name) for name in ("mine", "closed", "review")}
+    sections = {name: _section(data, name, viewer) for name in ("mine", "closed", "review")}
     waiting = {pr["id"] for pr in sections["review"]["prs"]}
     sections["reviewed"] = _reviewed(data, viewer, cutoff, waiting)
     return {"viewer": viewer, "cutoff": cutoff.isoformat(), "sections": sections}
@@ -314,6 +337,9 @@ def _detail(node: dict[str, Any], viewer: str | None) -> dict[str, Any]:
     dated = [i for i in items if i["at"] is not None]
     last = max(dated, key=lambda i: i["at"]) if dated else None
     return {
+        # GitHub's own rendering of the description, unsanitised: a reader
+        # that puts it in a page must clean it first.
+        "body_html": node.get("bodyHTML") or "",
         "decision": node.get("reviewDecision"),
         "pending": pending,
         "reviewed": reviewed_by(node),
