@@ -61,8 +61,10 @@ DIFFWEB_URL = "http://diffweb.test"
 class FakePrSource:
     def __init__(self) -> None:
         self.prs: list[PullRequest] = []
+        self.forced: list[bool] = []  # of each fetch: whether it had to ask GitHub now
 
-    def fetch(self) -> list[PullRequest]:
+    def fetch(self, force: bool = False) -> list[PullRequest]:
+        self.forced.append(force)
         return self.prs
 
 
@@ -863,9 +865,10 @@ def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_t
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(url)
     row = review_row(page, 418)
-    expect(row.locator(".reviewer-group-label")).to_have_text(["by", "reviewed", "waiting on"])
+    expect(row.locator(".reviewer-group-label")).to_have_text(["reviewed", "waiting on"])
+    expect(row.locator(".review-under-title .review-author")).to_have_text("by @jon")
     reviewers = row.locator(".review-reviewers .reviewer")
-    expect(reviewers).to_have_text(["@jon", "✓@amy", "✗@bob-the-reviewer", "acme/waveform-science", "you"])
+    expect(reviewers).to_have_text(["✓@amy", "✗@bob-the-reviewer", "acme/waveform-science", "you"])
     expect(row.locator(".reviewer.approved")).to_have_attribute("title", "amy approved")
     expect(row.locator(".reviewer.team")).to_have_text("acme/waveform-science")
 
@@ -877,7 +880,7 @@ def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_t
         })"""
     )
     assert [box["text"] for box in boxes] == [
-        "by", "@jon", "reviewed", "✓@amy", "✗@bob-the-reviewer", "waiting on", "acme/waveform-science", "you",
+        "reviewed", "✓@amy", "✗@bob-the-reviewer", "waiting on", "acme/waveform-science", "you",
     ]
     for above, below in zip(boxes, boxes[1:]):
         assert below["top"] >= above["bottom"], (above, below)
@@ -911,6 +914,25 @@ def test_an_urgent_review_request_is_a_tablet_in_needs_me_and_a_row_and_muting_i
     expect(page.locator(".review-row[data-review-row]")).to_have_count(2)
     expect(page).to_have_title("Desk")
     expect_up_to_date(page)
+
+
+def test_the_refresh_button_asks_github_now_and_draws_the_rows_it_answers(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    page.goto(url)
+    expect(review_row(page, 418)).to_be_visible()
+
+    # A pull request desk hasn't fetched yet: the button fetches it, and its row isn't held for the update button.
+    pr_source.prs = [review_request(), my_pr(430, "Keep the upload's progress across a retry")]
+    refresh = page.get_by_role("button", name="Ask GitHub again")
+    refresh.focus()
+    page.keyboard.press("Enter")
+    expect(review_row(page, 430)).to_be_visible()
+    assert pr_source.forced == [False, True]
+    expect(refresh).to_be_focused()
+    expect(refresh).not_to_have_class(re.compile("is-spinning"))
 
 
 def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(

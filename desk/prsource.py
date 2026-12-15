@@ -63,11 +63,14 @@ class DiffwebPrSource:
         self._diffweb_url = diffweb_url.rstrip("/")
         self._fetch_json = fetch_json
 
-    def fetch(self) -> list[PullRequest]:
+    def fetch(self, force: bool = False) -> list[PullRequest]:
+        # "fresh": diffweb asks GitHub again only if what it has is more than two minutes old.
+        # "force": it asks GitHub now, as the HUD's refresh button does.
+        mode = "force" if force else "fresh"
         # The overview first: details and checks answer for the overview diffweb has stored.
-        hud = self._overview()
-        details = self._kept_data("/api/hud/details")
-        checks = self._kept_data("/api/hud/checks")
+        hud = self._overview(mode)
+        details = self._kept_data("/api/hud/details", mode)
+        checks = self._kept_data("/api/hud/checks", mode)
         viewer = hud.get("viewer")
         sections = hud.get("sections") or {}
         return [
@@ -77,25 +80,24 @@ class DiffwebPrSource:
             if pr.get("status") in ("open", "draft")
         ]
 
-    def _overview(self) -> dict[str, Any]:
+    def _overview(self, mode: str) -> dict[str, Any]:
         """Which pull requests there are. When diffweb couldn't refresh them, desk keeps the ones it
         had, and shows why."""
-        answer = self._answer("/api/hud")
+        answer = self._answer("/api/hud", mode)
         if answer.get("error"):
             raise PrSourceError(f"diffweb couldn't refresh /api/hud: {answer['error']}")
         if answer.get("data") is None:
             raise PrSourceError("diffweb has no pull requests yet")
         return answer["data"]
 
-    def _kept_data(self, path: str) -> dict[str, Any]:
+    def _kept_data(self, path: str, mode: str) -> dict[str, Any]:
         """The details or the checks, by PR id. When diffweb couldn't refresh them, it answers with
         what it had, and desk takes that: a failure here shouldn't hold back new pull requests.
         Nothing, if it never had any."""
-        return self._answer(path).get("data") or {}
+        return self._answer(path, mode).get("data") or {}
 
-    def _answer(self, path: str) -> dict[str, Any]:
-        # "fresh": diffweb asks GitHub again only if what it has is more than two minutes old.
-        return self._fetch_json(f"{self._diffweb_url}{path}?mode=fresh")
+    def _answer(self, path: str, mode: str) -> dict[str, Any]:
+        return self._fetch_json(f"{self._diffweb_url}{path}?mode={mode}")
 
 
 def _pull_request(

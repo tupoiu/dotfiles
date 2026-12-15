@@ -384,6 +384,7 @@ class PrRowView:
     url: str  # on GitHub
     is_draft: bool
     title: str
+    author_label: str  # who a review request is by: "@jon". "" on my own
     diffweb_url: str | None  # diffweb's page for it. None: desk has no diffweb to link to
     ci: CiView | None  # None: no CI, or diffweb didn't check it
     activity_label: str  # the last activity, by anyone: "claude commented". "": nothing has happened on it
@@ -1283,6 +1284,7 @@ def _pr_row(
         url=pr.url,
         is_draft=pr.draft,
         title=pr.title,
+        author_label="" if pr.mine else f"@{pr.author}",
         diffweb_url=_diffweb_pr_url(diffweb_url, pr) if diffweb_url else None,
         ci=_CI_VIEWS.get(pr.ci or ""),
         activity_label=_activity_label(pr.last_activity, pr) if pr.last_activity else "",
@@ -1305,11 +1307,9 @@ def _pr_row(
 
 
 def _reviewer_groups(pr: PullRequest) -> tuple[ReviewerGroupView, ...]:
-    """The reviewers column of a row: the author of a review request, who reviewed and how, and
-    who it's still waiting on. A group with nobody in it is left out."""
+    """The reviewers column of a row: who reviewed and how, and who it's still waiting on. A
+    group with nobody in it is left out."""
     groups: list[ReviewerGroupView] = []
-    if not pr.mine:
-        groups.append(ReviewerGroupView("by", (ReviewerView(f"@{pr.author}", "", "", "Author"),)))
     reviewed: list[ReviewerView] = []
     for review in pr.reviews:
         mark, tone, verb = _REVIEW_MARKS.get(review.state, ("?", "", review.state.lower()))

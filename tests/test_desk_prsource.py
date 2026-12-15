@@ -104,6 +104,17 @@ def answers() -> dict[str, Any]:
     }
 
 
+def test_a_forced_fetch_has_diffweb_ask_github_now() -> None:
+    by_url = {url.replace("mode=fresh", "mode=force"): answer for url, answer in answers().items()}
+    asked: list[str] = []
+    assert len(source(by_url, asked).fetch(force=True)) == 3
+    assert asked == [
+        f"{DIFFWEB}/api/hud?mode=force",
+        f"{DIFFWEB}/api/hud/details?mode=force",
+        f"{DIFFWEB}/api/hud/checks?mode=force",
+    ]
+
+
 def source(by_url: dict[str, Any], asked: list[str] | None = None) -> DiffwebPrSource:
     def fetch(url: str) -> Any:
         if asked is not None:

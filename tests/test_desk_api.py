@@ -7,6 +7,7 @@ and time, so nothing here touches the network, types into a pane or waits.
 from __future__ import annotations
 
 import base64
+import json
 import re
 import sqlite3
 import subprocess
@@ -64,9 +65,11 @@ class Clock:
 class FakePrSource:
     def __init__(self) -> None:
         self.prs: list[PullRequest] = []
+        self.forced: list[bool] = []  # of each fetch: whether it had to ask GitHub now
         self.error: str | None = None
 
-    def fetch(self) -> list[PullRequest]:
+    def fetch(self, force: bool = False) -> list[PullRequest]:
+        self.forced.append(force)
         if self.error:
             raise PrSourceError(self.error)
         return self.prs
@@ -317,6 +320,24 @@ def test_a_review_request_becomes_a_paper_when_it_has_been_ignored_long_enough_a
     assert [paper["id"] for paper in muted["muted"]] == [pr_id]
     assert fx.papers() == {}
     assert fx.review_rows()[pr_id] == row
+
+
+def test_the_refresh_button_asks_github_now_and_answers_with_the_desk(fx: Fixture) -> None:
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR)]
+    fx.desk.refresh_prs()  # as the background refresh does
+    fx.source.prs = [fx.pr(418, ready_ago=3 * HOUR), fx.pr(430, ready_ago=HOUR, mine=True)]
+    answer = fx.client.post("/api/reviews/refresh")
+    assert answer.status_code == 200
+    assert fx.source.forced == [False, True]
+    rows = [row["number_label"] for group in answer.json()["reviews"]["groups"] for row in group["rows"]]
+    assert rows == ["#418", "#430"]
+
+    # When GitHub can't be asked, the rows stay and the desk says why.
+    fx.source.error = "diffweb didn't answer"
+    failed = fx.client.post("/api/reviews/refresh")
+    assert failed.status_code == 200
+    assert fx.review_rows().keys() == {"pr:acme/widgets#418", "pr:acme/widgets#430"}
+    assert "diffweb didn't answer" in json.dumps(failed.json())
 
 
 def test_put_away_until_the_agent_says_something_new(fx: Fixture) -> None:
@@ -1099,9 +1120,7 @@ def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: F
     row = fx.review_rows()["pr:acme/widgets#412"]
     assert row["activity_label"] == "amy commented"
     assert row["volatile"] == {"activity_age": "2h", "wait_label": "ignored 5d"}
-    assert row["reviewer_groups"] == [
-        {"label": "by", "reviewers": [{"label": "@jon", "mark": "", "tone": "", "tooltip": "Author"}]}
-    ]
+    assert (row["author_label"], row["reviewer_groups"]) == ("@jon", [])
     # The pull requests are stored with what the entries are built from, so a desk that's started
     # again has them before its first fetch.
     assert Store(fx.db_path).pr_snapshot().prs == tuple(fx.source.prs)

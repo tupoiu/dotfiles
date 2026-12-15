@@ -291,6 +291,12 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         desk.remove_mark(body.mark_id)
         return asdict(desk.view())
 
+    @app.post("/api/reviews/refresh")
+    def api_reviews_refresh() -> Any:
+        # Not async, so it runs off the event loop: GitHub can take seconds to answer.
+        desk.refresh_prs(force=True)
+        return asdict(desk.view())
+
     @app.post("/api/undo")
     def api_undo() -> Any:
         desk.undo()

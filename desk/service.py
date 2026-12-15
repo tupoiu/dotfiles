@@ -79,8 +79,10 @@ class UploadedFile:
 
 
 class PrSource(Protocol):
-    def fetch(self) -> list[PullRequest]:
-        """The pull requests that wait for my review, and my own. Raises PrSourceError."""
+    def fetch(self, force: bool = False) -> list[PullRequest]:
+        """The pull requests that wait for my review, and my own. Raises PrSourceError.
+
+        `force`: ask GitHub now, whatever the source has stored."""
         ...
 
 
@@ -320,10 +322,12 @@ class Desk:
 
     # --- pull requests --------------------------------------------------------
 
-    def refresh_prs(self) -> None:
-        """Fetch the pull requests. On failure the last ones stay, with the error noted."""
+    def refresh_prs(self, force: bool = False) -> None:
+        """Fetch the pull requests. On failure the last ones stay, with the error noted.
+
+        `force`: Peter asked, so GitHub is asked now."""
         try:
-            prs = self._pr_source.fetch()
+            prs = self._pr_source.fetch(force=force)
         except PrSourceError as exc:
             self.note_pr_failure(str(exc))
             return

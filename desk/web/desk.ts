@@ -120,6 +120,7 @@ type PrRow = {
   url: string;
   is_draft: boolean;
   title: string;
+  author_label: string;
   diffweb_url: string | null;
   ci: Ci | null;
   next_step_label: string;
@@ -1000,6 +1001,11 @@ function reviewRow(row: PrRow): HTMLElement {
   );
   const under = el("div", "review-under-title");
   under.append(el("span", "review-repo", row.repo));
+  if (row.author_label) {
+    const author = el("span", "review-author", `by ${row.author_label}`);
+    author.title = "Author";
+    under.append(author);
+  }
   if (row.decision_label) under.append(el("span", `review-decision ${row.decision_tone}`.trim(), row.decision_label));
   if (row.worktree_name) {
     const tooltip = `Open the diff of ${row.worktree_name}, the local worktree on this branch`;
@@ -1040,10 +1046,47 @@ function updateRowTimeText(node: HTMLElement, row: PrRow): void {
   }
 }
 
+const REFRESH_ICON =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>';
+
+/** The button in the corner of the reviews module, as on diffweb's HUD: it asks GitHub again now.
+ *  There's one, moved into each screen that's built, so it keeps spinning and keeps the focus. */
+const reviewsRefreshButton = button("", () => void refreshReviews());
+reviewsRefreshButton.className = "reviews-refresh";
+reviewsRefreshButton.innerHTML = REFRESH_ICON;
+reviewsRefreshButton.title = "Ask GitHub again";
+reviewsRefreshButton.setAttribute("aria-label", "Ask GitHub again");
+
+/** Ask GitHub for the pull requests now, and draw the module as it answers. Peter asked for the
+ *  rows, so they aren't held for the update button; papers still are. */
+async function refreshReviews(): Promise<void> {
+  // Not `disabled` while it waits: that would take the keyboard focus off it.
+  if (reviewsRefreshButton.classList.contains("is-spinning")) return;
+  reviewsRefreshButton.classList.add("is-spinning");
+  try {
+    const view = await send("POST", "/api/reviews/refresh", {});
+    if (!view) return;
+    const hadFocus = document.activeElement === reviewsRefreshButton;
+    shown = { ...withLatestTimeText(shown ?? view, view), reviews: view.reviews };
+    latest = view;
+    draw();
+    if (hadFocus) reviewsRefreshButton.focus();
+  } finally {
+    reviewsRefreshButton.classList.remove("is-spinning");
+  }
+}
+
 function reviewsScreen(reviews: Reviews): HTMLElement {
   const screen = el("div", "reviews-screen");
   const bar = el("div", "reviews-bar");
-  bar.append(el("span", "reviews-live"), el("b", "", "Pull requests"), el("span", "reviews-checked", reviews.checked_label));
+  bar.append(
+    el("span", "reviews-live"),
+    el("b", "", "Pull requests"),
+    el("span", "reviews-checked", reviews.checked_label),
+    reviewsRefreshButton,
+  );
   const counters = el("div", "review-counters");
   for (const counter of reviews.counters) {
     const node = el("div", "review-counter");

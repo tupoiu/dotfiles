@@ -862,7 +862,6 @@ def test_the_reviewers_are_the_author_who_reviewed_and_who_is_still_asked() -> N
     )
     row = only_row(replace(pr(), reviews=reviews, requested_reviewers=requested_reviewers))
     assert row.reviewer_groups == (
-        ReviewerGroupView("by", (ReviewerView("@jon", "", "", "Author"),)),
         ReviewerGroupView(
             "reviewed",
             (
@@ -890,8 +889,10 @@ def test_a_reviewer_group_with_nobody_in_it_is_left_out_and_only_a_review_reques
 
     review = Review("amy", "APPROVED", bot=False)
     asked = RequestedReviewer("user", "amy")
-    assert group_labels(pr()) == ["by"]
-    assert group_labels(replace(pr(), requested_reviewers=(asked,))) == ["by", "waiting on"]
+    assert group_labels(pr()) == []
+    assert group_labels(replace(pr(), requested_reviewers=(asked,))) == ["waiting on"]
+    # The author of a review request is under its title, not among its reviewers.
+    assert (only_row(pr()).author_label, only_row(my_pr()).author_label) == ("@jon", "")
     assert group_labels(my_pr()) == []
     assert group_labels(my_pr(reviews=(review,))) == ["reviewed"]
     assert group_labels(my_pr(reviews=(review,), requested_reviewers=(asked,))) == ["reviewed", "waiting on"]

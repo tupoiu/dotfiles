@@ -1218,6 +1218,7 @@ body { padding-block-end: 44px; }
   --screen: #0e1713;
   --screen-line: #22332a;
   --screen-row-line: #16231c;
+  --screen-row-border: #2e4438; /* between two rows: lighter than the screen's other lines, so each row is told apart */
   --screen-text: #cfe3d4;
   --screen-bright: #e6f1e8;
   --screen-muted: #8fb39c;
@@ -1253,6 +1254,20 @@ body { padding-block-end: 44px; }
 }
 .reviews-bar b { color: var(--screen-bright); font-weight: 600; }
 .reviews-checked { margin-inline-start: auto; letter-spacing: .03em; text-transform: none; }
+.reviews-refresh {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--screen-muted);
+  cursor: pointer;
+}
+.reviews-refresh:hover { color: var(--screen-bright); }
+.reviews-refresh:focus-visible { outline: 2px solid var(--screen-blue); outline-offset: 1px; border-radius: 2px; }
+.reviews-refresh.is-spinning { animation: reviews-refresh-spin .8s linear infinite; }
+@keyframes reviews-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .reviews-refresh.is-spinning { animation: none; opacity: .5; } }
 .reviews-live { width: 7px; height: 7px; border-radius: 50%; background: var(--screen-green); box-shadow: 0 0 6px var(--screen-green); }
 
 .review-counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--screen-line); }
@@ -1288,7 +1303,7 @@ body { padding-block-end: 44px; }
   align-items: start;
   gap: 0 12px;
   padding: 6px 12px;
-  border-top: 1px solid var(--screen-row-line);
+  border-top: 1px solid var(--screen-row-border);
 }
 .review-row:hover { background: #16261e; }
 .review-row.is-changed-since-look { box-shadow: inset 3px 0 var(--screen-amber); }
@@ -1301,6 +1316,7 @@ body { padding-block-end: 44px; }
 .review-title { display: block; color: var(--screen-bright); font: 500 .86rem/1.35 var(--sans); overflow-wrap: anywhere; }
 .review-under-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; font-size: .66rem; }
 .review-repo { color: var(--screen-dim); }
+.review-author { color: var(--screen-muted); }
 .review-decision { font-weight: 600; }
 .review-decision.approved { color: var(--screen-green); }
 .review-decision.changes { color: var(--screen-red); }
