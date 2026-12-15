@@ -8,8 +8,9 @@
        "The content/headings of C but in the visual style of A. And wider please". It's 960px wide,
        against 640px for the three before. On 15 December it gained the HUD's reviews (Peter: "The
        mockup doesn't have the "REVIEWS" section of the HUD"), and its pull requests became the real
-       ones: Peter's from a screenshot of diffweb's HUD that day, the review request from his desk.
-       Only #7768's reviews are made up: desk doesn't fetch reviews for review requests yet. -->
+       ones, as diffweb's HUD had them that day (GET /api/hud, /details and /checks, mode=cached).
+       diffweb fetches CI only for Peter's open pull requests that aren't drafts, so the others
+       have no CI mark. -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
   <style>
     :root {
@@ -125,8 +126,8 @@
   <script>
     // reviewed: [name, "approved" | "changes" | "commented"]. waiting: names; a name with a "/" is a team.
     const reviews = [
-      { n: 7768, title: "Servo fit-regression testing: replay real servo runs in CI", author: "JackMTB", act: "claude commented · 3d", ready: "60d", ignored: "53d", flag: "urgent", ci: "pass",
-        reviewed: [["claude", "commented"]], waiting: ["pjob"] },
+      { n: 7768, title: "Servo fit-regression testing: replay real servo runs in CI", author: "JackMTB", act: "claude commented · 3d", ready: "60d", ignored: "53d", flag: "urgent",
+        reviewed: [["claude", "commented"]], waiting: ["OxIonics/science", "OxIonics/software-runtime", "ljspiess", "N8ManOI", "peterjob-oi"] },
     ];
     const mine = [
       { repo: "ionics", n: 10244, title: "Remove the deprecated app_namespaces variable", draft: true, act: "you committed · 22h", age: "22h", wt: "ionics.pj-remove-app-namespaces" },
@@ -161,7 +162,7 @@
     const failing = [...reviews, ...mine].filter((pr) => pr.ci === "fail");
 
     const esc = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    // As the HUD: ✓ passed, ✗ failed, ● running. Drafts aren't checked, so they have none.
+    // As the HUD: ✓ passed, ✗ failed, ● running. Only my open pull requests that aren't drafts are checked.
     const ciMark = { pass: "✓", fail: "✗", run: "●" };
     const ci = (pr) => `<span class="${pr.ci ?? "none"}">${ciMark[pr.ci] ?? ""}</span>`;
     const num = (pr) => `<span class="num ${pr.draft ? "is-draft" : ""}">#${pr.n}</span>`;
@@ -177,7 +178,7 @@
       if (pr.reviewed?.length)
         parts.push('<span class="label">reviewed</span>' + pr.reviewed.map(([name, how]) => `<span class="chip ${how}">${marks[how]} @${name}</span>`).join(""));
       if (pr.waiting?.length)
-        parts.push('<span class="label">waiting on</span>' + pr.waiting.map((name) => (name.includes("/") ? `<span class="chip team">${name}</span>` : `<span class="chip">@${name === "pjob" ? "you" : name}</span>`)).join(""));
+        parts.push('<span class="label">waiting on</span>' + pr.waiting.map((name) => (name.includes("/") ? `<span class="chip team">${name}</span>` : `<span class="chip">@${name === "peterjob-oi" ? "you" : name}</span>`)).join(""));
       if (pr.wt) parts.push(`<span class="wt">${pr.wt}</span>`);
       return parts.length ? `<div class="reviews">${parts.join("")}</div>` : "";
     }
@@ -224,7 +225,7 @@
       <div class="drafts">
         ${quietDrafts.map((pr) => `<div class="draft">${num(pr)}<span class="ellipsis">${esc(pr.title)}</span><span class="age">${pr.age}</span>${reviewsLine({ ...pr, wt: undefined })}</div>`).join("")}
       </div>
-      <div class="legend"><span><span class="pass">✓</span> CI passed</span><span><span class="fail">✗</span> failed</span><span><span class="run">●</span> running</span><span><span class="chip approved">✓</span> approved</span><span><span class="chip changes">✗</span> changes requested</span><span><span class="chip commented">○</span> commented</span><span><span class="chip team">team</span></span><span><span class="wt">worktree</span></span><span><span class="late">ignored</span> URGENT</span><span><span class="warn">ignored</span> IMPORTANT</span><span><span class="num is-draft">#8516</span> draft</span></div>`;
+      <div class="legend"><span><span class="pass">✓</span> CI passed</span><span><span class="fail">✗</span> failed</span><span><span class="run">●</span> running</span><span><span class="chip approved">✓</span> approved</span><span><span class="chip changes">✗</span> changes requested</span><span><span class="chip commented">○</span> commented</span><span><span class="chip"><s>– @name</s></span> dismissed</span><span><span class="chip team">team</span></span><span><span class="wt">worktree</span></span><span><span class="late">ignored</span> URGENT</span><span><span class="warn">ignored</span> IMPORTANT</span><span><span class="num is-draft">#8516</span> draft</span></div>`;
   </script>
 </body>
 </html>
