@@ -1,6 +1,6 @@
 """desk: the HTTP API and `desk post`, against a temporary database.
 
-A fake PR source, a fake delivery and a fake clock stand in for GitHub, herdr
+A fake PR source, a fake delivery and a fake clock stand in for diffweb, herdr
 and time, so nothing here touches the network, types into a pane or waits.
 """
 

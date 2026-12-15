@@ -23,7 +23,7 @@ diffweb = [
 ]
 # desk: paperwork on a desk in the browser. See desk/README.md
 # Only what desk adds: it also needs the diffweb group, for the web server
-# libraries and because it imports diffweb's GitHub runner and config.
+# libraries and because it imports diffweb's config.
 desk = [
   "nh3>=0.3",
   "markdown-it-py[linkify]>=4",  # linkify: a bare URL becomes a link

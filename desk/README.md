@@ -31,8 +31,10 @@ many PRs, are the HUD's settings (`hud.repos` and `hud.limit` in
 and whether it needs your reply, its reviews and who it's still waiting on, CI
 and whether it's ready to merge (diffweb checks CI only on your own open PRs
 that aren't drafts), and the worktree on its branch. When diffweb can't be
-reached, or can't reach GitHub, desk keeps the PRs it had and says why at the
-top of the page. Asking diffweb for these doesn't count as looking at a PR in
+reached, or can't get the list of PRs from GitHub, desk keeps the PRs it had
+and says why at the top of the page. When only the reviews or CI couldn't be
+refreshed, desk takes what diffweb had of them, with no notice, so new PRs
+still arrive. Asking diffweb for these doesn't count as looking at a PR in
 diffweb.
 
 ## Post a status update (for agents)
@@ -232,9 +234,9 @@ sources of remote images are removed. Pictures must be attached, not linked.
     and "Waiting 3 hours for your review" on the open paper, count from when
     your review was last asked for, so the two can differ.
   - A worktree made since the last refresh shows up at the next one.
-  - Not shown: CI and the reviews of your own pull requests (the review
-    decision, who has reviewed and who's still asked), which the HUD gets
-    from two further requests.
+  - Not shown yet: the review decision, who has reviewed and who's still
+    asked, CI and whether it's ready to merge. desk fetches them with the
+    rest, but the page doesn't draw them.
 - **Notes**: "Write a note" in "My notes" opens a new note to type in. It's
   markdown: the first line is the title (leading `#`s are taken off) and the
   rest is the body. A URL written out (`https://...`) becomes a link.
@@ -443,15 +445,15 @@ urgency:
   pr_review: {important_after_hours: 24, urgent_after_hours: 48}
   status_needs_input: {important_after_hours: 24, urgent_after_hours: 48}
 stale_after_seconds: 120
-pull_requests: {refresh_seconds: 120, timeout_seconds: 20}
+pull_requests: {refresh_seconds: 120, timeout_seconds: 60}
 db_path: ~/.local/state/desk/desk.db
 choice_delivery: {deliverable_agent_statuses: [idle, done], herdr_timeout_seconds: 2}
 # diffweb_url: http://127.0.0.1:8765   # where the pull requests and "Open in diffweb" links come from; default is the address in diffweb's own config
 ```
 
 A key that desk doesn't know is an error at startup. `pull_requests.timeout_seconds`
-is how long each of diffweb's three answers gets: diffweb takes a few seconds
-when it has to ask GitHub.
+is how long each of diffweb's three answers gets. It's longer than diffweb
+gives GitHub, because one answer can wait on more than one GitHub request.
 
 `choice_delivery.deliverable_agent_statuses` is one of the two safety rules for
 desk choices and "Explain in chat" (the other, which has no setting, is that the pane still holds

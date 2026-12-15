@@ -1,6 +1,6 @@
 """The things on the desk, as every layer talks about them.
 
-Storage, the GitHub source and the business logic all depend on this module,
+Storage, the pull request source and the business logic all depend on this module,
 and it depends on none of them.
 """
 
@@ -310,7 +310,7 @@ class Review:
 
 
 @dataclass(frozen=True)
-class ReviewRequest:
+class RequestedReviewer:
     """Someone whose review of a pull request is still asked for."""
 
     kind: Literal["user", "team"]
@@ -344,8 +344,9 @@ class PullRequest:
     # GitHub's review decision: "APPROVED", "CHANGES_REQUESTED" or "REVIEW_REQUIRED". None: the
     # repo doesn't require reviews, or it's not known.
     decision: str | None = None
-    reviewed: tuple[Review, ...] = ()  # everyone who has reviewed it but the author, bots too
-    pending: tuple[ReviewRequest, ...] = ()  # everyone still asked, as GitHub has it: a re-request is here again
+    reviews: tuple[Review, ...] = ()  # everyone who has reviewed it but the author, bots too
+    # Everyone still asked to review it, as GitHub has it: someone asked again is here again.
+    requested_reviewers: tuple[RequestedReviewer, ...] = ()
     # The rollup of the head commit's checks: "SUCCESS", "FAILURE", "ERROR", "PENDING" or "EXPECTED".
     # None: no CI, or not checked. diffweb checks only my open pull requests that aren't drafts.
     ci: str | None = None

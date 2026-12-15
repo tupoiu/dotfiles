@@ -46,9 +46,9 @@ class PullRequests(_Section):
     the HUD's settings (`hud.repos` and `hud.limit` in diffweb's config)."""
 
     refresh_seconds: float = 120
-    # How long each of the HUD's three answers gets. diffweb takes a few seconds when it has to
-    # ask GitHub.
-    timeout_seconds: float = Field(default=20, gt=0)
+    # How long each of the HUD's three answers gets. Longer than diffweb gives GitHub (20s by
+    # default), since an answer can wait on more than one GitHub request.
+    timeout_seconds: float = Field(default=60, gt=0)
 
 
 # What herdr says of the agent in a pane. `idle` and `done` both mean it's ready for input (`done`:

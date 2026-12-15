@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from desk.domain import LocalWorktree, PrActivity, Review, ReviewRequest
+from desk.domain import LocalWorktree, PrActivity, RequestedReviewer, Review
 from desk.prsource import DiffwebPrSource, PrSourceError, http_json
 
 ME = "peter"
@@ -130,8 +130,8 @@ def test_the_pull_requests_are_the_huds_with_their_reviews_and_ci() -> None:
     # The description is cleaned here: diffweb passes GitHub's on as it is.
     assert review_request.body_html == "<p>Fix it.</p>"
     assert review_request.decision == "REVIEW_REQUIRED"
-    assert review_request.reviewed == (Review("claude", "COMMENTED", bot=True),)
-    assert review_request.pending == (ReviewRequest("team", "acme/science"), ReviewRequest("user", ME))
+    assert review_request.reviews == (Review("claude", "COMMENTED", bot=True),)
+    assert review_request.requested_reviewers == (RequestedReviewer("team", "acme/science"), RequestedReviewer("user", ME))
     assert review_request.last_activity == PrActivity("comment", None, "claude", by_me=False, happened_at=2600.0)
     assert review_request.needs_reply is True
     # diffweb checks CI only on my open pull requests that aren't drafts.
@@ -143,7 +143,7 @@ def test_the_pull_requests_are_the_huds_with_their_reviews_and_ci() -> None:
     assert (mine.decision, mine.ci, mine.ready_to_merge) == ("CHANGES_REQUESTED", "SUCCESS", False)
 
     # Missing from the details: none of what they'd say.
-    assert (draft.number, draft.draft, draft.body_html, draft.reviewed, draft.last_activity) == (3, True, "", (), None)
+    assert (draft.number, draft.draft, draft.body_html, draft.reviews, draft.last_activity) == (3, True, "", (), None)
 
 
 def test_a_review_request_that_only_asked_a_team_waits_from_when_it_became_ready() -> None:
@@ -153,20 +153,30 @@ def test_a_review_request_that_only_asked_a_team_waits_from_when_it_became_ready
     assert review_request.waiting_since == 2000.0
 
 
-@pytest.mark.parametrize("path", ["/api/hud", "/api/hud/details", "/api/hud/checks"])
-def test_when_diffweb_couldnt_ask_github_desk_keeps_what_it_had(path: str) -> None:
+def test_when_diffweb_couldnt_refresh_the_pull_requests_desk_keeps_what_it_had() -> None:
     by_url = answers()
     # diffweb answers with what it had, and says why it couldn't refresh it.
-    by_url[f"{DIFFWEB}{path}?mode=fresh"]["error"] = "gh timed out after 20s"
-    with pytest.raises(PrSourceError, match=f"diffweb couldn't refresh {path}: gh timed out after 20s"):
+    by_url[f"{DIFFWEB}/api/hud?mode=fresh"]["error"] = "gh timed out after 20s"
+    with pytest.raises(PrSourceError, match="diffweb couldn't refresh /api/hud: gh timed out after 20s"):
         source(by_url).fetch()
 
 
-def test_an_answer_with_nothing_in_it_is_an_error() -> None:
+def test_with_no_pull_requests_from_diffweb_yet_desk_says_so() -> None:
     by_url = answers()
-    by_url[f"{DIFFWEB}/api/hud/details?mode=fresh"] = answer(None)
-    with pytest.raises(PrSourceError, match="diffweb has nothing for /api/hud/details yet"):
+    by_url[f"{DIFFWEB}/api/hud?mode=fresh"] = answer(None)
+    with pytest.raises(PrSourceError, match="diffweb has no pull requests yet"):
         source(by_url).fetch()
+
+
+def test_when_only_the_reviews_or_ci_couldnt_be_refreshed_the_pull_requests_still_come() -> None:
+    by_url = answers()
+    # The details as diffweb had them before, with why it couldn't refresh them.
+    by_url[f"{DIFFWEB}/api/hud/details?mode=fresh"]["error"] = "gh timed out after 20s"
+    # And no checks at all: the first time diffweb asked for them, GitHub refused.
+    by_url[f"{DIFFWEB}/api/hud/checks?mode=fresh"] = answer(None, error="Resource not accessible")
+    review_request, mine, _ = source(by_url).fetch()
+    assert review_request.needs_reply is True  # from the details diffweb had
+    assert (mine.decision, mine.ci) == ("CHANGES_REQUESTED", None)
 
 
 # --- http_json, against a real server ------------------------------------------------
@@ -174,9 +184,14 @@ def test_an_answer_with_nothing_in_it_is_an_error() -> None:
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        if self.path == "/drop":
+            # Close the connection without answering, as a diffweb that's restarting does.
+            self.close_connection = True
+            return
         status, body = {
             "/ok": (200, b'{"data": 1}'),
             "/not-json": (200, b"<html>"),
+            "/a-list": (200, b"[1, 2]"),
             "/broken": (500, b"{}"),
         }.get(self.path, (404, b'{"detail": "Not Found"}'))
         self.send_response(status)
@@ -208,6 +223,8 @@ def test_http_json_reads_the_answer(server: str) -> None:
         ("/api/hud", "its HUD is off"),
         ("/broken", "diffweb answered 500"),
         ("/not-json", "isn't JSON"),
+        ("/a-list", "isn't a JSON object"),
+        ("/drop", "diffweb didn't finish answering at .*/drop: RemoteDisconnected"),
     ],
 )
 def test_http_json_says_what_went_wrong(server: str, path: str, message: str) -> None:
