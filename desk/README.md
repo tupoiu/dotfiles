@@ -15,18 +15,25 @@ $ uv sync      # installs the server into the project venv
 $ poe desk     # builds the page script, then serves http://127.0.0.1:8787
 ```
 
-You need `bun` (to bundle the page script) and `gh`, logged in (for the pull
-requests). `poe desk-dev` is the same with hot reload: the server restarts
-when the Python code changes, and the page script is rebuilt on save. Reload
-the browser tab to pick up a rebuilt page.
+You need `bun` (to bundle the page script), and diffweb running with its HUD
+on (for the pull requests). `poe desk-dev` is the same with hot reload: the
+server restarts when the Python code changes, and the page script is rebuilt
+on save. Reload the browser tab to pick up a rebuilt page.
 
-Pull requests come from the repos in diffweb's HUD config (`hud.repos` in
-`~/.config/diffweb.yaml`) unless desk's own config names some. If neither
-names any, the search covers every repo you can see. Each of the two searches
-(review requests, your own PRs) stops at `github.limit` PRs. A refresh is one
-`gh api graphql` request, every `github.refresh_seconds`: the two searches,
-with what a row of diffweb's HUD says about each PR. The worktrees are matched
-on this machine at each refresh, as diffweb finds them, with no request.
+Pull requests come from diffweb's HUD, so desk and the HUD show the same ones
+and share one cache: every `pull_requests.refresh_seconds`, desk asks diffweb's
+`GET /api/hud`, `/api/hud/details` and `/api/hud/checks` (see "From Claude:
+the HUD's JSON, for other programs" in diffweb's README), and diffweb asks
+GitHub only if what it has is more than two minutes old. Which repos, and how
+many PRs, are the HUD's settings (`hud.repos` and `hud.limit` in
+`~/.config/diffweb.yaml`). desk shows the HUD's "Waiting for my review" and
+"My open PRs". With each PR comes what the HUD knows of it: its last activity
+and whether it needs your reply, its reviews and who it's still waiting on, CI
+and whether it's ready to merge (diffweb checks CI only on your own open PRs
+that aren't drafts), and the worktree on its branch. When diffweb can't be
+reached, or can't reach GitHub, desk keeps the PRs it had and says why at the
+top of the page. Asking diffweb for these doesn't count as looking at a PR in
+diffweb.
 
 ## Post a status update (for agents)
 
@@ -436,14 +443,15 @@ urgency:
   pr_review: {important_after_hours: 24, urgent_after_hours: 48}
   status_needs_input: {important_after_hours: 24, urgent_after_hours: 48}
 stale_after_seconds: 120
-github: {repos: [owner/name], refresh_seconds: 120, limit: 30, timeout_seconds: 20}
+pull_requests: {refresh_seconds: 120, timeout_seconds: 20}
 db_path: ~/.local/state/desk/desk.db
 choice_delivery: {deliverable_agent_statuses: [idle, done], herdr_timeout_seconds: 2}
-# diffweb_url: http://127.0.0.1:8765   # for "Open in diffweb"; default is the address in diffweb's own config
+# diffweb_url: http://127.0.0.1:8765   # where the pull requests and "Open in diffweb" links come from; default is the address in diffweb's own config
 ```
 
-A key that desk doesn't know is an error at startup. `github.repos` defaults
-to diffweb's `hud.repos`.
+A key that desk doesn't know is an error at startup. `pull_requests.timeout_seconds`
+is how long each of diffweb's three answers gets: diffweb takes a few seconds
+when it has to ask GitHub.
 
 `choice_delivery.deliverable_agent_statuses` is one of the two safety rules for
 desk choices and "Explain in chat" (the other, which has no setting, is that the pane still holds
@@ -471,17 +479,16 @@ The backend holds the logic; the page draws what it's given.
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post` and `desk history`, loading config and wiring |
 | Business logic | `service.py`, `papers.py`, `history.py`, `marking.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, where marked text is and drawing it into the HTML, parsing status documents and notes |
-| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests through diffweb's `gh` runner; a choice, or a request to explain marked text, typed into its agent's pane through herdr |
+| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests from diffweb's HUD API; a choice, or a request to explain marked text, typed into its agent's pane through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 
-desk imports diffweb: its GitHub runner, the fragment and the function its HUD
-reads a PR's last activity with, its worktree discovery and its config.
-diffweb doesn't import desk.
+desk asks diffweb's HTTP API for the pull requests, and imports diffweb's
+config to find its address. diffweb doesn't import desk, or know of it.
 
 The pull requests are stored as they were last fetched (`pr_snapshot`), each
-with what its entries are built from: when it became ready, its last
-activity, whether it needs a reply, and the worktree on its branch. So a desk
+with what the HUD said of it: when it became ready, its last activity, whether
+it needs a reply, the worktree on its branch, its reviews and CI. So a desk
 that's started again draws them before its first fetch.
 
 The database's schema is the list of migration scripts in `store.py`

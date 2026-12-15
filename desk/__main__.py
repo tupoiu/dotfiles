@@ -133,11 +133,12 @@ def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
     from .app import create_app
     from .delivery import HerdrDelivery
     from .papers import Rules, UrgencyRule
-    from .prsource import GhPrSource, diffweb_worktrees
+    from .prsource import DiffwebPrSource, http_json
     from .service import Desk
     from .store import Store
 
     diffweb = load_diffweb_config()
+    diffweb_url = config.diffweb_url or f"http://{diffweb.server.host}:{diffweb.server.port}"
     hour = 3600.0
 
     def rule(hours_important: float, hours_urgent: float) -> UrgencyRule:
@@ -146,13 +147,7 @@ def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
     urgency = config.urgency
     desk = Desk(
         store=Store(config.resolved_db_path()),
-        pr_source=GhPrSource(
-            repos=config.github.repos if config.github.repos is not None else diffweb.hud.repos,
-            limit=config.github.limit,
-            gh_path=diffweb.tools.gh_path,
-            timeout=config.github.timeout_seconds,
-            find_worktrees=lambda: diffweb_worktrees(diffweb),
-        ),
+        pr_source=DiffwebPrSource(diffweb_url, http_json(config.pull_requests.timeout_seconds)),
         delivery=HerdrDelivery(
             herdr_path=herdr_path,
             deliverable_agent_statuses=frozenset(config.choice_delivery.deliverable_agent_statuses),
@@ -164,13 +159,13 @@ def _build_app(config: DeskConfig, herdr_path: str) -> FastAPI:
                 urgency.status_needs_input.important_after_hours, urgency.status_needs_input.urgent_after_hours
             ),
             stale_after_seconds=config.stale_after_seconds,
-            diffweb_url=config.diffweb_url or f"http://{diffweb.server.host}:{diffweb.server.port}",
+            diffweb_url=diffweb_url,
         ),
         clock=time.time,
     )
     return create_app(
         desk,
-        pr_refresh_seconds=config.github.refresh_seconds,
+        pr_refresh_seconds=config.pull_requests.refresh_seconds,
         allowed_hosts=[config.server.host, "127.0.0.1", "localhost"],
     )
 

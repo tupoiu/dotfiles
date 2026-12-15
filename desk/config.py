@@ -41,12 +41,14 @@ class Urgency(_Section):
     status_needs_input: UrgencyHours = Field(default_factory=UrgencyHours)
 
 
-class GitHub(_Section):
-    # owner/name. None: use the repos of diffweb's HUD (`hud.repos` in its config).
-    repos: list[str] | None = None
+class PullRequests(_Section):
+    """How often desk asks diffweb's HUD for the pull requests. Which repos, and how many, are
+    the HUD's settings (`hud.repos` and `hud.limit` in diffweb's config)."""
+
     refresh_seconds: float = 120
-    limit: int = Field(default=30, ge=1, le=100)
-    timeout_seconds: float = 20
+    # How long each of the HUD's three answers gets. diffweb takes a few seconds when it has to
+    # ask GitHub.
+    timeout_seconds: float = Field(default=20, gt=0)
 
 
 # What herdr says of the agent in a pane. `idle` and `done` both mean it's ready for input (`done`:
@@ -69,12 +71,13 @@ class ChoiceDelivery(_Section):
 class DeskConfig(_Section):
     server: Server = Field(default_factory=Server)
     urgency: Urgency = Field(default_factory=Urgency)
-    github: GitHub = Field(default_factory=GitHub)
+    pull_requests: PullRequests = Field(default_factory=PullRequests)
     choice_delivery: ChoiceDelivery = Field(default_factory=ChoiceDelivery)
     # A working agent's status update is stale when it's older than this.
     stale_after_seconds: float = 120
     db_path: str = "~/.local/state/desk/desk.db"
-    # Where "Open in diffweb" links go. None: the address in diffweb's config.
+    # Where desk asks diffweb for the pull requests, and where "Open in diffweb" links go.
+    # None: the address in diffweb's config.
     diffweb_url: str | None = None
 
     def url(self) -> str:

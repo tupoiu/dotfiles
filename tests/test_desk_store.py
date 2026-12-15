@@ -33,6 +33,8 @@ from desk.domain import (
     PrefsChange,
     PrSnapshot,
     PullRequest,
+    Review,
+    ReviewRequest,
     StatusContent,
     StatusKey,
     StatusUpdate,
@@ -185,6 +187,11 @@ def test_a_version_6_database_opens_and_keeps_its_pull_requests(tmp_path: Path, 
         last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=145.0),
         needs_reply=True,
         worktree=LocalWorktree(id="ab12", name="widgets.retry"),
+        decision="CHANGES_REQUESTED",
+        reviewed=(Review("amy", "APPROVED", bot=False), Review("claude", "COMMENTED", bot=True)),
+        pending=(ReviewRequest("team", "acme/science"), ReviewRequest("user", "jon")),
+        ci="SUCCESS",
+        ready_to_merge=True,
     )
     store.save_pr_snapshot(replace(snapshot, prs=(fetched, snapshot.prs[1])))
     assert store.pr_snapshot().prs == (fetched, snapshot.prs[1])

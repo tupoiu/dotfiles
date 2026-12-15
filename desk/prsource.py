@@ -1,140 +1,123 @@
-"""Pull requests from GitHub, through diffweb's `gh api graphql` runner.
+"""Pull requests from diffweb's HUD: `GET /api/hud`, `/api/hud/details` and `/api/hud/checks`.
 
-One request: the open PRs that ask for my review, and my own open PRs, each
-with what a row of diffweb's HUD says about it. The worktrees are matched on
-this machine, with no request.
+desk and the HUD share diffweb's cache this way: whichever asks first once the
+stored answer is two minutes old makes the GitHub request, and the two can't
+disagree about a pull request. What a review, a reply or "ready to merge" means
+is diffweb's rule, so desk takes its answer as it is. None of the three counts as
+Peter looking at a pull request.
 """
 
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
-from datetime import date
 from typing import Any
 
-from diffweb import gitio
-from diffweb.config import DiffwebConfig
-from diffweb.hud import github
-from diffweb.hud.service import repo_of
-
 from .cleanhtml import clean
-from .domain import LocalWorktree, PrActivity, PullRequest
+from .domain import LocalWorktree, PrActivity, PullRequest, Review, ReviewRequest
 
-# `...activity` is diffweb's: the fields its HUD reads a PR's last activity from.
-_QUERY = (
-    """
-query($mine: String!, $review: String!, $limit: Int!) {
-  viewer { login }
-  mine: search(query: $mine, type: ISSUE, first: $limit) { nodes { ...pr } }
-  review: search(query: $review, type: ISSUE, first: $limit) { nodes { ...pr } }
-}
-
-fragment pr on PullRequest {
-  number title url isDraft createdAt updatedAt bodyHTML headRefName
-  repository { nameWithOwner }
-  author { login }
-  ready_events: timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
-    nodes { ... on ReadyForReviewEvent { createdAt } }
-  }
-  requested: timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) {
-    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } } } }
-  }
-  ...activity
-}
-"""
-    + github.ACTIVITY_FRAGMENT
-)
-
-# Names a branch of a GitHub repo: the repo as owner/name in lower case, then the branch.
-RepoBranch = tuple[str, str]
-FindWorktrees = Callable[[], Mapping[RepoBranch, LocalWorktree]]
+# A URL -> the JSON it answers. Raises PrSourceError.
+FetchJson = Callable[[str], Any]
 
 
 class PrSourceError(RuntimeError):
-    """GitHub couldn't be asked, didn't answer in time, or answered with errors."""
+    """diffweb couldn't be asked, didn't answer in time, or couldn't ask GitHub."""
 
 
-def diffweb_worktrees(config: DiffwebConfig) -> dict[RepoBranch, LocalWorktree]:
-    """The worktrees on this machine that diffweb knows of, by the branch each is on.
+def http_json(timeout: float) -> FetchJson:
+    """GET a URL and read its JSON, in `timeout` seconds."""
 
-    It's what diffweb's HUD matches a PR's branch against: the worktree's
-    `origin` remote names the repo.
-    """
-    worktree_by_branch: dict[RepoBranch, LocalWorktree] = {}
-    for worktree in gitio.discover(config):
-        repo = repo_of(gitio.remote_url(worktree.path))
-        if repo:
-            # Like the HUD, the first one found wins when two are on one branch.
-            worktree_by_branch.setdefault((repo.lower(), worktree.branch), LocalWorktree(worktree.id, worktree.name))
-    return worktree_by_branch
+    def fetch(url: str) -> Any:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise PrSourceError(
+                    f"diffweb has no HUD at {url}: its HUD is off (features.hud) or names no repos (hud.repos)"
+                ) from None
+            raise PrSourceError(f"diffweb answered {exc.code} to {url}") from None
+        except (urllib.error.URLError, TimeoutError) as exc:
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else "timed out"
+            raise PrSourceError(f"diffweb didn't answer at {url}: {reason}") from None
+        except ValueError:
+            raise PrSourceError(f"diffweb's answer to {url} isn't JSON") from None
+
+    return fetch
 
 
-class GhPrSource:
-    def __init__(
-        self, repos: list[str], limit: int, gh_path: str | None, timeout: float, find_worktrees: FindWorktrees
-    ) -> None:
-        self._repos = repos
-        self._limit = limit
-        self._gh_path = gh_path
-        self._timeout = timeout
-        self._find_worktrees = find_worktrees
+class DiffwebPrSource:
+    """The open pull requests that ask for my review, and my own, with their reviews and CI."""
+
+    def __init__(self, diffweb_url: str, fetch_json: FetchJson) -> None:
+        self._diffweb_url = diffweb_url.rstrip("/")
+        self._fetch_json = fetch_json
 
     def fetch(self) -> list[PullRequest]:
-        # The cutoff only matters to searches this query doesn't use.
-        searches = github.search_strings(self._repos, date.today())
-        variables = {"mine": searches["mine"], "review": searches["review"], "limit": self._limit}
-        try:
-            data = github.run_graphql(_QUERY, variables, self._gh_path, self._timeout)
-        except github.GitHubError as exc:
-            raise PrSourceError(str(exc)) from None
-        viewer = (data.get("viewer") or {}).get("login")
-        worktree_by_branch = self._find_worktrees()
+        # The overview first: details and checks answer for the overview diffweb has stored.
+        hud = self._data("/api/hud")
+        details = self._data("/api/hud/details")
+        checks = self._data("/api/hud/checks")
+        viewer = hud.get("viewer")
+        sections = hud.get("sections") or {}
         return [
-            _pull_request(node, mine=name == "mine", viewer=viewer, worktree_by_branch=worktree_by_branch)
+            _pull_request(pr, details.get(pr["id"]) or {}, checks.get(pr["id"]) or {}, mine=name == "mine", viewer=viewer)
             for name in ("review", "mine")
-            for node in (data.get(name) or {}).get("nodes") or []
-            # Search nodes that aren't PRs, or that I can't see, come back as {}.
-            if node and node.get("number")
+            for pr in (sections.get(name) or {}).get("prs") or []
+            if pr.get("status") in ("open", "draft")
         ]
+
+    def _data(self, path: str) -> dict[str, Any]:
+        # "fresh": diffweb asks GitHub again only if what it has is more than two minutes old.
+        url = f"{self._diffweb_url}{path}?mode=fresh"
+        answer = self._fetch_json(url)
+        # When asking GitHub fails, diffweb answers with what it had and says why. desk keeps
+        # what it had too, and shows the error.
+        if answer.get("error"):
+            raise PrSourceError(f"diffweb couldn't refresh {path}: {answer['error']}")
+        if answer.get("data") is None:
+            raise PrSourceError(f"diffweb has nothing for {path} yet")
+        return answer["data"]
 
 
 def _pull_request(
-    node: dict[str, Any], mine: bool, viewer: str | None, worktree_by_branch: Mapping[RepoBranch, LocalWorktree]
+    pr: Mapping[str, Any], detail: Mapping[str, Any], check: Mapping[str, Any], mine: bool, viewer: str | None
 ) -> PullRequest:
-    repo = node["repository"]["nameWithOwner"]
-    created = github.timestamp(node.get("createdAt")) or 0.0
-    ready_events = [n for n in (node.get("ready_events") or {}).get("nodes") or [] if n]
     # A PR that was never a draft was ready the moment it was opened.
-    ready_at = (github.timestamp(ready_events[-1].get("createdAt")) if ready_events else None) or created
-    asked_me = [
-        at
-        for n in (node.get("requested") or {}).get("nodes") or []
-        if n and (n.get("requestedReviewer") or {}).get("login") == viewer
-        if (at := github.timestamp(n.get("createdAt")))
-    ]
-    activity = github.activity_summary(node, viewer)
+    ready_at = pr.get("ready_at") or pr["created_at"]
+    worktree = pr.get("worktree")
     return PullRequest(
-        repo=repo,
-        number=node["number"],
-        title=node["title"],
-        url=node["url"],
-        author=(node.get("author") or {}).get("login") or "someone",
-        body_html=clean(node.get("bodyHTML") or ""),
+        repo=pr["repo"],
+        number=pr["number"],
+        title=pr["title"],
+        url=pr["url"],
+        author=pr.get("author") or "someone",
+        body_html=clean(detail.get("body_html") or ""),
         mine=mine,
-        draft=bool(node.get("isDraft")),
-        waiting_since=ready_at if mine else max([ready_at, *asked_me]),
-        updated_at=github.timestamp(node.get("updatedAt")) or created,
+        draft=pr["status"] == "draft",
+        # A review request waits from when my review was last asked for, or from when it became
+        # ready, if that's later. A team being asked doesn't count: diffweb has no time for that.
+        waiting_since=ready_at if mine else max(ready_at, pr.get("review_requested_at") or ready_at),
+        updated_at=pr.get("updated_at") or pr["created_at"],
         ready_at=ready_at,
-        last_activity=_activity(activity["last_activity"], viewer),
-        needs_reply=activity["needs_reply"],
-        worktree=worktree_by_branch.get((repo.lower(), node.get("headRefName") or "")),
+        last_activity=_activity(detail.get("last_activity"), viewer),
+        needs_reply=bool(detail.get("needs_reply")),
+        worktree=LocalWorktree(worktree["id"], worktree["name"]) if worktree else None,
+        decision=detail.get("decision"),
+        reviewed=tuple(Review(r["name"], r["state"], bool(r.get("bot"))) for r in detail.get("reviewed") or ()),
+        pending=tuple(ReviewRequest(r["kind"], r["name"]) for r in detail.get("pending") or ()),
+        ci=check.get("ci"),
+        ready_to_merge=bool(check.get("ready_to_merge")),
     )
 
 
-def _activity(last: dict[str, Any] | None, viewer: str | None) -> PrActivity | None:
+def _activity(last: Mapping[str, Any] | None, viewer: str | None) -> PrActivity | None:
     """diffweb's last activity of a PR, as desk keeps it."""
-    if last is None:
+    if not last:
         return None
-    actor = last["actor"]
+    actor = last.get("actor")
     return PrActivity(
         kind=last["kind"],
         review_state=last.get("state"),

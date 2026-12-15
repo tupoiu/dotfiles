@@ -471,7 +471,7 @@ def test_urgent_papers_come_first_and_needs_me_is_counted_in_the_tab() -> None:
 def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW - 14 * 60, error="gh timed out after 20s")
     desk = build_view([], [], snapshot, {}, RULES, NOW, looked_at=None, action_log=ActionLog())
-    assert desk.notices == ("GitHub: gh timed out after 20s. PRs were last fetched 14 min ago.",)
+    assert desk.notices == ("Pull requests: gh timed out after 20s. PRs were last fetched 14 min ago.",)
     assert len(papers_in(desk, "reviews")) == 1
 
 

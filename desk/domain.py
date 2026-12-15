@@ -299,6 +299,25 @@ class LocalWorktree:
 
 
 @dataclass(frozen=True)
+class Review:
+    """Someone's latest review of a pull request, as diffweb's HUD has it."""
+
+    name: str  # their login
+    # GitHub's state of the review: "APPROVED", "CHANGES_REQUESTED", "COMMENTED" or "DISMISSED".
+    # An approval that was followed by a comment is still "APPROVED".
+    state: str
+    bot: bool
+
+
+@dataclass(frozen=True)
+class ReviewRequest:
+    """Someone whose review of a pull request is still asked for."""
+
+    kind: Literal["user", "team"]
+    name: str  # a login, or a team as org/slug
+
+
+@dataclass(frozen=True)
 class PullRequest:
     repo: str  # owner/name
     number: int
@@ -322,6 +341,15 @@ class PullRequest:
     needs_reply: bool = False
     # None: no worktree on this machine is on its branch.
     worktree: LocalWorktree | None = None
+    # GitHub's review decision: "APPROVED", "CHANGES_REQUESTED" or "REVIEW_REQUIRED". None: the
+    # repo doesn't require reviews, or it's not known.
+    decision: str | None = None
+    reviewed: tuple[Review, ...] = ()  # everyone who has reviewed it but the author, bots too
+    pending: tuple[ReviewRequest, ...] = ()  # everyone still asked, as GitHub has it: a re-request is here again
+    # The rollup of the head commit's checks: "SUCCESS", "FAILURE", "ERROR", "PENDING" or "EXPECTED".
+    # None: no CI, or not checked. diffweb checks only my open pull requests that aren't drafts.
+    ci: str | None = None
+    ready_to_merge: bool = False  # diffweb's rule: approved, nobody still asked, CI passed, merges cleanly
 
     @property
     def paper_id(self) -> str:

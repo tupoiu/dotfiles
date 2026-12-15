@@ -373,14 +373,16 @@ def test_a_minimised_paper_opens_again_when_the_agent_needs_something(fx: Fixtur
     assert fx.papers()[paper_id]["minimised"] is False
 
 
-def test_when_github_fails_the_last_prs_stay_with_a_notice(fx: Fixture) -> None:
+def test_when_fetching_prs_fails_the_last_prs_stay_with_a_notice(fx: Fixture) -> None:
     fx.source.prs = [fx.pr(418, ready_ago=HOUR)]
     fx.desk.refresh_prs()
     fx.clock.now += 14 * 60
-    fx.source.error = "gh timed out after 20s"
+    fx.source.error = "diffweb couldn't refresh /api/hud: gh timed out after 20s"
     fx.desk.refresh_prs()
     view = fx.client.get("/api/desk").json()
-    assert view["notices"] == ["GitHub: gh timed out after 20s. PRs were last fetched 14 min ago."]
+    assert view["notices"] == [
+        "Pull requests: diffweb couldn't refresh /api/hud: gh timed out after 20s. PRs were last fetched 14 min ago."
+    ]
     assert list(fx.papers()) == ["pr:acme/widgets#418"]
     fx.source.error = None
     fx.desk.refresh_prs()

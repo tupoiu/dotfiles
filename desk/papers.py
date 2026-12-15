@@ -1295,7 +1295,7 @@ def _with_fingerprint(paper: PaperView) -> PaperView:
 def _notices(snapshot: PrSnapshot, now: float) -> list[str]:
     if snapshot.error:
         last = f"PRs were last fetched {_duration_words(now - snapshot.fetched_at)} ago" if snapshot.fetched_at else "No PRs fetched yet"
-        return [f"GitHub: {snapshot.error}. {last}."]
+        return [f"Pull requests: {snapshot.error}. {last}."]
     if snapshot.fetched_at is None:
         return ["Pull requests haven't been fetched yet."]
     return []

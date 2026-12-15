@@ -41,6 +41,8 @@ from .domain import (
     PrefsChange,
     PrSnapshot,
     PullRequest,
+    Review,
+    ReviewRequest,
     StatusContent,
     StatusKey,
     StatusUpdate,
@@ -608,13 +610,18 @@ def _save_prefs(db: sqlite3.Connection, paper_id: str, prefs: PaperPrefs) -> Non
 
 
 def _pull_request(raw: dict[str, Any]) -> PullRequest:
-    """A pull request from its JSON in `pr_snapshot`, which is `asdict` of it."""
+    """A pull request from its JSON in `pr_snapshot`, which is `asdict` of it.
+
+    One stored before desk read diffweb's reviews has no `reviewed` or `pending`: it gets the defaults.
+    """
     last_activity, worktree = raw["last_activity"], raw["worktree"]
     return PullRequest(
         **{
             **raw,
             "last_activity": PrActivity(**last_activity) if last_activity else None,
             "worktree": LocalWorktree(**worktree) if worktree else None,
+            "reviewed": tuple(Review(**review) for review in raw.get("reviewed", ())),
+            "pending": tuple(ReviewRequest(**request) for request in raw.get("pending", ())),
         }
     )
 
