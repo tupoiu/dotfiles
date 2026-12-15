@@ -387,7 +387,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   A low-priority status update is never flagged, however long it has asked.
   If its agent posts it again without `priority: low`, the count starts at
   that post: the time it asked as low priority isn't time you ignored it.
-- **Mute**: review requests, status updates that need input and notes have two mute
+- **Mute**: review requests that are papers in "Needs me", status updates that need input and notes have two mute
   controls, each one button in two parts: "Mute | 1h" and "Mute | 1d". (A
   low-priority status update has none: put it away instead.) "Mute"
   mutes for the duration beside it. The duration opens a list (1h, 2h, 6h,
