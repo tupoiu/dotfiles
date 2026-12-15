@@ -114,22 +114,20 @@ h1 { font-size: clamp(3rem, 4.4vw, 4.5rem); line-height: 1; letter-spacing: -.05
 
 /* --- sections of the desk --------------------------------------------------- */
 
-/* Two columns between the notes and the low-priority updates. On the left, "Needs me" with
-   "Reviews" under it; on the right, "Agents at work". The reviews' row takes what's left of the
-   right column's height, so that "Reviews" starts straight under "Needs me" however tall the
-   right column is. */
+/* Two columns between the notes and the low-priority updates: "Needs me" on the left and
+   "Agents at work" on the right. The reviews module is across the desk under both. */
 .surface {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
-  grid-template-rows: auto auto 1fr auto;
+  grid-template-rows: auto auto auto auto;
   gap: clamp(18px, 2.3vw, 36px);
   align-items: start;
 }
 
 .notes-area { grid-row: 1; }
 .needs-me-area { grid-column: 1; grid-row: 2; }
-.reviews-area { grid-column: 1; grid-row: 3; }
-.blotter { grid-column: 2; grid-row: 2 / span 2; }
+.blotter { grid-column: 2; grid-row: 2; }
+.reviews-area { grid-column: 1 / -1; grid-row: 3; }
 .low-priority-area { grid-row: 4; }
 
 .area {
@@ -478,7 +476,6 @@ a.entry:hover .entry-icon, a.entry:focus-visible .entry-icon { outline: 2px soli
 .entry-tone-mine { background: var(--mine); color: var(--paper); }
 .entry-tone-theirs { background: var(--theirs); color: #42331b; }
 
-.entry-needs_reply .entry-text { color: #7a4a00; font-weight: 700; }
 
 .priority {
   position: absolute;
@@ -1214,3 +1211,134 @@ body { padding-block-end: 44px; }
 }
 
 [hidden] { display: none !important; }
+
+/* --- the reviews module ------------------------------------------------------ */
+
+/* A dark screen set into the desk, in the look of diffweb's HUD: every pull request as a row.
+   (The third reviews mockup: desk/mockups/reviews-mix.html.) */
+.reviews-screen {
+  --screen: #0e1713;
+  --screen-line: #22332a;
+  --screen-row-line: #16231c;
+  --screen-text: #cfe3d4;
+  --screen-bright: #e6f1e8;
+  --screen-muted: #8fb39c;
+  --screen-dim: #6f9580;
+  --screen-green: #63e08d;
+  --screen-amber: #f0b952;
+  --screen-red: #ff7a6b;
+  --screen-blue: #7fcfe6;
+  overflow: hidden;
+  max-width: 1180px;
+  padding-block-end: 6px;
+  border: 2px solid #1b1f1b;
+  border-radius: 8px;
+  background: var(--screen);
+  box-shadow: 0 3px #0c0f0c, 0 8px 13px -3px #3c302c80, inset 0 0 0 1px #2a3a31;
+  color: var(--screen-text);
+  font: 500 .72rem/1.35 var(--mono);
+}
+.reviews-screen a { color: inherit; text-decoration: none; }
+.reviews-screen a:hover { text-decoration: underline; }
+.reviews-screen a:focus-visible { outline: 2px solid var(--screen-blue); outline-offset: 1px; border-radius: 2px; }
+
+.reviews-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--screen-line);
+  color: var(--screen-muted);
+  font-size: .68rem;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.reviews-bar b { color: var(--screen-bright); font-weight: 600; }
+.reviews-checked { margin-inline-start: auto; letter-spacing: .03em; text-transform: none; }
+.reviews-live { width: 7px; height: 7px; border-radius: 50%; background: var(--screen-green); box-shadow: 0 0 6px var(--screen-green); }
+
+.review-counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--screen-line); }
+.review-counter { display: flex; align-items: baseline; gap: 9px; padding: 8px 12px 7px; }
+.review-counter + .review-counter { border-left: 1px solid var(--screen-line); }
+.review-counter b { font: 600 1.3rem/1 var(--mono); }
+.review-counter b.zero { color: #4d6156; }
+.review-counter span { color: var(--screen-muted); font-size: .65rem; letter-spacing: .1em; text-transform: uppercase; }
+
+.review-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 13px 12px 3px;
+  color: #6fa884;
+  font: 600 .68rem/1.4 var(--mono);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.review-group-title b { color: var(--screen-text); }
+.review-group-note { margin-inline-start: auto; color: var(--screen-dim); font-weight: 500; letter-spacing: .03em; text-transform: none; }
+.reviews-empty { margin: 0; padding: 12px; color: var(--screen-muted); }
+
+/* A pull request: its number, what it is, CI, what it waits for, the last activity, its
+   reviewers stacked one to a line, and how long it has waited. */
+.review-row {
+  display: grid;
+  grid-template-columns: 3.6rem minmax(0, 1fr) .9rem 4.6rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
+  align-items: start;
+  gap: 0 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--screen-row-line);
+}
+.review-row:hover { background: #16261e; }
+.review-row.is-changed-since-look { box-shadow: inset 3px 0 var(--screen-amber); }
+.review-head { padding-block: 0 2px; border-top: 0; color: var(--screen-dim); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; }
+.review-head:hover { background: none; }
+.review-head > :last-child { text-align: end; }
+
+.review-number { color: var(--screen-green); }
+.review-number.is-draft { color: #8a9d93; }
+.review-title { display: block; color: var(--screen-bright); font: 500 .86rem/1.35 var(--sans); overflow-wrap: anywhere; }
+.review-under-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; font-size: .66rem; }
+.review-repo { color: var(--screen-dim); }
+.review-decision { font-weight: 600; }
+.review-decision.approved { color: var(--screen-green); }
+.review-decision.changes { color: var(--screen-red); }
+.review-worktree { max-width: 100%; padding: 0 6px; border-radius: 999px; background: #13283a; color: #8ec5f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reviews-screen a.review-worktree { color: #8ec5f0; }
+
+.review-ci.pass { color: var(--screen-green); }
+.review-ci.fail { color: var(--screen-red); }
+.review-ci.run { color: var(--screen-amber); }
+.review-next-step { color: #5f7a6a; font-weight: 600; }
+.review-next-step.ask { color: var(--screen-blue); }
+.review-next-step.warn, .review-next-step.reply { color: var(--screen-amber); }
+.review-next-step.late { color: var(--screen-red); }
+.review-next-step.go { color: var(--screen-green); }
+.review-activity { color: var(--screen-muted); font-size: .68rem; overflow-wrap: anywhere; }
+.review-wait { text-align: end; font-size: .68rem; white-space: nowrap; }
+.review-wait.warn { color: var(--screen-amber); font-weight: 600; }
+.review-wait.late { color: var(--screen-red); font-weight: 600; }
+
+/* The reviewers column: under each word, its reviewers, one to a line. */
+.review-reviewers { display: grid; gap: 5px; font-size: .66rem; }
+.reviewer-group { display: grid; justify-items: start; gap: 2px; }
+.reviewer-group-label { color: var(--screen-dim); }
+.reviewer { max-width: 100%; padding: 0 5px; border: 1px solid #2c4236; border-radius: 3px; color: var(--screen-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reviewer-mark { margin-inline-end: 4px; }
+.reviewer.approved { border-color: #2f6b45; color: var(--screen-green); }
+.reviewer.changes { border-color: #7a3a33; color: var(--screen-red); }
+.reviewer.commented { border-color: #2f5d6b; color: var(--screen-blue); }
+.reviewer.dismissed { color: var(--screen-dim); text-decoration: line-through; }
+.reviewer.team { background: var(--screen-row-line); color: var(--screen-text); }
+
+/* Too narrow for seven columns: the number, the title and the wait on one line, and the rest under the title. */
+@media (max-width: 900px) {
+  .review-row { grid-template-columns: 3.6rem minmax(0, 1fr) 5.4rem; gap: 3px 10px; }
+  .review-head { display: none; }
+  .review-about { grid-column: 2; grid-row: 1; }
+  .review-wait { grid-column: 3; grid-row: 1; }
+  .review-ci, .review-next-step, .review-activity, .review-reviewers { grid-column: 2; }
+  .review-ci:empty, .review-next-step:empty, .review-activity:empty, .review-reviewers:empty { display: none; }
+  .review-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-counter:nth-child(3) { border-left: 0; }
+  .review-counter:nth-child(n + 3) { border-top: 1px solid var(--screen-line); }
+}

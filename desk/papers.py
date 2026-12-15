@@ -55,13 +55,12 @@ from .domain import (
     Working,
 )
 
-SectionId = Literal["my_notes", "needs_me", "reviews", "agents", "low_priority"]
+SectionId = Literal["my_notes", "needs_me", "agents", "low_priority"]
 # Where a paper is: drawn on the desk, or listed under the heading as muted or put away.
 PaperPlace = Literal["on_desk", "muted", "put_away"]
 SECTIONS: tuple[tuple[SectionId, str], ...] = (
     ("my_notes", "My notes"),
     ("needs_me", "Needs me"),
-    ("reviews", "Reviews"),
     ("agents", "Agents at work"),
     ("low_priority", "Low priority"),
 )
@@ -150,9 +149,9 @@ class Volatile:
     mark_label_by_id: Mapping[str, str] = field(default_factory=dict)
 
 
-# How an entry is coloured, where entries with one id differ: a pull request's number by whether
-# it's open or a draft, and its author by whether that's Peter.
-EntryTone = Literal["", "open", "draft", "mine", "theirs"]
+# How an entry is coloured: a pull request's number by whether it's open or a draft, and its
+# author as someone else's name.
+EntryTone = Literal["", "open", "draft", "theirs"]
 
 
 @dataclass(frozen=True)
@@ -160,8 +159,8 @@ class Entry:
     """One thing that a row of diffweb's HUD says about a pull request, as a part of its paper's
     first two lines. The page draws the label, the text and the age in that order."""
 
-    # Which entry it is: "repo", "number", "diffweb", "worktree", "author", "ready_for",
-    # "last_activity" or "needs_reply".
+    # Which entry it is: "repo", "number", "diffweb", "worktree", "author", "ready_for" or
+    # "last_activity".
     id: str
     label: str = ""  # what the text or the age is, shown before it: "ready for". "": it needs none
     # What it says, apart from any age: "ionics", "#412", "jon committed ·". The age, for an entry
@@ -337,8 +336,104 @@ class ActionView:
 
 
 @dataclass(frozen=True)
+class ReviewerView:
+    """One line of a pull request's reviewers column: its author, someone who reviewed it, or
+    someone whose review is still asked for."""
+
+    label: str  # "@mike-oi", "you", or a team as "OxIonics/science"
+    mark: str  # how they reviewed: "✓", "✗", "○" or "–". "": they haven't, or it's the author
+    tone: Literal["", "approved", "changes", "commented", "dismissed", "team"]
+    tooltip: str  # "mike-oi approved"
+
+
+@dataclass(frozen=True)
+class ReviewerGroupView:
+    """The reviewers that one word covers, stacked under it: "by", "reviewed" or "waiting on"."""
+
+    label: str
+    reviewers: tuple[ReviewerView, ...]
+
+
+@dataclass(frozen=True)
+class CiView:
+    """The state of a pull request's CI, as the HUD marks it."""
+
+    mark: str  # "✓", "✗" or "●"
+    tone: Literal["pass", "fail", "run"]
+    tooltip: str  # "CI passed"
+
+
+@dataclass(frozen=True)
+class ReviewRowVolatile:
+    """The parts of a row that change as time passes."""
+
+    activity_age: str  # how long ago the last activity was: "3d". "": nothing has happened on it
+    # How long it has waited: "ignored 53d" or "ready 2h" on a review request, and how long a
+    # draft has been quiet: "6d". "": one of my open pull requests.
+    wait_label: str
+
+
+@dataclass(frozen=True)
+class ReviewRowView:
+    """A pull request, as a row of the reviews module."""
+
+    id: str  # the pull request's paper id, which a review request that's urgent has a paper under too
+    repo: str  # without its owner, like the HUD
+    number_label: str  # "#412"
+    url: str  # on GitHub
+    is_draft: bool
+    title: str
+    diffweb_url: str | None  # diffweb's page for it. None: desk has no diffweb to link to
+    ci: CiView | None  # None: no CI, or diffweb didn't check it
+    activity_label: str  # the last activity, by anyone: "claude commented". "": nothing has happened on it
+    next_step_label: str  # what it waits for: "review", "merge" or "↩ reply". "" on a quiet draft
+    # "ask": my review. "warn" and "late": the same, ignored long enough to be important and urgent.
+    # "go": I can merge it. "reply": my reply. "": someone else's review, so nothing for me.
+    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply"]
+    decision_label: str  # "approved", "changes requested" or "✓ ready to merge". "": none of them
+    decision_tone: Literal["", "approved", "changes"]
+    reviewer_groups: tuple[ReviewerGroupView, ...]
+    worktree_name: str  # the local worktree on its branch. "": none
+    worktree_url: str | None  # diffweb's page for that worktree's diff
+    # It's new in the module since Peter's last look.
+    changed_since_look: bool
+    volatile: ReviewRowVolatile
+    # Changes exactly when something other than `changed_since_look` and `volatile` changes.
+    fingerprint: str = ""
+
+
+@dataclass(frozen=True)
+class ReviewGroupView:
+    """The rows under one heading of the reviews module."""
+
+    id: Literal["your_move", "waiting_on_others", "drafts"]
+    title: str
+    rows: tuple[ReviewRowView, ...]
+    note: str = ""  # beside the heading. "": none
+
+
+@dataclass(frozen=True)
+class ReviewCounterView:
+    """One of the counts across the top of the reviews module."""
+
+    count: int
+    label: str  # "to review"
+    tone: Literal["ask", "reply", "go", "late"]  # the colour of a count that isn't 0
+
+
+@dataclass(frozen=True)
+class ReviewsView:
+    """The reviews module: every pull request that waits for my review, and every open one of mine."""
+
+    counters: tuple[ReviewCounterView, ...]
+    groups: tuple[ReviewGroupView, ...]  # a group with no rows is left out
+    checked_label: str  # "checked 40s ago". "": the pull requests were never fetched
+
+
+@dataclass(frozen=True)
 class DeskView:
     sections: tuple[SectionView, ...]
+    reviews: ReviewsView
     muted: tuple[OffDeskPaperView, ...]
     put_away: tuple[OffDeskPaperView, ...]
     notices: tuple[str, ...]
@@ -380,12 +475,13 @@ def build_view(
         *(
             _pr_paper(
                 pr,
-                prefs.get(pr.paper_id, PaperPrefs()),
+                flag,
                 rules,
                 now,
                 changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
             )
             for pr in snapshot.prs
+            if not pr.mine and (flag := _review_flag(pr, rules, now)) is not None and flag.level == "urgent"
         ),
     ]:
         paper_prefs = prefs.get(paper.id, PaperPrefs())
@@ -407,6 +503,7 @@ def build_view(
         sections=tuple(
             SectionView(id, title, tuple(p for p in papers if p.section == id)) for id, title in SECTIONS
         ),
+        reviews=build_reviews(snapshot, rules, now, looked_at),
         muted=tuple(muted),
         put_away=tuple(put_away),
         notices=tuple(_notices(snapshot, now)),
@@ -912,43 +1009,39 @@ def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:
 
 
 # --- pull requests ------------------------------------------------------------
+#
+# Every pull request is a row of the reviews module (see "the reviews module" below). A review
+# request that's been ignored long enough to be urgent is also a paper in "Needs me", so that it
+# can't sit unseen in the module: that paper can be muted, and it's the paper that's flagged.
+
+
+def _review_flag(pr: PullRequest, rules: Rules, now: float) -> Flag | None:
+    """How long a review request has been ignored, as a flag. None: not long enough to flag."""
+    return _flag(rules.pr_review, now - pr.waiting_since)
 
 
 def _pr_paper(
-    pr: PullRequest, prefs: PaperPrefs, rules: Rules, now: float, changed_since_look: bool
+    pr: PullRequest, flag: Flag, rules: Rules, now: float, changed_since_look: bool
 ) -> tuple[PaperView, float, tuple[float, ...]]:
+    """The paper of a review request that's flagged urgent."""
     diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
     links = [Link("GitHub PR", pr.url)]
     if diffweb_url:
         links.insert(0, Link("Open in diffweb", _diffweb_pr_url(diffweb_url, pr)))
         if pr.worktree:
             links.append(Link(f"Worktree {pr.worktree.name}", _diffweb_worktree_url(diffweb_url, pr.worktree)))
-    if pr.mine:
-        flag = None
-        note = "Draft" if pr.draft else "Waiting on reviewers"
-        quiet_for = now - pr.updated_at
-        wait_note = f"Last changed {_duration_words(quiet_for)} ago"
-        age = _duration_short(quiet_for)
-        rank: tuple[float, ...] = (5, quiet_for)
-    else:
-        ignored_for = now - pr.waiting_since
-        flag = _flag(rules.pr_review, ignored_for)
-        note = ""
-        wait_note = f"Ignored {_duration_words(ignored_for)}" if flag else f"Waiting {_duration_words(ignored_for)} for your review"
-        age = _duration_short(ignored_for)
-        rank = (_flag_rank(flag), -ignored_for)
-    urgent = flag is not None and flag.level == "urgent"
+    ignored_for = now - pr.waiting_since
     entries_under_title, entry_age_by_id = _entries_under_title(pr, diffweb_url, now)
     paper = PaperView(
         id=pr.paper_id,
         kind="pr",
-        section="needs_me" if urgent else "reviews",
-        ownership="mine" if pr.mine else "theirs",
-        ownership_label="By me" if pr.mine else f"From {pr.author}",
+        section="needs_me",
+        ownership="theirs",
+        ownership_label=f"From {pr.author}",
         kind_label=f"PR #{pr.number}",
         title=pr.title,
         title_html=escape(pr.title),
-        note_html=note,
+        note_html="",
         lead_html="",
         todos=(),
         todo_summary="",
@@ -959,20 +1052,24 @@ def _pr_paper(
         entries_before_title=_entries_before_title(pr, diffweb_url),
         entries_under_title=entries_under_title,
         flag=flag,
-        tone="urgent" if urgent else "",
-        minimised=_minimised(prefs, default=flag is None, urgent=urgent),
-        can_minimise=not urgent,
-        mute_groups=() if pr.mine else _MUTE_GROUPS,
-        can_put_away=pr.mine,
+        tone="urgent",
+        minimised=False,
+        can_minimise=False,
+        mute_groups=_MUTE_GROUPS,
+        can_put_away=False,
         editable_note=None,
         desk_choice=None,
         revision=None,
         changed_since_look=changed_since_look,
         volatile=Volatile(
-            age=age, wait_note=wait_note, freshness="", freshness_tone="idle", entry_age_by_id=entry_age_by_id
+            age=_duration_short(ignored_for),
+            wait_note=f"Ignored {_duration_words(ignored_for)}",
+            freshness="",
+            freshness_tone="idle",
+            entry_age_by_id=entry_age_by_id,
         ),
     )
-    return paper, pr.updated_at, rank
+    return paper, pr.updated_at, (_flag_rank(flag), -ignored_for)
 
 
 # The entries of a pull request's paper are what a row of diffweb's HUD says about the pull
@@ -1028,24 +1125,17 @@ def _entries_under_title(
                 url=_diffweb_worktree_url(diffweb_url, pr.worktree) if diffweb_url else None,
             )
         )
-    if pr.mine:
-        entries.append(Entry(id="author", text="By me", tone="mine"))
-    else:
-        entries.append(Entry(id="author", text=pr.author, tooltip="Author", tone="theirs"))
+    entries.append(Entry(id="author", text=pr.author, tooltip="Author", tone="theirs"))
     if pr.draft:
         # What the HUD's "ready for" column says of a draft.
         entries.append(Entry(id="ready_for", text="draft"))
-    elif not pr.mine and pr.ready_at is not None:
-        # The HUD has this column for review requests only.
+    elif pr.ready_at is not None:
         entries.append(Entry(id="ready_for", label="ready for"))
         age_by_id["ready_for"] = _duration_short(now - pr.ready_at)
     if pr.last_activity:
         # The dot is the HUD's, between what happened and how long ago.
         entries.append(Entry(id="last_activity", text=f"{_activity_label(pr.last_activity, pr)} ·", tooltip="Last activity"))
         age_by_id["last_activity"] = _duration_short(now - pr.last_activity.happened_at)
-    if pr.mine and pr.needs_reply:
-        # The HUD marks this on my own pull requests only.
-        entries.append(Entry(id="needs_reply", text="↩ needs your reply"))
     return tuple(entries), age_by_id
 
 
@@ -1080,6 +1170,159 @@ def _activity_label(activity: PrActivity, pr: PullRequest) -> str:
         case "review":
             verb = _REVIEW_VERBS.get(activity.review_state or "", "reviewed")
     return f"{who} {verb}"
+
+
+# --- the reviews module -------------------------------------------------------
+#
+# The pull requests in the groups of the third reviews mockup (desk/mockups/reviews-mix.html):
+# what's mine to do next, what waits on someone else, and my drafts. Each row says what diffweb's
+# HUD says of the pull request, with its reviewers stacked in a column of their own.
+
+# How a review is marked, by GitHub's state of it: the HUD's marks and its tooltip verbs.
+_REVIEW_MARKS: dict[str, tuple[str, Literal["approved", "changes", "commented", "dismissed"], str]] = {
+    "APPROVED": ("✓", "approved", "approved"),
+    "CHANGES_REQUESTED": ("✗", "changes", "requested changes"),
+    "COMMENTED": ("○", "commented", "commented"),
+    "DISMISSED": ("–", "dismissed", "had their review dismissed"),
+}
+# How CI is marked, by GitHub's rollup of the head commit's checks, as the HUD marks it.
+_CI_VIEWS = {
+    "SUCCESS": CiView("✓", "pass", "CI passed"),
+    "FAILURE": CiView("✗", "fail", "CI failed"),
+    "ERROR": CiView("✗", "fail", "CI errored"),
+    "PENDING": CiView("●", "run", "CI is running"),
+    "EXPECTED": CiView("●", "run", "CI is waiting for a check to report"),
+}
+
+
+def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: float | None) -> ReviewsView:
+    diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
+
+    def rows(prs: Sequence[PullRequest]) -> tuple[ReviewRowView, ...]:
+        return tuple(
+            _review_row(
+                pr,
+                rules,
+                diffweb_url,
+                now,
+                changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
+            )
+            for pr in prs
+        )
+
+    def quietest_last(prs: Sequence[PullRequest]) -> list[PullRequest]:
+        return sorted(prs, key=lambda pr: -pr.updated_at)
+
+    mine = [pr for pr in snapshot.prs if pr.mine]
+    # The longest ignored first: the urgent ones, then the important ones, then the rest.
+    to_review = sorted((pr for pr in snapshot.prs if not pr.mine), key=lambda pr: pr.waiting_since)
+    to_merge = quietest_last([pr for pr in mine if pr.ready_to_merge])
+    # A draft that needs my reply is mine to move too.
+    to_reply = quietest_last([pr for pr in mine if pr.needs_reply and not pr.ready_to_merge])
+    quiet = [pr for pr in mine if not pr.ready_to_merge and not pr.needs_reply]
+    groups = (
+        ReviewGroupView("your_move", "Your move", rows([*to_review, *to_merge, *to_reply])),
+        ReviewGroupView("waiting_on_others", "Waiting on others", rows(quietest_last([pr for pr in quiet if not pr.draft]))),
+        ReviewGroupView(
+            "drafts",
+            "Drafts",
+            rows(quietest_last([pr for pr in quiet if pr.draft])),
+            note='a draft that needs your reply is in "Your move"',
+        ),
+    )
+    failing_count = sum(pr.ci in ("FAILURE", "ERROR") for pr in snapshot.prs)
+    return ReviewsView(
+        counters=(
+            ReviewCounterView(len(to_review), "to review", "ask"),
+            ReviewCounterView(len(to_reply), "need your reply", "reply"),
+            ReviewCounterView(len(to_merge), "ready to merge", "go"),
+            ReviewCounterView(failing_count, "CI failing", "late"),
+        ),
+        groups=tuple(group for group in groups if group.rows),
+        checked_label=f"checked {_duration_short(now - snapshot.fetched_at)} ago" if snapshot.fetched_at is not None else "",
+    )
+
+
+def _review_row(
+    pr: PullRequest, rules: Rules, diffweb_url: str | None, now: float, changed_since_look: bool
+) -> ReviewRowView:
+    next_step_label: str
+    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply"]
+    wait_label = ""
+    if not pr.mine:
+        flag = _review_flag(pr, rules, now)
+        next_step_label = "review"
+        next_step_tone = {"urgent": "late", "important": "warn"}.get(flag.level, "ask") if flag else "ask"
+        if flag:
+            wait_label = f"ignored {_duration_short(now - pr.waiting_since)}"
+        elif pr.ready_at is not None:
+            wait_label = f"ready {_duration_short(now - pr.ready_at)}"
+    elif pr.ready_to_merge:
+        next_step_label, next_step_tone = "merge", "go"
+    elif pr.needs_reply:
+        next_step_label, next_step_tone = "↩ reply", "reply"
+    elif pr.draft:
+        next_step_label, next_step_tone = "", ""
+        wait_label = _duration_short(now - pr.updated_at)
+    else:
+        next_step_label, next_step_tone = "review", ""
+    decision_label, decision_tone = "", ""
+    if pr.ready_to_merge:
+        decision_label, decision_tone = "✓ ready to merge", "approved"
+    elif pr.decision == "APPROVED":
+        decision_label, decision_tone = "approved", "approved"
+    elif pr.decision == "CHANGES_REQUESTED":
+        decision_label, decision_tone = "changes requested", "changes"
+    row = ReviewRowView(
+        id=pr.paper_id,
+        repo=pr.repo.split("/")[-1],
+        number_label=f"#{pr.number}",
+        url=pr.url,
+        is_draft=pr.draft,
+        title=pr.title,
+        diffweb_url=_diffweb_pr_url(diffweb_url, pr) if diffweb_url else None,
+        ci=_CI_VIEWS.get(pr.ci or ""),
+        activity_label=_activity_label(pr.last_activity, pr) if pr.last_activity else "",
+        next_step_label=next_step_label,
+        next_step_tone=next_step_tone,
+        decision_label=decision_label,
+        decision_tone=decision_tone,  # type: ignore[arg-type]
+        reviewer_groups=_reviewer_groups(pr),
+        worktree_name=pr.worktree.name if pr.worktree else "",
+        worktree_url=_diffweb_worktree_url(diffweb_url, pr.worktree) if diffweb_url and pr.worktree else None,
+        changed_since_look=changed_since_look,
+        volatile=ReviewRowVolatile(
+            activity_age=_duration_short(now - pr.last_activity.happened_at) if pr.last_activity else "",
+            wait_label=wait_label,
+        ),
+    )
+    stable = asdict(row)
+    del stable["changed_since_look"], stable["volatile"], stable["fingerprint"]
+    return replace(row, fingerprint=hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16])
+
+
+def _reviewer_groups(pr: PullRequest) -> tuple[ReviewerGroupView, ...]:
+    """The reviewers column of a row: the author of a review request, who reviewed and how, and
+    who it's still waiting on. A group with nobody in it is left out."""
+    groups: list[ReviewerGroupView] = []
+    if not pr.mine:
+        groups.append(ReviewerGroupView("by", (ReviewerView(f"@{pr.author}", "", "", "Author"),)))
+    reviewed: list[ReviewerView] = []
+    for review in pr.reviews:
+        mark, tone, verb = _REVIEW_MARKS.get(review.state, ("?", "", review.state.lower()))
+        who = "you" if review.by_me else f"@{review.name}"
+        reviewed.append(ReviewerView(who, mark, tone, f"{'You' if review.by_me else review.name} {verb}"))  # type: ignore[arg-type]
+    if reviewed:
+        groups.append(ReviewerGroupView("reviewed", tuple(reviewed)))
+    waiting_on = tuple(
+        ReviewerView(reviewer.name, "", "team", "team review requested")
+        if reviewer.kind == "team"
+        else ReviewerView("you" if reviewer.is_me else f"@{reviewer.name}", "", "", "review requested")
+        for reviewer in pr.requested_reviewers
+    )
+    if waiting_on:
+        groups.append(ReviewerGroupView("waiting on", waiting_on))
+    return tuple(groups)
 
 
 # --- notes --------------------------------------------------------------------

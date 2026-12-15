@@ -151,8 +151,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   nothing held it reads "Up to date" and can't be pressed. Papers that only
   changed their order within a section aren't counted, and move at the next
   update. Six things keep up without the button: the text that tells the time
-  ("updated 40s ago", "back in 52 min", the ages on a pull request's second
-  line) and the revision label ("r5"), both on a paper with no held change, the browser tab's title, the count in the
+  ("updated 40s ago", "back in 52 min", the ages on a pull request's paper
+  and on its row in the reviews module) and the revision label ("r5"), both on a paper with no held change, the browser tab's title, the count in the
   heading, the notices, and what the undo and redo buttons would do. What you do
   to a paper yourself (mute, put away, take out, contract, expand, save a
   note, choose a revision, press a choice, mark text, undo, redo) is drawn at once, on that paper only:
@@ -171,15 +171,17 @@ sources of remote images are removed. Pictures must be attached, not linked.
     window. So what one window outlines isn't outlined when another window
     updates later: by then it's from before the last look.
 - **Sections**: "My notes", across the top, holds your notes. "Needs me" holds
-  status updates that need input or failed, and urgent reviews. "Reviews"
-  holds the other review requests and your own PRs. "Agents at work" holds the
-  other status updates. "Low priority", across the bottom, holds every status
+  status updates that need input or failed, and the review requests you've
+  ignored long enough to be URGENT. "Agents at work" holds the other status
+  updates. "Reviews" isn't a section of papers: it's the reviews module, which
+  lists every pull request (see "The reviews module"). "Low priority", across the bottom, holds every status
   update that's low priority, whatever its state: none of those is in "Needs
   me" or "Agents at work". A status update that you made urgent is in "Needs
   me", whatever its state.
-  - Between the notes and "Low priority" there are two columns: "Needs me"
-    with "Reviews" under it, and "Agents at work" beside both, a little wider.
-    Up to 900px wide it's one column, in the order above.
+  - Between the notes and "Low priority" there are two columns, "Needs me"
+    and "Agents at work", which is a little wider. "Reviews" is across the
+    desk under both. Up to 900px wide it's one column: the notes, "Needs me",
+    "Agents at work", "Reviews", "Low priority".
 - **Choosing a priority**: an open status update has a list beside its corner
   button that reads its priority: "Urgent", "Normal" or "Low". Choosing
   another changes the paper straight away.
@@ -208,35 +210,69 @@ sources of remote images are removed. Pictures must be attached, not linked.
   said, so a post that changes it is a change like any other: the paper is
   outlined, and it comes back if it was put away. A paper that goes from low
   priority to normal moves to the section its state gives it, open.
-- **Pull requests**: a pull request's paper starts with two lines that say
-  what its row on diffweb's HUD says, in the HUD's order. They're the same on
-  a contracted paper and on an open one.
-  - The first line is the repo, the number, diffweb's icon, then the title in
-    full, on as many lines as it needs. The number is green for an open pull
-    request and grey for a draft, and links to GitHub. The icon links to
+- **The reviews module**: "Reviews" is a dark screen in the look of diffweb's
+  HUD, with every pull request as a row: the ones that wait for your review,
+  and your own open ones. Nothing in it can be muted, contracted or put away.
+  - Across the top are four counts: "to review", "need your reply", "ready to
+    merge" and "CI failing". A count of 0 is grey.
+  - The rows are in three groups, and a group with no rows isn't drawn:
+    - "Your move": the review requests, longest waiting first; then your pull
+      requests that are ready to merge; then the ones that need your reply,
+      drafts too.
+    - "Waiting on others": your other open pull requests.
+    - "Drafts": your other drafts.
+    - Your own are ordered by when they last changed, newest first.
+  - A row reads, left to right:
+    - The number, green for an open pull request and grey for a draft. It
+      links to GitHub.
+    - The title in full, which links to diffweb's page for the pull request.
+      Under it: the repo; "approved", "changes requested" or "✓ ready to
+      merge"; and the worktree on this machine that's on its branch, which
+      links to that worktree's diff on diffweb.
+    - CI, as the HUD marks it: ✓ passed, ✗ failed, ● running. diffweb checks
+      CI only on your own open pull requests that aren't drafts, so the others
+      have no mark.
+    - What it waits for: "review" (blue when it's yours to do, amber once
+      it's IMPORTANT, red once it's URGENT, and grey when it's someone
+      else's), "merge" or "↩ reply". A quiet draft has none.
+    - The last activity, by anyone: "amy approved · 2h", "you committed · 5m".
+      On a review request, its author is "author" there.
+    - The reviewers, in a column of their own with one reviewer to a line.
+      Under "by" is the author, on a review request. Under "reviewed" is
+      everyone who reviewed it, marked ✓ approved, ✗ changes requested,
+      ○ commented, or struck through when the review was dismissed. Under
+      "waiting on" is everyone still asked, people and teams. You are "you".
+    - How long it has waited: "ignored 3d" on a review request that's
+      flagged, counted from when your review was last asked for; "ready 3h"
+      on one that isn't, counted from when it became ready for review; and on
+      a quiet draft, how long since it last changed.
+  - "ready to merge" and "needs your reply" are diffweb's rules. It needs your
+    reply when someone other than you spoke last and it wasn't an approval;
+    bots don't count.
+  - A change to a row (other than its ages) is held until you press the
+    update button, like a change to a paper, and counts in "Show 3 updates". A row that's new
+    since the look before your last one has an amber left edge.
+  - "checked 40s ago" is how long since desk last got the pull requests from
+    diffweb.
+- **Pull requests in "Needs me"**: a review request that's URGENT is also a
+  paper in "Needs me", so that one you're ignoring can't sit unseen in the
+  module. It's red, it can't be contracted or put away, and it can be muted:
+  that takes the paper off the desk until the mute ends, and leaves its row.
+  Other pull requests have no paper.
+  - The paper starts with two lines that say what its row on diffweb's HUD
+    says, in the HUD's order. The first is the repo, the number, diffweb's
+    icon, then the title in full. The number links to GitHub, and the icon to
     diffweb's page for the pull request.
-  - The second line is the rest of the row. "worktree" is there when a
-    worktree on this machine is on the pull request's branch, and links to
-    its diff on diffweb; its tooltip names the worktree, and so does a link
-    on the open paper. Then the author ("By me" on your own). Then, on a
-    review request, "ready for 3h": how long since it became ready for
-    review, or "draft". Then the last activity, by anyone: "amy approved ·
-    2h", "you commented · 5m". The author of someone else's pull request is
-    "author" there ("author committed · 2h"), because the line has already
-    named them. On your own pull requests, "↩ needs your reply" follows when
-    someone other than you spoke last and it wasn't an approval; bots don't
-    count.
-  - The line is one line where it fits. Where it doesn't (two long logins in
-    a narrow section), it wraps between entries, and nothing is cut short.
+  - The second is "worktree" when a worktree on this machine is on the pull
+    request's branch (it links to its diff on diffweb), the author, "ready
+    for 3h" (how long since it became ready for review) and the last
+    activity. It wraps between entries where it doesn't fit.
   - Ages are short: "40s", "5m", "3h", "2d". A new last activity is a change
     to the paper, held like any other until you press the update button.
-  - "ready for" counts from when the pull request became ready. The flags,
-    and "Waiting 3 hours for your review" on the open paper, count from when
-    your review was last asked for, so the two can differ.
+  - "ready for" counts from when the pull request became ready. The flag and
+    "Ignored 3 days" count from when your review was last asked for, so the
+    two can differ.
   - A worktree made since the last refresh shows up at the next one.
-  - Not shown yet: the review decision, who has reviewed and who's still
-    asked, CI and whether it's ready to merge. desk fetches them with the
-    rest, but the page doesn't draw them.
 - **Notes**: "Write a note" in "My notes" opens a new note to type in. It's
   markdown: the first line is the title (leading `#`s are taken off) and the
   rest is the body. A URL written out (`https://...`) becomes a link.
@@ -345,6 +381,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   for (or the PR became ready, if that's later) and URGENT after 2. A status
   update that needs input follows the same rule, counted from when it first
   asked; a different question starts again. An urgent paper can't be minimised.
+  A review request that's IMPORTANT is amber in the reviews module; one that's
+  URGENT is red there, and is a paper in "Needs me" as well.
   A low-priority status update is never flagged, however long it has asked.
   If its agent posts it again without `priority: low`, the count starts at
   that post: the time it asked as low priority isn't time you ignored it.
@@ -356,8 +394,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   Either way the paper is muted straight away. Muted papers are listed under
   the heading, with "Unmute". A mute on a status update ends early if the
   agent asks for something else or changes state.
-- **Put away**: takes a status update or one of your own PRs off the desk
-  until the agent posts something different or the PR is updated. Posting the
+- **Put away**: takes a status update off the desk
+  until the agent posts something different. Posting the
   same content again doesn't bring it back. Put-away papers are listed under
   the heading too, with "Take out". A note that's put away stays away until
   you take it out.
@@ -517,7 +555,8 @@ The API:
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited. Its `marks` are those shown on that revision, and its `mark_control` is the latest revision's.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.
 - In `GET /api/desk`, each paper's `revision` says which revision it shows: its `number`, its `label` ("r5", or "r2 of 5" on an earlier one), `is_latest`, and its `previous_number`. It's null on a pull request. Like `volatile` and `changed_since_look`, it isn't part of the paper's `fingerprint`: posting the same content again changes the revision. It changes nothing else, unless a choice had been pressed on the revision before: the new revision offers the choices afresh, which is a change to `desk_choice` and so to the fingerprint.
-- In `GET /api/desk`, a pull request's `entries_before_title` and `entries_under_title` are its entries: what a row of diffweb's HUD says about it, worded and ordered by the server, for the title's line and for the line under it. Both are empty on a status update and on a note. Each entry has an `id` (`repo`, `number`, `diffweb`, `worktree`, `author`, `ready_for`, `last_activity` or `needs_reply`), a `label` that's drawn before its text ("ready for"; "" when it needs none), its `text` ("widgets", "#412", "amy approved ·"), a `tooltip`, the `url` it links to (null when it isn't a link), an `icon` ("diffweb" when it's drawn as that icon with `text` as the icon's name, else ""), and a `tone` for its colour ("open" or "draft" on the number, "mine" or "theirs" on the author, else ""). The age that follows an entry's text is in `volatile.entry_age_by_id` (`{"ready_for": "3h", "last_activity": "2h"}`), so the ages aren't part of the `fingerprint` and everything else about the entries is.
+- In `GET /api/desk`, `reviews` is the reviews module, worded and ordered by the server. It has the `counters` (each a `count`, a `label` and a `tone`), `checked_label` ("checked 40s ago"), and the `groups` that have rows: each has an `id` (`your_move`, `waiting_on_others` or `drafts`), a `title`, a `note` and its `rows`. A row has the pull request's paper id as its `id`, `repo`, `number_label`, `url` (GitHub), `is_draft`, `title`, `diffweb_url`, `ci` (a `mark`, a `tone` and a `tooltip`, or null), `next_step_label` and `next_step_tone`, `decision_label` and `decision_tone`, `worktree_name` and `worktree_url`, and `reviewer_groups`: each a `label` ("by", "reviewed", "waiting on") and its `reviewers`, each with a `label`, a `mark`, a `tone` and a `tooltip`. Its `activity_label` is the last activity ("amy approved"). Its `volatile` has `activity_age` ("2h") and `wait_label`, the two that tell the time. Its `fingerprint` changes exactly when something other than `volatile` and `changed_since_look` changes. A pull request is in `sections` as a paper too only when it's an urgent review request.
+- In `GET /api/desk`, a pull request's `entries_before_title` and `entries_under_title` are its entries: what a row of diffweb's HUD says about it, worded and ordered by the server, for the title's line and for the line under it. Both are empty on a status update and on a note. Each entry has an `id` (`repo`, `number`, `diffweb`, `worktree`, `author`, `ready_for` or `last_activity`), a `label` that's drawn before its text ("ready for"; "" when it needs none), its `text` ("widgets", "#412", "amy approved ·"), a `tooltip`, the `url` it links to (null when it isn't a link), an `icon` ("diffweb" when it's drawn as that icon with `text` as the icon's name, else ""), and a `tone` for its colour ("open" or "draft" on the number, "theirs" on the author, else ""). The age that follows an entry's text is in `volatile.entry_age_by_id` (`{"ready_for": "3h", "last_activity": "2h"}`), so the ages aren't part of the `fingerprint` and everything else about the entries is.
 - In `GET /api/desk`, each paper's `desk_choice` is its desk choice, or null when the revision shown offers no choices and none was chosen on it. It has a `caption` ("Send able-crane one of these"); the `choices`, each with its `label`, the `delivery_line` that pressing it types, `send_text`, the end of that line that the agent wrote ("" when the line is only the label's), and `is_chosen`; `can_choose`, which is false when the buttons are to be drawn disabled; and `problem`, one line that says why no choice can be pressed, or what went wrong with the last one pressed: why nothing was typed, or what to look for in the agent's pane when the line was typed ("" when neither). `volatile.choice_outcome_label` says which choice Peter pressed last on the revision, and how long ago: 'You chose "Merge now" · delivered 12s ago', or 'Tried "Merge now" 12s ago' ("" when none). At an earlier revision, `caption` and `problem` are "", `choices` is empty, and `desk_choice` is there only when a choice was delivered on it.
 - In `GET /api/desk`, each paper's `section` is `low_priority` for a status update that's low priority: Peter chose "Low" for it, or he chose nothing and its latest revision was posted with `priority: low`. Its `priority_label` is the label the page draws on it ("Low priority"), and it's "" on every other paper. At an earlier revision the label says what that revision was posted as, while `section` is where the paper is now.
 - `POST /api/papers/priority`: choose a status update's priority. The body is `{"paper_id": ..., "priority": "urgent" | "normal" | "low"}`. It answers with the whole desk, like the other paper actions. Choosing the priority the paper has changes nothing. A paper that isn't a status update, or one that's muted or put away, is a 409.

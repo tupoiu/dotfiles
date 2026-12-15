@@ -34,9 +34,11 @@ from desk.domain import (
     NotConfirmed,
     PrActivity,
     PullRequest,
+    RequestedReviewer,
+    Review,
     StatusKey,
 )
-from desk.papers import Rules, UrgencyRule
+from desk.papers import PaperView, Rules, UrgencyRule
 from desk.service import Desk, UploadedFile
 from desk.store import Store
 
@@ -163,6 +165,16 @@ def note_id(desk: Desk, title: str) -> str:
     return paper.editable_note.note_id
 
 
+def papers_in(desk: Desk, section_id: str) -> tuple[PaperView, ...]:
+    (section,) = [s for s in desk.view().sections if s.id == section_id]
+    return section.papers
+
+
+# The id of each area of the desk, in the order they're drawn. The reviews module isn't a section
+# of papers, so its area has no section id: it's "reviews" here.
+AREA_ID_JS = "(area.dataset.section ?? (area.classList.contains('reviews-area') ? 'reviews' : null))"
+
+
 def poll(page: sync_api.Page) -> None:
     """Make the page ask for the desk now, as it does by itself every 5 seconds."""
     with page.expect_response("**/api/desk"):
@@ -281,8 +293,8 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
     without_looks(page)
     page.goto(url)
     expect(tablet(page, "Tests in progress")).to_be_visible()
-    assert page.locator(".area").evaluate_all("areas => areas.map(area => area.dataset.section)") == [
-        "needs_me", "reviews", "agents", "low_priority",
+    assert page.locator(".area").evaluate_all(f"areas => areas.map(area => {AREA_ID_JS})") == [
+        "needs_me", "agents", "reviews", "low_priority",
     ]
     expect(page.get_by_role("button", name="Write a note")).to_have_count(0)
 
@@ -291,63 +303,97 @@ def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: s
 
 
 def post_for_each_section(desk: Desk, pr_source: FakePrSource, agents_at_work_count: int) -> None:
-    """One status update that needs Peter, one review request, and `agents_at_work_count` agents at work."""
-    pr_source.prs = [review_request()]
+    """A note, one status update that needs Peter, `agents_at_work_count` agents at work, one
+    low-priority update, and three pull requests for the reviews module."""
+    pr_source.prs = [review_request(), reviewed_pr(), my_pr(431, "Draw the flame map legend", draft=True)]
     desk.refresh_prs()
+    desk.write_note("# Today\n\nShip notes.")
     for number in range(agents_at_work_count):
         post(desk, f"Work {number}", "Its lead.", task=f"work-{number}")
     post(desk, "Merge the fix?", "The fix is ready.", state=NEEDS_AN_ANSWER, task="ask")
+    post(desk, "Tidy the docs", "Whenever.", state="done\npriority: low", task="tidy")
 
 
 def section_boxes(page: sync_api.Page) -> dict[str, dict[str, float]]:
-    """Where each section is on the page, by its id, in the order they're drawn."""
+    """Where each area of the desk is on the page, by its id, in the order they're drawn."""
     expect(page.locator(".tablet").first).to_be_visible()  # the desk is drawn, so it can be measured
     return page.locator(".area").evaluate_all(
-        """areas => Object.fromEntries(areas.map(area => {
+        f"""areas => Object.fromEntries(areas.map(area => {{
             const box = area.getBoundingClientRect();
-            return [area.dataset.section, {left: box.left, right: box.right, top: box.top + scrollY, bottom: box.bottom + scrollY}];
-        }))"""
+            return [{AREA_ID_JS}, {{left: box.left, right: box.right, top: box.top + scrollY, bottom: box.bottom + scrollY}}];
+        }}))"""
     )
 
 
-# With 12 agents at work, that section is far taller than "Needs me" and "Reviews" together.
+# With 12 agents at work, that section is far taller than "Needs me".
 @pytest.mark.parametrize("agents_at_work_count", [1, 12])
-def test_reviews_are_under_needs_me_and_agents_at_work_is_beside_both(
+def test_the_reviews_module_is_across_the_desk_under_needs_me_and_agents_at_work_and_above_low_priority(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, agents_at_work_count: int
 ) -> None:
     page.set_viewport_size({"width": 1440, "height": 900})
     post_for_each_section(desk, pr_source, agents_at_work_count)
     page.goto(url)
     boxes = section_boxes(page)
-    needs_me, reviews, agents = boxes["needs_me"], boxes["reviews"], boxes["agents"]
-    # "Reviews" is straight under "Needs me", and as wide.
-    assert (reviews["left"], reviews["right"]) == (needs_me["left"], needs_me["right"])
-    assert 0 < reviews["top"] - needs_me["bottom"] <= 40
-    # "Agents at work" is to their right, from the top of "Needs me", and it's the wider.
+    assert list(boxes) == ["my_notes", "needs_me", "agents", "reviews", "low_priority"]
+    needs_me, agents, reviews, low_priority = boxes["needs_me"], boxes["agents"], boxes["reviews"], boxes["low_priority"]
+    # "Agents at work" is to the right of "Needs me", from the same top, and it's the wider.
     assert agents["left"] > needs_me["right"]
     assert agents["top"] == needs_me["top"]
     assert agents["right"] - agents["left"] > needs_me["right"] - needs_me["left"]
-    assert (agents["bottom"] > reviews["bottom"]) == (agents_at_work_count == 12)
+    assert (agents["bottom"] > needs_me["bottom"]) == (agents_at_work_count == 12)
+    # The module is across both, straight under the taller of them.
+    assert (reviews["left"], reviews["right"]) == (needs_me["left"], agents["right"])
+    assert 0 < reviews["top"] - max(needs_me["bottom"], agents["bottom"]) <= 40
+    expect(page.locator(".reviews-area .area-title")).to_have_text("Reviews")
+    expect(page.locator(".reviews-area .review-row[data-review-row]")).to_have_count(3)
     # The notes are above all three and the low-priority updates below, across the desk.
     assert boxes["my_notes"]["bottom"] <= needs_me["top"]
-    assert boxes["low_priority"]["top"] >= max(reviews["bottom"], agents["bottom"])
-    assert boxes["low_priority"]["right"] == agents["right"]
+    assert low_priority["top"] >= reviews["bottom"]
+    assert (low_priority["left"], low_priority["right"]) == (reviews["left"], reviews["right"])
+    # Seven columns: the reviewers are beside the title, not under it.
+    row = review_row(page, 430)
+    assert row.locator(".review-reviewers").evaluate(
+        "(reviewers) => reviewers.getBoundingClientRect().left >= reviewers.parentElement.querySelector('.review-about').getBoundingClientRect().right"
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
 @pytest.mark.parametrize("width", [390, 860])
-def test_a_narrow_desk_is_one_column_of_sections_in_the_views_order(
+def test_a_narrow_desk_is_one_column_of_areas_with_the_reviews_module_above_low_priority(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, width: int
 ) -> None:
     page.set_viewport_size({"width": width, "height": 900})
     post_for_each_section(desk, pr_source, agents_at_work_count=1)
     page.goto(url)
     boxes = section_boxes(page)
-    assert list(boxes) == ["my_notes", "needs_me", "reviews", "agents", "low_priority"]
-    sections = list(boxes.values())
-    for above, below in zip(sections, sections[1:]):
+    assert list(boxes) == ["my_notes", "needs_me", "agents", "reviews", "low_priority"]
+    areas = list(boxes.values())
+    for above, below in zip(areas, areas[1:]):
         assert above["bottom"] <= below["top"]
         assert (above["left"], above["right"]) == (below["left"], below["right"])
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    # Nothing in the module reaches past its screen, which cuts off what does.
+    screen = page.locator(".reviews-screen")
+    assert screen.evaluate("node => node.scrollWidth <= node.clientWidth")
+    for row in page.locator(".review-row[data-review-row]").all():
+        assert row.evaluate(
+            """(row) => {
+                const edge = row.getBoundingClientRect();
+                // An element that's empty isn't drawn at this width, so it has no box.
+                const drawn = [...row.querySelectorAll('*')].filter((node) => node.getClientRects().length > 0);
+                return drawn.every((node) => {
+                    const box = node.getBoundingClientRect();
+                    return box.left >= edge.left - 0.5 && box.right <= edge.right + 0.5;
+                });
+            }"""
+        )
+    # The title is whole, on as many lines as it needs, and the reviewers are under it.
+    row = review_row(page, 418)
+    expect(row.locator(".review-title")).to_have_text(LONG_TITLE)
+    expect(row.locator(".review-title")).to_be_visible()
+    assert review_row(page, 430).locator(".review-reviewers").evaluate(
+        "(reviewers) => reviewers.getBoundingClientRect().top >= reviewers.parentElement.querySelector('.review-about').getBoundingClientRect().bottom"
+    )
 
 
 # --- revisions ----------------------------------------------------------------
@@ -407,7 +453,7 @@ def test_choosing_an_earlier_revision_shows_it_dithered_with_no_actions(page: sy
     expect(paper.get_by_role("button", name="Contract: Reading the code")).to_be_enabled()
     # r1 has nothing before it.
     expect(paper.get_by_role("button", name="Go back one revision")).to_be_hidden()
-    assert desk.view().sections[3].papers[0].title == "All green"  # the desk itself is as it was
+    assert papers_in(desk, "agents")[0].title == "All green"  # the desk itself is as it was
 
 
 def test_going_back_one_revision_at_a_time_and_returning_to_the_latest(page: sync_api.Page, desk: Desk, url: str) -> None:
@@ -608,29 +654,26 @@ def test_with_a_server_from_before_revisions_the_page_shows_no_revision_label(pa
 def test_a_pull_request_has_no_revision_label(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:
-    pr_source.prs = [
-        PullRequest(
-            repo="acme/widgets", number=418, title="Add retry", url="https://github.com/acme/widgets/pull/418",
-            author="jon", body_html="<p>Body.</p>", mine=True, draft=False, waiting_since=999_000.0, updated_at=999_000.0,
-        )
-    ]
+    pr_source.prs = [review_request(ready_ago=3 * DAY)]  # ignored long enough to be urgent, so it has a paper
     desk.refresh_prs()
     page.goto(url)
-    paper = tablet(page, "Add retry")
-    paper.get_by_role("button", name="Expand: Add retry").click()
-    expect(paper.get_by_role("button", name="Contract: Add retry")).to_be_focused()
+    paper = tablet(page, LONG_TITLE)
+    expect(paper).to_have_class(re.compile("is-open"))
     expect(paper.locator(".signature")).to_be_visible()
     expect(paper.locator(".signature")).to_have_text("acme/widgets")
     expect(paper.locator(".revision-corner")).to_have_count(0)
 
 
-# --- a pull request's first two lines: what a row of diffweb's HUD says ----------
+# --- an urgent review request's paper, and its first two lines: what a row of diffweb's HUD says ---
 
 LONG_TITLE = "Add retry to the waveform upload when the server answers 503, and say so in the run's log"
 
 
 def review_request(ready_ago: float = 3.5 * HOUR) -> PullRequest:
-    """A review request as desk fetches it, with what the HUD's row says. The desk's clock starts at 1,000,000."""
+    """A review request as desk fetches it, with what the HUD's row says. The desk's clock starts at 1,000,000.
+
+    It's a row of the reviews module. Ignored for 2 days or more, it's urgent, and a paper in "Needs me" too.
+    """
     return PullRequest(
         repo="acme/widgets", number=418, title=LONG_TITLE, url="https://github.com/acme/widgets/pull/418",
         author="jon", body_html="<p>Body.</p>", mine=False, draft=False,
@@ -648,7 +691,7 @@ def entry_line_count(paper: sync_api.Locator) -> int:
     )
 
 
-def expect_the_huds_two_lines(paper: sync_api.Locator) -> None:
+def expect_the_huds_two_lines(paper: sync_api.Locator, ready_for: str) -> None:
     # The first line: the repo, the number, the link to diffweb, and the title in full.
     expect(paper.locator(".title-line .entry-repo")).to_have_text("widgets")
     number = paper.get_by_role("link", name="#418", exact=True)
@@ -659,69 +702,52 @@ def expect_the_huds_two_lines(paper: sync_api.Locator) -> None:
     expect(title).to_have_text(LONG_TITLE)
     assert title.evaluate("node => getComputedStyle(node).whiteSpace") == "normal"  # it wraps; it isn't cut
     # The second line: the rest of the HUD's row, in its order.
-    expect(paper.locator(".entry-line .entry")).to_have_text(["worktree", "jon", "ready for 3h", "amy approved · 2h"])
+    expect(paper.locator(".entry-line .entry")).to_have_text(["worktree", "jon", ready_for, "amy approved · 2h"])
     expect(paper.get_by_role("link", name="worktree", exact=True)).to_have_attribute("href", f"{DIFFWEB_URL}/w/ab12")
     assert entry_line_count(paper) == 1
 
 
-def test_a_contracted_review_request_is_its_title_in_full_and_one_line_of_the_huds_entries(
-    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
-) -> None:
-    pr_source.prs = [review_request()]
-    desk.refresh_prs()
-    page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(url)
-    paper = tablet(page, LONG_TITLE)
-    expect(paper).not_to_have_class(re.compile("is-open"))
-    expect_the_huds_two_lines(paper)
-    # The title takes the lines it needs, in the narrow section.
-    assert paper.locator(".tablet-title").evaluate("node => node.getClientRects().length") > 1
-    expect(paper.locator(".paper-body")).to_be_hidden()
-    # Nothing reaches past the paper's edge.
-    assert paper.evaluate("node => node.scrollWidth <= node.clientWidth")
-
-    # Open, it leads with the same two lines, then what it had: the description, the links and the mute controls.
-    paper.get_by_role("button", name=f"Expand: {LONG_TITLE}").click()
-    expect(paper).to_have_class(re.compile("is-open"))
-    expect_the_huds_two_lines(paper)
-    expect(paper.locator(".wait-note")).to_have_text("Waiting 3 hours for your review")
-    expect(paper.locator("summary", has_text="PR description")).to_be_visible()
-    expect(paper.locator(".links a")).to_have_text(["Open in diffweb", "GitHub PR", "Worktree widgets.retry-upload"])
-    expect(paper.get_by_role("button", name=f"Mute for 1 hour: {LONG_TITLE}")).to_be_visible()
-    expect(paper.get_by_role("button", name=f"Mute for 1 day: {LONG_TITLE}")).to_be_visible()
-
-
-def test_an_urgent_review_request_has_the_two_lines_and_cannot_be_contracted(
+def test_an_urgent_review_request_is_an_open_paper_that_leads_with_the_two_lines_and_cannot_be_contracted(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:
     pr_source.prs = [review_request(ready_ago=3 * DAY)]
     desk.refresh_prs()
+    page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(url)
     paper = page.locator('[data-section="needs_me"] .tablet', has_text=LONG_TITLE)
     expect(paper).to_have_class(re.compile("is-open"))
     expect(paper.locator(".priority.urgent")).to_have_text("URGENT")
-    expect(paper.locator(".entry-line .entry")).to_have_text(["worktree", "jon", "ready for 3d", "amy approved · 2h"])
+    expect_the_huds_two_lines(paper, ready_for="ready for 3d")
+    # The title takes the lines it needs, in the narrow section, and nothing reaches past the paper's edge.
+    assert paper.locator(".tablet-title").evaluate("node => node.getClientRects().length") > 1
+    assert paper.evaluate("node => node.scrollWidth <= node.clientWidth")
     expect(paper.get_by_role("button", name=f"Contract: {LONG_TITLE}")).to_be_disabled()
+    # Under the two lines: how long it's been ignored, the description, the links and the mute controls.
     expect(paper.locator(".wait-note")).to_have_text("Ignored 3 days")
+    expect(paper.locator("summary", has_text="PR description")).to_be_visible()
+    expect(paper.locator(".links a")).to_have_text(["Open in diffweb", "GitHub PR", "Worktree widgets.retry-upload"])
+    expect(paper.get_by_role("button", name=f"Mute for 1 hour: {LONG_TITLE}")).to_be_visible()
+    expect(paper.get_by_role("button", name=f"Mute for 1 day: {LONG_TITLE}")).to_be_visible()
+    expect(paper.get_by_role("button", name=re.compile("^Put away"))).to_have_count(0)
 
 
 def test_an_entrys_age_keeps_up_without_an_update_and_a_new_last_activity_is_held(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:
-    pr_source.prs = [review_request()]
+    pr_source.prs = [review_request(ready_ago=3 * DAY)]
     desk.refresh_prs()
     page.goto(url)
     paper = tablet(page, LONG_TITLE)
     entries = paper.locator(".entry-line .entry")
-    expect(entries).to_have_text(["worktree", "jon", "ready for 3h", "amy approved · 2h"])
+    expect(entries).to_have_text(["worktree", "jon", "ready for 3d", "amy approved · 2h"])
     paper.evaluate("node => { node.dataset.mark = 'not rebuilt'; }")
 
     # Only the ages differ: they're drawn in place, and nothing is held.
-    earlier = replace(review_request(), ready_at=1_000_000 - 5.5 * HOUR)
+    earlier = replace(review_request(ready_ago=3 * DAY), ready_at=1_000_000 - 5.5 * DAY)
     pr_source.prs = [earlier]
     desk.refresh_prs()
     poll(page)
-    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "amy approved · 2h"])
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5d", "amy approved · 2h"])
     expect(paper).to_have_attribute("data-mark", "not rebuilt")
     expect_up_to_date(page)
 
@@ -730,13 +756,13 @@ def test_an_entrys_age_keeps_up_without_an_update_and_a_new_last_activity_is_hel
     pr_source.prs = [replace(earlier, last_activity=committed)]
     desk.refresh_prs()
     poll(page)
-    expect_held(page, "Show 1 update")
-    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "amy approved · 2h"])
+    expect_held(page, "Show 1 update, 1 needs you")
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5d", "amy approved · 2h"])
     update_button(page).click()
-    expect(entries).to_have_text(["worktree", "jon", "ready for 5h", "author committed · 90m"])
+    expect(entries).to_have_text(["worktree", "jon", "ready for 5d", "author committed · 90m"])
 
 
-def test_with_a_server_from_before_entries_a_pull_request_is_drawn_as_one_line(
+def test_with_a_server_from_before_entries_a_pull_request_is_drawn_without_them(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:
     def as_before_entries(route: sync_api.Route) -> None:
@@ -749,15 +775,216 @@ def test_with_a_server_from_before_entries_a_pull_request_is_drawn_as_one_line(
 
     page.route("**/api/desk", as_before_entries)
     page.route("**/api/look", as_before_entries)
-    pr_source.prs = [review_request()]
+    pr_source.prs = [review_request(ready_ago=3 * DAY)]
     desk.refresh_prs()
     page.goto(url)
     paper = tablet(page, LONG_TITLE)
     expect(paper.locator(".tablet-title")).to_have_text(LONG_TITLE)
     expect(paper.locator(".chip")).to_have_text("From jon")
-    expect(paper.locator(".compact-age")).to_have_text("3h")
+    expect(paper.locator(".compact-age")).to_have_text("3d")
     expect(paper.locator(".entry")).to_have_count(0)
-    assert paper.locator(".tablet-title").evaluate("node => getComputedStyle(node).whiteSpace") == "nowrap"
+    expect(paper.locator(".wait-note")).to_have_text("Ignored 3 days")
+
+
+# --- the reviews module: every pull request as a row -------------------------------
+
+
+def my_pr(number: int, title: str, **changes: object) -> PullRequest:
+    """One of my own open pull requests, as desk fetches it."""
+    pull_request = PullRequest(
+        repo="acme/widgets", number=number, title=title, url=f"https://github.com/acme/widgets/pull/{number}",
+        author="peter", body_html="", mine=True, draft=False,
+        waiting_since=1_000_000 - 2 * DAY, updated_at=1_000_000 - 5 * HOUR, ready_at=1_000_000 - 2 * DAY,
+    )
+    return replace(pull_request, **changes)
+
+
+def reviewed_pr() -> PullRequest:
+    """One of my own that two people reviewed, and that a team and one more person are still asked to."""
+    return my_pr(
+        430,
+        "Keep the upload's progress across a retry",
+        decision="CHANGES_REQUESTED",
+        ci="FAILURE",
+        reviews=(Review("amy", "APPROVED", bot=False), Review("bob-the-reviewer", "CHANGES_REQUESTED", bot=False)),
+        requested_reviewers=(RequestedReviewer("team", "acme/waveform-science"), RequestedReviewer("user", "carol")),
+    )
+
+
+def review_row(page: sync_api.Page, number: int) -> sync_api.Locator:
+    return page.locator(f'.review-row[data-review-row="pr:acme/widgets#{number}"]')
+
+
+def test_the_module_draws_each_pull_request_as_a_row_in_its_group_with_the_counters(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request(), reviewed_pr(), my_pr(431, "Draw the flame map legend", draft=True)]
+    desk.refresh_prs()
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(url)
+    # A review request that isn't urgent, and my own pull requests, are rows only.
+    expect(page.locator(".review-rows[data-review-group]")).to_have_count(3)
+    expect(page.locator(".tablet")).to_have_count(0)
+    expect(page.locator(".review-group-title")).to_have_text(
+        ["Your move 1", "Waiting on others 1", re.compile(r"^Drafts 1\s*a draft that needs your reply")]
+    )
+    assert page.locator(".review-rows").evaluate_all("groups => groups.map(group => group.dataset.reviewGroup)") == [
+        "your_move", "waiting_on_others", "drafts",
+    ]
+    expect(page.locator(".review-counter")).to_have_text(["1to review", "0need your reply", "0ready to merge", "1CI failing"])
+    expect(page.locator(".reviews-checked")).to_have_text(re.compile(r"^checked \d+s ago$"))
+
+    to_review = page.locator('.review-rows[data-review-group="your_move"]').locator(review_row(page, 418))
+    expect(to_review.locator(".review-number")).to_have_attribute("href", "https://github.com/acme/widgets/pull/418")
+    expect(to_review.get_by_role("link", name=LONG_TITLE)).to_have_attribute("href", f"{DIFFWEB_URL}/pr/acme/widgets/418")
+    expect(to_review.get_by_role("link", name="widgets.retry-upload")).to_have_attribute("href", f"{DIFFWEB_URL}/w/ab12")
+    expect(to_review.locator(".review-next-step.ask")).to_have_text("review")
+    expect(to_review.locator(".review-activity")).to_have_text("amy approved · 2h")
+    expect(to_review.locator(".review-wait")).to_have_text("ready 3h")
+
+    waiting = page.locator('.review-rows[data-review-group="waiting_on_others"]').locator(review_row(page, 430))
+    expect(waiting.locator(".review-decision.changes")).to_have_text("changes requested")
+    expect(waiting.get_by_role("img", name="CI failed")).to_have_text("✗")
+    expect(page.locator('.review-rows[data-review-group="drafts"]').locator(review_row(page, 431))).to_be_visible()
+    expect(review_row(page, 431).locator(".review-number")).to_have_class(re.compile("is-draft"))
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_them(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, width: int
+) -> None:
+    me_asked = (RequestedReviewer("team", "acme/waveform-science"), RequestedReviewer("user", "peter", is_me=True))
+    pr_source.prs = [replace(review_request(), reviews=reviewed_pr().reviews, requested_reviewers=me_asked)]
+    desk.refresh_prs()
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(url)
+    row = review_row(page, 418)
+    expect(row.locator(".reviewer-group-label")).to_have_text(["by", "reviewed", "waiting on"])
+    reviewers = row.locator(".review-reviewers .reviewer")
+    expect(reviewers).to_have_text(["@jon", "✓@amy", "✗@bob-the-reviewer", "acme/waveform-science", "you"])
+    expect(row.locator(".reviewer.approved")).to_have_attribute("title", "amy approved")
+    expect(row.locator(".reviewer.team")).to_have_text("acme/waveform-science")
+
+    # Every line of the column, the words and the reviewers: each is under the one before it, from the same left edge.
+    boxes = row.locator(".review-reviewers").evaluate(
+        """(column) => [...column.querySelectorAll('.reviewer-group-label, .reviewer')].map((line) => {
+            const box = line.getBoundingClientRect();
+            return {text: line.textContent, left: box.left, top: box.top, bottom: box.bottom, right: box.right};
+        })"""
+    )
+    assert [box["text"] for box in boxes] == [
+        "by", "@jon", "reviewed", "✓@amy", "✗@bob-the-reviewer", "waiting on", "acme/waveform-science", "you",
+    ]
+    for above, below in zip(boxes, boxes[1:]):
+        assert below["top"] >= above["bottom"], (above, below)
+        assert below["left"] == above["left"], (above, below)
+    # And none is wider than the column.
+    column_right = row.locator(".review-reviewers").evaluate("column => column.getBoundingClientRect().right")
+    assert all(box["right"] <= column_right + 0.5 for box in boxes)
+
+
+def test_an_urgent_review_request_is_a_tablet_in_needs_me_and_a_row_and_muting_it_leaves_the_row(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request(ready_ago=3 * DAY), my_pr(430, "Keep the upload's progress across a retry")]
+    desk.refresh_prs()
+    page.goto(url)
+    paper = page.locator('[data-section="needs_me"] .tablet', has_text=LONG_TITLE)
+    expect(paper.locator(".priority.urgent")).to_have_text("URGENT")
+    expect(page.locator(".tablet")).to_have_count(1)  # my own pull request has no paper
+    row = page.locator('.review-rows[data-review-group="your_move"]').locator(review_row(page, 418))
+    expect(row.locator(".review-title")).to_have_text(LONG_TITLE)
+    expect(row.locator(".review-next-step.late")).to_have_text("review")
+    expect(row.locator(".review-wait.late")).to_have_text("ignored 3d")
+    expect(review_row(page, 430)).to_be_visible()
+    expect(page).to_have_title("(1) Desk")
+
+    # Muted, the paper is off the desk, and the pull request is still a row.
+    paper.get_by_role("button", name=f"Mute for 1 hour: {LONG_TITLE}").click()
+    expect(page.locator(".tablet")).to_have_count(0)
+    expect(page.locator("#muted")).to_contain_text(LONG_TITLE)
+    expect(row.locator(".review-wait.late")).to_have_text("ignored 3d")
+    expect(page.locator(".review-row[data-review-row]")).to_have_count(2)
+    expect(page).to_have_title("Desk")
+    expect_up_to_date(page)
+
+
+def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request(), my_pr(430, "Keep the upload's progress across a retry")]
+    desk.refresh_prs()
+    page.goto(url)
+    row, other_row = review_row(page, 418), review_row(page, 430)
+    expect(row.locator(".review-wait")).to_have_text("ready 3h")
+    expect(row.locator(".review-activity")).to_have_text("amy approved · 2h")
+
+    # Only the ages differ: they're drawn, and nothing is held.
+    earlier = replace(
+        review_request(),
+        ready_at=1_000_000 - 5.5 * HOUR,
+        last_activity=PrActivity(kind="review", review_state="APPROVED", actor="amy", by_me=False, happened_at=1_000_000 - 4.5 * HOUR),
+    )
+    pr_source.prs = [earlier, my_pr(430, "Keep the upload's progress across a retry")]
+    desk.refresh_prs()
+    poll(page)
+    expect(row.locator(".review-wait")).to_have_text("ready 5h")
+    expect(row.locator(".review-activity")).to_have_text("amy approved · 4h")
+    expect_up_to_date(page)
+
+    # Someone reviewed my pull request, and a new review request arrived: both are changes, held
+    # until the update button is pressed.
+    reviewed = my_pr(430, "Keep the upload's progress across a retry", decision="APPROVED", reviews=(Review("amy", "APPROVED", bot=False),))
+    new = replace(review_request(ready_ago=HOUR), number=440, title="Say why an upload failed", url="https://github.com/acme/widgets/pull/440")
+    pr_source.prs = [replace(earlier, ready_at=1_000_000 - 7.5 * HOUR), reviewed, new]
+    desk.refresh_prs()
+    poll(page)
+    expect_held(page, "Show 2 updates")
+    expect(other_row.locator(".reviewer")).to_have_count(0)
+    expect(other_row.locator(".review-decision")).to_have_count(0)
+    expect(review_row(page, 440)).to_have_count(0)
+    expect(page.locator(".review-counter").first).to_have_text("1to review")
+    # The row that didn't change still keeps up with the time.
+    expect(row.locator(".review-wait")).to_have_text("ready 7h")
+
+    update_button(page).click()
+    expect(other_row.locator(".reviewer")).to_have_text(["✓@amy"])
+    expect(other_row.locator(".review-decision.approved")).to_have_text("approved")
+    expect(review_row(page, 440).locator(".review-title")).to_have_text("Say why an upload failed")
+    expect(page.locator(".review-counter").first).to_have_text("2to review")
+    expect_up_to_date(page)
+
+
+def test_with_a_server_from_before_the_reviews_module_the_page_draws_no_reviews_area(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    def as_before_the_module(route: sync_api.Route) -> None:
+        response = route.fetch()
+        view = response.json()
+        del view["reviews"]
+        route.fulfill(response=response, json=view)
+
+    page.route("**/api/desk", as_before_the_module)
+    page.route("**/api/look", as_before_the_module)
+    pr_source.prs = [review_request(ready_ago=3 * DAY), my_pr(430, "Keep the upload's progress across a retry")]
+    desk.refresh_prs()
+    post(desk, "Reading the code", "First lead.")
+    page.goto(url)
+    expect(tablet(page, LONG_TITLE)).to_be_visible()
+    expect(status_tablet(page)).to_be_visible()
+    expect(page.locator(".reviews-area")).to_have_count(0)
+    expect(page.locator(".review-row")).to_have_count(0)
+    assert page.locator(".area").evaluate_all(f"areas => areas.map(area => {AREA_ID_JS})") == [
+        "my_notes", "needs_me", "agents", "low_priority",
+    ]
+    # A poll and the update button work as they did.
+    post(desk, "Half way", "Second lead.")
+    poll(page)
+    expect_held(page, "Show 1 update")
+    update_button(page).click()
+    expect(status_tablet(page).locator(".tablet-title")).to_have_text("Half way")
+    expect(page.locator(".reviews-area")).to_have_count(0)
+    expect_up_to_date(page)
 
 
 # --- papers stay still, and what changed since the last look ---------------------
@@ -1971,7 +2198,7 @@ def test_the_page_counts_the_same_characters_as_the_server(page: sync_api.Page, 
     post_marked(desk)
     page.goto(url)
     open_what_changed(page)
-    paper = desk.view().sections[3].papers[0]
+    (paper,) = papers_in(desk, "agents")
     texts = page.evaluate(
         """() => [...document.querySelectorAll('[data-mark-part]')].map((part) => {
             const range = document.createRange();

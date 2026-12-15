@@ -188,13 +188,33 @@ def test_a_version_6_database_opens_and_keeps_its_pull_requests(tmp_path: Path, 
         needs_reply=True,
         worktree=LocalWorktree(id="ab12", name="widgets.retry"),
         decision="CHANGES_REQUESTED",
-        reviews=(Review("amy", "APPROVED", bot=False), Review("claude", "COMMENTED", bot=True)),
-        requested_reviewers=(RequestedReviewer("team", "acme/science"), RequestedReviewer("user", "jon")),
+        reviews=(Review("amy", "APPROVED", bot=False), Review("peter", "COMMENTED", bot=False, by_me=True)),
+        requested_reviewers=(RequestedReviewer("team", "acme/science"), RequestedReviewer("user", "peter", is_me=True)),
         ci="SUCCESS",
         ready_to_merge=True,
     )
     store.save_pr_snapshot(replace(snapshot, prs=(fetched, snapshot.prs[1])))
     assert store.pr_snapshot().prs == (fetched, snapshot.prs[1])
+
+
+def test_reviews_stored_before_desk_kept_which_are_mine_are_read_as_not_mine(tmp_path: Path) -> None:
+    path = tmp_path / "desk.db"
+    store = Store(path)
+    reviewed = replace(
+        PullRequest(**PR_ROW),
+        reviews=(Review("peter", "APPROVED", bot=False, by_me=True),),
+        requested_reviewers=(RequestedReviewer("user", "peter", is_me=True),),
+    )
+    store.save_pr_snapshot(PrSnapshot(prs=(reviewed,), fetched_at=150.0))
+    # As desk stored them before it kept `by_me` and `is_me`.
+    with closing(sqlite3.connect(path)) as db, db:
+        (stored,) = json.loads(db.execute("SELECT prs FROM pr_snapshot WHERE id = 1").fetchone()[0])
+        assert (stored["reviews"][0].pop("by_me"), stored["requested_reviewers"][0].pop("is_me")) == (True, True)
+        db.execute("UPDATE pr_snapshot SET prs = ? WHERE id = 1", (json.dumps([stored]),))
+
+    (read_back,) = Store(path).pr_snapshot().prs
+    assert read_back.reviews == (Review("peter", "APPROVED", bot=False, by_me=False),)
+    assert read_back.requested_reviewers == (RequestedReviewer("user", "peter", is_me=False),)
 
 
 def test_a_version_6_database_with_no_pull_requests_opens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

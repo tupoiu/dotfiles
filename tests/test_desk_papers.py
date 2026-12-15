@@ -32,6 +32,8 @@ from desk.domain import (
     PrefsChange,
     PrSnapshot,
     PullRequest,
+    RequestedReviewer,
+    Review,
     StatusContent,
     StatusKey,
     StatusUpdate,
@@ -43,18 +45,26 @@ from desk.domain import (
 from desk.papers import (
     ActionView,
     ChoiceView,
+    CiView,
     DeskChoiceView,
     DeskView,
     EditableNote,
     Entry,
     Flag,
     PaperView,
+    ReviewCounterView,
+    ReviewerGroupView,
+    ReviewerView,
+    ReviewRowView,
     RevisionOption,
     ShownRevision,
     Rules,
     UrgencyRule,
+    build_reviews,
     build_view,
     delivery_line,
+    find_paper,
+    find_place,
     note_at_revision,
     note_revision_options,
     prefs_for_priority,
@@ -71,6 +81,8 @@ RULES = Rules(
     stale_after_seconds=120,
     diffweb_url="http://127.0.0.1:9765",
 )
+# With these, a review request that's waited 3 hours is urgent, so it has a paper.
+SOON_URGENT_RULES = replace(RULES, pr_review=UrgencyRule(important_after_seconds=HOUR, urgent_after_seconds=2 * HOUR))
 
 
 def status(
@@ -147,28 +159,30 @@ def mute_ids(paper: PaperView) -> list[list[str]]:
     return [[option.id for option in group.options] for group in paper.mute_groups]
 
 
-def test_a_new_review_request_is_a_minimised_line_in_reviews() -> None:
-    paper = only(prs=[pr(ready_ago=3 * HOUR)])
-    assert (paper.section, paper.flag, paper.minimised) == ("reviews", None, True)
-    assert paper.ownership_label == "From jon"
-    assert paper.volatile.wait_note == "Waiting 3 hours for your review"
+def urgent_pr(number: int = 412) -> PullRequest:
+    """A review request that's been ignored long enough to be urgent, which makes it a paper."""
+    return pr(number, ready_ago=2 * DAY + HOUR)
+
+
+def test_a_review_request_that_is_not_urgent_has_no_paper() -> None:
+    for ready_ago in (3 * HOUR, DAY + HOUR):  # new, and ignored long enough to be important
+        desk = view(prs=[pr(ready_ago=ready_ago)])
+        assert [paper for section in desk.sections for paper in section.papers] == []
+        assert find_paper(desk, "pr:acme/widgets#412") is None
+        assert desk.count_label == "0 papers on the desk"
+
+
+def test_a_review_ignored_for_two_days_is_an_urgent_paper_that_cannot_be_minimised_or_put_away() -> None:
+    prefs = {"pr:acme/widgets#412": PaperPrefs(minimised=True)}
+    paper = only(prs=[urgent_pr()], prefs=prefs)
+    assert paper.flag == Flag("urgent", "URGENT")
+    assert (paper.section, paper.tone, paper.minimised, paper.can_minimise) == ("needs_me", "urgent", False, False)
+    assert (paper.ownership, paper.ownership_label, paper.kind_label) == ("theirs", "From jon", "PR #412")
+    assert (paper.volatile.wait_note, paper.volatile.age) == ("Ignored 2 days", "2d")
     assert [link.label for link in paper.links] == ["Open in diffweb", "GitHub PR"]
     assert paper.links[0].url == "http://127.0.0.1:9765/pr/acme/widgets/412"
-    assert mute_ids(paper) == MUTE_IDS
-
-
-def test_a_review_ignored_for_a_day_is_important_and_opens() -> None:
-    paper = only(prs=[pr(ready_ago=DAY + HOUR)])
-    assert paper.flag is not None and paper.flag.level == "important"
-    assert (paper.section, paper.minimised, paper.can_minimise) == ("reviews", False, True)
-    assert paper.volatile.wait_note == "Ignored 1 day"
-
-
-def test_a_review_ignored_for_two_days_is_urgent_and_cannot_be_minimised() -> None:
-    prefs = {"pr:acme/widgets#412": PaperPrefs(minimised=True)}
-    paper = only(prs=[pr(ready_ago=2 * DAY + HOUR)], prefs=prefs)
-    assert paper.flag is not None and paper.flag.level == "urgent"
-    assert (paper.section, paper.tone, paper.minimised, paper.can_minimise) == ("needs_me", "urgent", False, False)
+    assert paper.agent_label == ""  # only a status update names an agent
+    assert mute_ids(paper) == MUTE_IDS and paper.can_put_away is False
 
 
 def test_the_urgency_thresholds_are_configurable() -> None:
@@ -177,11 +191,10 @@ def test_the_urgency_thresholds_are_configurable() -> None:
     assert paper.flag is not None and paper.flag.level == "urgent"
 
 
-def test_my_own_pr_waits_on_reviewers_and_has_no_urgency() -> None:
-    paper = only(prs=[pr(mine=True, ready_ago=9 * DAY)])
-    assert (paper.section, paper.ownership, paper.note_html, paper.flag) == ("reviews", "mine", "Waiting on reviewers", None)
-    assert paper.agent_label == ""  # only a status update names an agent
-    assert paper.mute_groups == () and paper.can_put_away
+def test_my_own_pr_has_no_paper_however_long_it_has_waited() -> None:
+    desk = view(prs=[pr(mine=True, ready_ago=9 * DAY)])
+    assert [paper for section in desk.sections for paper in section.papers] == []
+    assert find_place(desk, "pr:acme/widgets#412") is None
 
 
 # --- a pull request's entries: what a row of diffweb's HUD says about it ---------
@@ -198,6 +211,11 @@ def review_request(**changes: object) -> PullRequest:
     return replace(pr(ready_ago=3 * HOUR), **{"ready_at": NOW - 3 * HOUR, "last_activity": activity(), **changes})
 
 
+def urgent_paper(pull_request: PullRequest, rules: Rules = SOON_URGENT_RULES, now: float = NOW) -> PaperView:
+    """The paper of a review request that's waited 3 hours, under rules that make that urgent."""
+    return only(prs=[pull_request], rules=rules, now=now)
+
+
 def entry_words(entries: tuple[Entry, ...], paper: PaperView) -> list[str]:
     """Each entry as the page draws it: its label, its text and its age."""
     ages = paper.volatile.entry_age_by_id
@@ -210,7 +228,7 @@ def under_title(paper: PaperView) -> list[str]:
 
 def test_a_review_request_has_every_entry_of_the_huds_row_in_the_huds_order() -> None:
     worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
-    paper = only(prs=[review_request(worktree=worktree, last_activity=activity("review", "amy", HOUR, "CHANGES_REQUESTED"))])
+    paper = urgent_paper(review_request(worktree=worktree, last_activity=activity("review", "amy", HOUR, "CHANGES_REQUESTED")))
     # The HUD's "pr" column up to the title: these share the title's line.
     assert paper.entries_before_title == (
         Entry(id="repo", text="widgets", tooltip="acme/widgets"),
@@ -239,7 +257,7 @@ def test_a_review_request_has_every_entry_of_the_huds_row_in_the_huds_order() ->
 
 
 def test_a_draft_says_draft_where_a_ready_pull_request_says_how_long_it_has_been_ready() -> None:
-    paper = only(prs=[review_request(draft=True)])
+    paper = urgent_paper(review_request(draft=True))
     number = paper.entries_before_title[1]
     assert (number.tooltip, number.tone) == ("draft on GitHub", "draft")
     assert under_title(paper) == ["jon", "draft", "author committed · 2h"]
@@ -259,12 +277,12 @@ def test_a_draft_says_draft_where_a_ready_pull_request_says_how_long_it_has_been
     ],
 )
 def test_the_last_activity_is_in_the_huds_words(last_activity: PrActivity, words: str) -> None:
-    assert under_title(only(prs=[review_request(last_activity=last_activity)]))[-1] == words
+    assert under_title(urgent_paper(review_request(last_activity=last_activity)))[-1] == words
 
 
 def test_a_pull_request_with_nothing_known_of_its_activity_has_the_entries_that_are_known() -> None:
     # As a pull request reads that was stored before desk kept what the HUD says.
-    paper = only(prs=[pr()])
+    paper = only(prs=[urgent_pr()])
     assert [entry.id for entry in paper.entries_before_title] == ["repo", "number", "diffweb"]
     assert under_title(paper) == ["jon"]
     assert paper.volatile.entry_age_by_id == {}
@@ -272,27 +290,20 @@ def test_a_pull_request_with_nothing_known_of_its_activity_has_the_entries_that_
 
 def test_without_a_diffweb_address_the_entries_have_no_links_to_diffweb() -> None:
     worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
-    paper = only(prs=[review_request(worktree=worktree)], rules=replace(RULES, diffweb_url=None))
+    paper = urgent_paper(review_request(worktree=worktree), rules=replace(SOON_URGENT_RULES, diffweb_url=None))
     assert [entry.id for entry in paper.entries_before_title] == ["repo", "number"]
     assert paper.entries_under_title[0].id == "worktree" and paper.entries_under_title[0].url is None
     assert [link.label for link in paper.links] == ["GitHub PR"]
 
 
-def test_my_own_pr_has_the_same_line_and_says_when_it_needs_my_reply() -> None:
-    mine = replace(
-        pr(mine=True), author="peter", ready_at=NOW - 3 * HOUR, last_activity=activity("comment", "amy"), needs_reply=True
-    )
-    paper = only(prs=[mine])
-    assert paper.entries_under_title[0] == Entry(id="author", text="By me", tone="mine")
-    # The HUD has "ready for" on review requests only.
-    assert under_title(paper) == ["By me", "amy commented · 2h", "↩ needs your reply"]
-    # And it marks a reply as needed on my own pull requests only.
-    assert under_title(only(prs=[review_request(needs_reply=True)])) == ["jon", "ready for 3h", "author committed · 2h"]
+def test_a_review_request_that_needs_a_reply_has_no_entry_for_it() -> None:
+    # The HUD marks a reply as needed on my own pull requests only, and those have no paper.
+    assert under_title(urgent_paper(review_request(needs_reply=True))) == ["jon", "ready for 3h", "author committed · 2h"]
 
 
 def test_an_entrys_age_is_not_in_the_fingerprint_and_what_the_entry_says_is() -> None:
-    first = only(prs=[review_request()])
-    later = only(prs=[review_request()], now=NOW + HOUR)
+    first = urgent_paper(review_request())
+    later = urgent_paper(review_request(), now=NOW + HOUR)
     assert later.volatile.entry_age_by_id == {"ready_for": "4h", "last_activity": "3h"}
     assert later.fingerprint == first.fingerprint
     for changed in (
@@ -300,9 +311,7 @@ def test_an_entrys_age_is_not_in_the_fingerprint_and_what_the_entry_says_is() ->
         review_request(draft=True),
         review_request(worktree=LocalWorktree(id="ab12", name="widgets.retry-upload")),
     ):
-        assert only(prs=[changed]).fingerprint != first.fingerprint
-    replied = replace(pr(mine=True), needs_reply=True)
-    assert only(prs=[replied]).fingerprint != only(prs=[pr(mine=True)]).fingerprint
+        assert urgent_paper(changed).fingerprint != first.fingerprint
 
 
 def test_a_status_update_and_a_note_have_no_entries() -> None:
@@ -334,7 +343,7 @@ def test_an_update_that_needs_input_sits_in_needs_me_and_can_be_muted() -> None:
 
 
 def test_the_mute_controls_are_hours_and_days_and_mute_defaults_to_the_shortest() -> None:
-    hours, days = only(prs=[pr()]).mute_groups
+    hours, days = only(prs=[urgent_pr()]).mute_groups
     assert (hours.label, days.label) == ("Choose how many hours to mute", "Choose how many days to mute")
     assert (hours.default_option_id, days.default_option_id) == ("1h", "1d")
     assert [o.short_label for o in hours.options] == ["1h", "2h", "6h", "12h"]
@@ -419,7 +428,7 @@ def test_only_a_low_priority_update_has_a_priority_label_and_it_is_part_of_the_f
     normal, low = only(statuses=[update]), only(statuses=[low_priority(update)])
     assert (normal.priority_label, normal.section) == ("", "agents")
     assert normal.fingerprint != low.fingerprint
-    assert only(prs=[pr()]).priority_label == ""
+    assert only(prs=[urgent_pr()]).priority_label == ""
     assert only(notes=[note()]).priority_label == ""
 
 
@@ -434,12 +443,12 @@ def test_an_earlier_revision_has_the_priority_label_if_it_was_low_priority_then(
 
 def test_a_muted_paper_leaves_the_desk_until_the_mute_ends() -> None:
     prefs = {"pr:acme/widgets#412": PaperPrefs(muted_until=NOW + 52 * 60)}
-    muted = view(prs=[pr()], prefs=prefs)
+    muted = view(prs=[urgent_pr()], prefs=prefs)
     assert [p for s in muted.sections for p in s.papers] == []
     assert [(m.id, m.label) for m in muted.muted] == [("pr:acme/widgets#412", "back in 52 min")]
     assert muted.count_label == "0 papers on the desk, 1 muted"
-    back = view(prs=[pr()], prefs=prefs, now=NOW + 53 * 60)
-    assert len(papers_in(back, "reviews")) == 1 and back.muted == ()
+    back = view(prs=[urgent_pr()], prefs=prefs, now=NOW + 53 * 60)
+    assert len(papers_in(back, "needs_me")) == 1 and back.muted == ()
 
 
 def test_a_paper_put_away_comes_back_when_it_changes() -> None:
@@ -463,22 +472,23 @@ def test_urgent_papers_come_first_and_needs_me_is_counted_in_the_tab() -> None:
         statuses=[status(NeedsInput(NeedsKind.QUESTION, "?"), posted_ago=60)],
         prs=[pr(412, ready_ago=3 * DAY), pr(418, ready_ago=DAY + HOUR), pr(420, ready_ago=HOUR)],
     )
+    # Only the urgent review request is a paper. The other two are rows of the reviews module.
     assert [p.kind_label for p in papers_in(desk, "needs_me")] == ["PR #412", "Status update"]
-    assert [p.kind_label for p in papers_in(desk, "reviews")] == ["PR #418", "PR #420"]
     assert desk.tab_title == "(2) Desk"
+    assert desk.count_label == "2 papers on the desk"
 
 
 def test_a_failed_fetch_is_a_notice_and_the_old_prs_stay() -> None:
     snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW - 14 * 60, error="gh timed out after 20s")
     desk = build_view([], [], snapshot, {}, RULES, NOW, looked_at=None, action_log=ActionLog())
     assert desk.notices == ("Pull requests: gh timed out after 20s. PRs were last fetched 14 min ago.",)
-    assert len(papers_in(desk, "reviews")) == 1
+    assert [row.number_label for group in desk.reviews.groups for row in group.rows] == ["#412"]
+    assert desk.reviews.checked_label == "checked 14m ago"
 
 
-def test_my_notes_is_the_first_section_and_the_others_are_as_they_were() -> None:
+def test_my_notes_is_the_first_section_and_no_section_is_for_pull_requests() -> None:
     assert [(s.id, s.title) for s in view().sections] == [
-        ("my_notes", "My notes"), ("needs_me", "Needs me"), ("reviews", "Reviews"), ("agents", "Agents at work"),
-        ("low_priority", "Low priority"),
+        ("my_notes", "My notes"), ("needs_me", "Needs me"), ("agents", "Agents at work"), ("low_priority", "Low priority"),
     ]
 
 
@@ -502,7 +512,7 @@ def test_a_note_can_be_minimised_put_away_and_muted_and_is_never_urgent() -> Non
 
 def test_only_a_note_can_be_edited() -> None:
     assert only(statuses=[status(Working())]).editable_note is None
-    assert only(prs=[pr(mine=True)]).editable_note is None
+    assert only(prs=[urgent_pr()]).editable_note is None
 
 
 def test_a_note_put_away_stays_away_until_it_is_taken_out() -> None:
@@ -539,7 +549,7 @@ def test_a_status_update_and_a_note_say_which_revision_they_show_and_a_pull_requ
     third = only(statuses=[replace(status(Working()), revision=3)])
     assert third.revision == ShownRevision(number=3, label="r3", is_latest=True, previous_number=2)
     assert only(notes=[note()]).revision == ShownRevision(number=2, label="r2", is_latest=True, previous_number=1)
-    assert only(prs=[pr()]).revision is None
+    assert only(prs=[urgent_pr()]).revision is None
 
 
 def test_posting_the_same_content_again_changes_the_revision_but_not_the_fingerprint() -> None:
@@ -612,6 +622,347 @@ def test_the_revisions_of_a_paper_are_listed_newest_first_with_their_titles_and_
     assert status_revision_options([], NOW) == ()
 
 
+# --- the reviews module: every pull request as a row ---------------------------
+
+PR_ID = "pr:acme/widgets#412"
+
+
+def my_pr(number: int = 412, updated_ago: float = HOUR, **changes: object) -> PullRequest:
+    """One of my own open pull requests, with what the HUD's row would say about it."""
+    return replace(pr(number, mine=True, updated_ago=updated_ago), **{"author": "peter", **changes})
+
+
+def row_numbers_by_group_id(desk: DeskView) -> dict[str, list[str]]:
+    return {group.id: [row.number_label for row in group.rows] for group in desk.reviews.groups}
+
+
+def only_row(pull_request: PullRequest, rules: Rules = RULES, now: float = NOW) -> ReviewRowView:
+    (group,) = view(prs=[pull_request], rules=rules, now=now).reviews.groups
+    (row,) = group.rows
+    return row
+
+
+def test_each_kind_of_pull_request_is_a_row_in_its_group() -> None:
+    desk = view(
+        prs=[
+            my_pr(5, draft=True),  # a quiet draft
+            my_pr(4),  # open, with nothing for me to do
+            my_pr(3, draft=True, needs_reply=True, updated_ago=2 * HOUR),
+            my_pr(2, needs_reply=True, updated_ago=HOUR),
+            my_pr(1, ready_to_merge=True),
+            pr(412),  # a review request
+        ]
+    )
+    assert [(group.id, group.title, group.note) for group in desk.reviews.groups] == [
+        ("your_move", "Your move", ""),
+        ("waiting_on_others", "Waiting on others", ""),
+        ("drafts", "Drafts", 'a draft that needs your reply is in "Your move"'),
+    ]
+    assert row_numbers_by_group_id(desk) == {
+        # What I review, then what I merge, then what I reply to: a draft that needs my reply too.
+        "your_move": ["#412", "#1", "#2", "#3"],
+        "waiting_on_others": ["#4"],
+        "drafts": ["#5"],
+    }
+
+
+def test_a_pull_request_that_is_ready_to_merge_and_needs_a_reply_is_one_row_to_merge() -> None:
+    desk = view(prs=[my_pr(ready_to_merge=True, needs_reply=True)])
+    assert row_numbers_by_group_id(desk) == {"your_move": ["#412"]}
+    assert only_row(my_pr(ready_to_merge=True, needs_reply=True)).next_step_label == "merge"
+
+
+def test_review_requests_are_longest_ignored_first_and_my_own_are_last_changed_first() -> None:
+    desk = view(
+        prs=[
+            pr(10, ready_ago=HOUR),
+            pr(11, ready_ago=3 * DAY),
+            pr(12, ready_ago=DAY + HOUR),
+            my_pr(20, ready_to_merge=True, updated_ago=2 * DAY),
+            my_pr(21, ready_to_merge=True, updated_ago=HOUR),
+            my_pr(30, needs_reply=True, updated_ago=3 * HOUR),
+            my_pr(31, needs_reply=True, updated_ago=HOUR),
+            my_pr(40, updated_ago=5 * DAY),
+            my_pr(41, updated_ago=HOUR),
+            my_pr(50, draft=True, updated_ago=6 * DAY),
+            my_pr(51, draft=True, updated_ago=2 * HOUR),
+        ]
+    )
+    assert row_numbers_by_group_id(desk) == {
+        "your_move": ["#11", "#12", "#10", "#21", "#20", "#31", "#30"],
+        "waiting_on_others": ["#41", "#40"],
+        "drafts": ["#51", "#50"],
+    }
+
+
+def test_a_group_with_no_rows_is_left_out() -> None:
+    assert view().reviews.groups == ()
+    assert list(row_numbers_by_group_id(view(prs=[my_pr()]))) == ["waiting_on_others"]
+    assert list(row_numbers_by_group_id(view(prs=[pr(), my_pr(5, draft=True)]))) == ["your_move", "drafts"]
+
+
+def test_the_counters_are_what_is_mine_to_do_and_the_ci_that_fails() -> None:
+    desk = view(
+        prs=[
+            pr(10),
+            pr(11, ready_ago=3 * DAY),
+            # Counted as ready to merge only, though it needs a reply too.
+            my_pr(20, ready_to_merge=True, needs_reply=True, ci="SUCCESS"),
+            my_pr(30, needs_reply=True, ci="ERROR"),
+            my_pr(31, needs_reply=True, draft=True),
+            my_pr(40, ci="FAILURE"),
+            my_pr(41, ci="PENDING"),
+        ]
+    )
+    assert desk.reviews.counters == (
+        ReviewCounterView(2, "to review", "ask"),
+        ReviewCounterView(2, "need your reply", "reply"),
+        ReviewCounterView(1, "ready to merge", "go"),
+        ReviewCounterView(2, "CI failing", "late"),
+    )
+    assert [counter.count for counter in view().reviews.counters] == [0, 0, 0, 0]
+
+
+def test_a_row_says_which_pull_request_it_is() -> None:
+    row = only_row(pr())
+    assert (row.id, row.repo, row.number_label) == (PR_ID, "widgets", "#412")
+    assert (row.url, row.title) == ("https://github.com/acme/widgets/pull/412", "Add retry to waveform upload")
+    assert (row.is_draft, only_row(replace(pr(), draft=True)).is_draft) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("ready_ago", "next_step_tone", "wait_label"),
+    [
+        (3 * HOUR, "ask", "ready 3h"),
+        (DAY + HOUR, "warn", "ignored 1d"),  # important
+        (2 * DAY + HOUR, "late", "ignored 2d"),  # urgent
+    ],
+)
+def test_a_review_request_waits_for_my_review_and_says_how_long_it_was_ready_or_ignored(
+    ready_ago: float, next_step_tone: str, wait_label: str
+) -> None:
+    row = only_row(replace(pr(ready_ago=ready_ago), ready_at=NOW - ready_ago))
+    assert (row.next_step_label, row.next_step_tone, row.volatile.wait_label) == ("review", next_step_tone, wait_label)
+
+
+def test_a_review_request_is_ignored_from_when_my_review_was_asked_for_and_ready_from_when_it_was_ready() -> None:
+    # Ready 5 days ago, and my review was asked for 3 hours ago.
+    asked_late = replace(pr(ready_ago=3 * HOUR), ready_at=NOW - 5 * DAY)
+    assert only_row(asked_late).volatile.wait_label == "ready 5d"
+    assert only_row(asked_late, rules=SOON_URGENT_RULES).volatile.wait_label == "ignored 3h"
+    # As one reads that was stored before desk kept when it became ready.
+    assert only_row(pr(ready_ago=3 * HOUR)).volatile.wait_label == ""
+
+
+def test_what_my_own_pull_request_waits_for() -> None:
+    def next_step_and_wait(pull_request: PullRequest) -> tuple[str, str, str]:
+        row = only_row(pull_request)
+        return row.next_step_label, row.next_step_tone, row.volatile.wait_label
+
+    assert next_step_and_wait(my_pr(ready_to_merge=True)) == ("merge", "go", "")
+    assert next_step_and_wait(my_pr(needs_reply=True)) == ("↩ reply", "reply", "")
+    assert next_step_and_wait(my_pr(needs_reply=True, draft=True)) == ("↩ reply", "reply", "")
+    # Someone else's review, so the step has no tone, however long it has waited.
+    assert next_step_and_wait(replace(my_pr(), waiting_since=NOW - 9 * DAY, ready_at=NOW - 9 * DAY)) == ("review", "", "")
+    # A quiet draft waits for nothing, and says how long it has been quiet.
+    assert next_step_and_wait(my_pr(draft=True, updated_ago=6 * DAY)) == ("", "", "6d")
+
+
+@pytest.mark.parametrize(
+    ("changes", "decision_label", "decision_tone"),
+    [
+        ({}, "", ""),
+        ({"decision": "REVIEW_REQUIRED"}, "", ""),
+        ({"decision": "APPROVED"}, "approved", "approved"),
+        ({"decision": "CHANGES_REQUESTED"}, "changes requested", "changes"),
+        ({"decision": "APPROVED", "ready_to_merge": True}, "✓ ready to merge", "approved"),
+    ],
+)
+def test_a_row_says_githubs_decision_and_when_it_is_ready_to_merge(
+    changes: dict[str, object], decision_label: str, decision_tone: str
+) -> None:
+    row = only_row(my_pr(**changes))
+    assert (row.decision_label, row.decision_tone) == (decision_label, decision_tone)
+
+
+@pytest.mark.parametrize(
+    ("ci", "ci_view"),
+    [
+        ("SUCCESS", CiView("✓", "pass", "CI passed")),
+        ("FAILURE", CiView("✗", "fail", "CI failed")),
+        ("ERROR", CiView("✗", "fail", "CI errored")),
+        ("PENDING", CiView("●", "run", "CI is running")),
+        ("EXPECTED", CiView("●", "run", "CI is waiting for a check to report")),
+        (None, None),  # no CI, or diffweb didn't check it
+        ("SOMETHING_NEW", None),
+    ],
+)
+def test_ci_is_marked_as_the_hud_marks_it(ci: str | None, ci_view: CiView | None) -> None:
+    assert only_row(my_pr(ci=ci)).ci == ci_view
+
+
+def test_the_reviewers_are_the_author_who_reviewed_and_who_is_still_asked() -> None:
+    reviews = (
+        Review("amy", "APPROVED", bot=False),
+        Review("bob", "CHANGES_REQUESTED", bot=False),
+        Review("claude", "COMMENTED", bot=True),
+        Review("dan", "DISMISSED", bot=False),
+        Review("peter", "COMMENTED", bot=False, by_me=True),
+    )
+    requested_reviewers = (
+        RequestedReviewer("team", "acme/science"),
+        RequestedReviewer("user", "peter", is_me=True),
+        RequestedReviewer("user", "zed"),
+    )
+    row = only_row(replace(pr(), reviews=reviews, requested_reviewers=requested_reviewers))
+    assert row.reviewer_groups == (
+        ReviewerGroupView("by", (ReviewerView("@jon", "", "", "Author"),)),
+        ReviewerGroupView(
+            "reviewed",
+            (
+                ReviewerView("@amy", "✓", "approved", "amy approved"),
+                ReviewerView("@bob", "✗", "changes", "bob requested changes"),
+                ReviewerView("@claude", "○", "commented", "claude commented"),
+                ReviewerView("@dan", "–", "dismissed", "dan had their review dismissed"),
+                ReviewerView("you", "○", "commented", "You commented"),
+            ),
+        ),
+        ReviewerGroupView(
+            "waiting on",
+            (
+                ReviewerView("acme/science", "", "team", "team review requested"),
+                ReviewerView("you", "", "", "review requested"),
+                ReviewerView("@zed", "", "", "review requested"),
+            ),
+        ),
+    )
+
+
+def test_a_reviewer_group_with_nobody_in_it_is_left_out_and_only_a_review_request_names_its_author() -> None:
+    def group_labels(pull_request: PullRequest) -> list[str]:
+        return [group.label for group in only_row(pull_request).reviewer_groups]
+
+    review = Review("amy", "APPROVED", bot=False)
+    asked = RequestedReviewer("user", "amy")
+    assert group_labels(pr()) == ["by"]
+    assert group_labels(replace(pr(), requested_reviewers=(asked,))) == ["by", "waiting on"]
+    assert group_labels(my_pr()) == []
+    assert group_labels(my_pr(reviews=(review,))) == ["reviewed"]
+    assert group_labels(my_pr(reviews=(review,), requested_reviewers=(asked,))) == ["reviewed", "waiting on"]
+
+
+def test_a_row_links_to_diffweb_for_the_pull_request_and_its_worktree() -> None:
+    worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
+    row = only_row(replace(pr(), worktree=worktree))
+    assert row.diffweb_url == "http://127.0.0.1:9765/pr/acme/widgets/412"
+    assert (row.worktree_name, row.worktree_url) == ("widgets.retry-upload", "http://127.0.0.1:9765/w/ab12")
+    # A trailing slash in the config makes no double slash.
+    slashed = only_row(replace(pr(), worktree=worktree), rules=replace(RULES, diffweb_url="http://127.0.0.1:9765/"))
+    assert (slashed.diffweb_url, slashed.worktree_url) == (row.diffweb_url, row.worktree_url)
+    no_worktree = only_row(pr())
+    assert (no_worktree.worktree_name, no_worktree.worktree_url) == ("", None)
+
+
+def test_without_a_diffweb_address_a_row_has_no_links_to_diffweb() -> None:
+    worktree = LocalWorktree(id="ab12", name="widgets.retry-upload")
+    row = only_row(replace(pr(), worktree=worktree), rules=replace(RULES, diffweb_url=None))
+    assert (row.diffweb_url, row.worktree_name, row.worktree_url) == (None, "widgets.retry-upload", None)
+    assert row.url == "https://github.com/acme/widgets/pull/412"  # GitHub's is always there
+
+
+def test_a_row_says_the_last_activity_in_the_huds_words_with_its_age() -> None:
+    def activity_and_age(row: ReviewRowView) -> tuple[str, str]:
+        return row.activity_label, row.volatile.activity_age
+
+    assert activity_and_age(only_row(review_request())) == ("author committed", "2h")
+    assert activity_and_age(only_row(review_request(last_activity=activity("comment", "amy", HOUR)))) == ("amy commented", "60m")
+    replied = my_pr(last_activity=activity("review", "peter", review_state="APPROVED", by_me=True))
+    assert activity_and_age(only_row(replied)) == ("you approved", "2h")
+    assert activity_and_age(only_row(pr())) == ("", "")  # nothing known of its activity
+
+
+def test_a_rows_fingerprint_ignores_passing_time_but_not_real_changes() -> None:
+    first = only_row(review_request())
+    later = only_row(review_request(), now=NOW + HOUR)
+    assert (first.volatile.activity_age, first.volatile.wait_label) == ("2h", "ready 3h")
+    assert (later.volatile.activity_age, later.volatile.wait_label) == ("3h", "ready 4h")
+    # A new last activity is a real change, so the page holds it.
+    assert only_row(review_request(last_activity=activity("comment", "amy"))).fingerprint != first.fingerprint
+    assert first.fingerprint and later.fingerprint == first.fingerprint
+    for changed in (
+        review_request(title="Add retry and backoff to waveform upload"),
+        review_request(draft=True),
+        review_request(last_activity=None, ci="FAILURE"),
+        review_request(decision="APPROVED"),
+        review_request(reviews=(Review("amy", "APPROVED", bot=False),)),
+        review_request(requested_reviewers=(RequestedReviewer("user", "amy"),)),
+        review_request(worktree=LocalWorktree(id="ab12", name="widgets.retry-upload")),
+    ):
+        assert only_row(changed).fingerprint != first.fingerprint
+    assert only_row(my_pr(needs_reply=True)).fingerprint != only_row(my_pr()).fingerprint
+    # Ignored long enough to be flagged, the row reads differently: that's a change.
+    assert only_row(review_request(), now=NOW + DAY).fingerprint != first.fingerprint
+
+
+def test_a_rows_mark_is_not_part_of_its_fingerprint() -> None:
+    snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW, first_fetched_at_by_paper_id={PR_ID: NOW - 5 * 60})
+    ((marked,),) = (group.rows for group in build_reviews(snapshot, RULES, NOW, looked_at=NOW - 10 * 60).groups)
+    ((unmarked,),) = (group.rows for group in build_reviews(snapshot, RULES, NOW, looked_at=NOW - 60).groups)
+    assert (marked.changed_since_look, unmarked.changed_since_look) == (True, False)
+    assert marked.fingerprint == unmarked.fingerprint
+
+
+def test_the_module_says_how_long_ago_the_pull_requests_were_fetched() -> None:
+    def checked_label(fetched_at: float | None) -> str:
+        return build_reviews(PrSnapshot(prs=(), fetched_at=fetched_at), RULES, NOW, looked_at=None).checked_label
+
+    assert checked_label(NOW - 40) == "checked 40s ago"
+    assert checked_label(NOW - 14 * 60) == "checked 14m ago"
+    assert checked_label(None) == ""  # never fetched
+
+
+def test_an_urgent_review_request_is_a_paper_in_needs_me_and_a_row_and_the_others_are_rows_only() -> None:
+    desk = view(prs=[pr(420, ready_ago=HOUR), pr(418, ready_ago=DAY + HOUR), urgent_pr(412), my_pr(430, ready_to_merge=True)])
+
+    # The one paper: it's flagged urgent, and it can be muted.
+    (paper,) = [paper for section in desk.sections for paper in section.papers]
+    assert (paper.id, paper.section, paper.flag) == (PR_ID, "needs_me", Flag("urgent", "URGENT"))
+    assert mute_ids(paper) == MUTE_IDS
+    assert desk.tab_title == "(1) Desk"
+    # Every pull request is a row, the urgent one too.
+    assert row_numbers_by_group_id(desk) == {"your_move": ["#412", "#418", "#420", "#430"]}
+    (urgent_row,) = [row for group in desk.reviews.groups for row in group.rows if row.id == paper.id]
+    assert (urgent_row.next_step_tone, urgent_row.volatile.wait_label) == ("late", "ignored 2d")
+    # The important one, the new one and my own have no paper, so nothing can be done to them.
+    for number in (418, 420, 430):
+        assert find_paper(desk, f"pr:acme/widgets#{number}") is None
+        assert find_place(desk, f"pr:acme/widgets#{number}") is None
+
+
+def test_muting_an_urgent_review_request_takes_its_paper_off_the_desk_and_leaves_its_row() -> None:
+    prs = [urgent_pr(412), pr(418, ready_ago=HOUR)]
+    on_desk = view(prs=prs)
+    muted = view(prs=prs, prefs={PR_ID: PaperPrefs(muted_until=NOW + HOUR)})
+
+    assert [paper.id for paper in papers_in(on_desk, "needs_me")] == [PR_ID]
+    assert papers_in(muted, "needs_me") == ()
+    assert ([paper.id for paper in muted.muted], find_place(muted, PR_ID)) == ([PR_ID], "muted")
+    assert muted.tab_title == "Desk"
+    # The module reads the same: the row, and the count of what's to review.
+    assert row_numbers_by_group_id(muted) == {"your_move": ["#412", "#418"]}
+    assert muted.reviews == on_desk.reviews
+
+
+def test_prefs_left_from_when_every_pull_request_was_a_paper_do_nothing_to_one_that_has_no_paper_now() -> None:
+    prefs = {
+        "pr:acme/widgets#418": PaperPrefs(muted_until=NOW + HOUR),
+        "pr:acme/widgets#430": PaperPrefs(put_away_at=NOW - 10, minimised=True),
+    }
+    desk = view(prs=[pr(418), my_pr(430)], prefs=prefs)
+    assert (desk.muted, desk.put_away) == ((), ())
+    assert row_numbers_by_group_id(desk) == {"your_move": ["#418"], "waiting_on_others": ["#430"]}
+
+
 # --- what changed since Peter's last look -------------------------------------
 
 
@@ -626,10 +977,14 @@ def test_a_paper_is_marked_when_it_changed_or_arrived_after_the_last_look() -> N
     # Its agent posted the same content again 40 seconds ago: that says nothing new.
     reposted = replace(status(Working(), posted_ago=40, task="reposted"), changed_at=NOW - 15 * 60)
     snapshot = PrSnapshot(
-        prs=(pr(412), pr(418), pr(420)),
+        prs=(urgent_pr(412), urgent_pr(418), urgent_pr(420), pr(430, mine=True)),
         fetched_at=NOW,
         # 420 was on the desk before desk kept these times.
-        first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 15 * 60, "pr:acme/widgets#418": NOW - 5 * 60},
+        first_fetched_at_by_paper_id={
+            "pr:acme/widgets#412": NOW - 15 * 60,
+            "pr:acme/widgets#418": NOW - 5 * 60,
+            "pr:acme/widgets#430": NOW - 5 * 60,
+        },
     )
     written_after = note(written_ago=60, created_ago=60)
 
@@ -644,19 +999,27 @@ def test_a_paper_is_marked_when_it_changed_or_arrived_after_the_last_look() -> N
         "pr:acme/widgets#420": False,
         "note:n1": False,  # Peter wrote it himself
     }
+    # A pull request's row is marked as its paper is, and so is the row of one with no paper.
+    assert {row.id: row.changed_since_look for group in desk.reviews.groups for row in group.rows} == {
+        "pr:acme/widgets#412": False,
+        "pr:acme/widgets#418": True,
+        "pr:acme/widgets#420": False,
+        "pr:acme/widgets#430": True,
+    }
 
 
 def test_nothing_is_marked_on_a_desk_peter_has_never_looked_at() -> None:
-    snapshot = PrSnapshot(prs=(pr(),), fetched_at=NOW, first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 60})
+    snapshot = PrSnapshot(prs=(urgent_pr(),), fetched_at=NOW, first_fetched_at_by_paper_id={"pr:acme/widgets#412": NOW - 60})
     desk = build_view([status(Working())], [], snapshot, {}, RULES, NOW, looked_at=None, action_log=ActionLog())
-    assert set(changed_since_look(desk).values()) == {False}
+    assert len(changed_since_look(desk)) == 2 and set(changed_since_look(desk).values()) == {False}
+    assert [row.changed_since_look for group in desk.reviews.groups for row in group.rows] == [False]
 
 
 def test_the_mark_is_not_part_of_the_fingerprint() -> None:
     update = status(Working(), posted_ago=5 * 60)
     snapshot = PrSnapshot(prs=(), fetched_at=NOW)
-    marked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()).sections[3].papers[0]
-    unmarked = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 60, action_log=ActionLog()).sections[3].papers[0]
+    (marked,) = papers_in(build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()), "agents")
+    (unmarked,) = papers_in(build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 60, action_log=ActionLog()), "agents")
     assert (marked.changed_since_look, unmarked.changed_since_look) == (True, False)
     assert marked.fingerprint == unmarked.fingerprint
 
@@ -664,7 +1027,7 @@ def test_the_mark_is_not_part_of_the_fingerprint() -> None:
 def test_an_earlier_revision_is_marked_when_its_paper_is() -> None:
     update = status(Working(), posted_ago=5 * 60)
     snapshot = PrSnapshot(prs=(), fetched_at=NOW)
-    latest = build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()).sections[3].papers[0]
+    (latest,) = papers_in(build_view([update], [], snapshot, {}, RULES, NOW, looked_at=NOW - 10 * 60, action_log=ActionLog()), "agents")
     earlier = status_at_revision(latest, 2, replace(update, posted_at=NOW - HOUR), NOW)
     assert earlier.changed_since_look is True
 
@@ -723,7 +1086,7 @@ def test_an_action_reads_as_it_was_done_whatever_the_paper_is_now() -> None:
     # The status update has another headline now, and the mute ran out long ago.
     update = replace(status(Working()), content=replace(status(Working()).content, headline="Something else"))
     desk = view_with(ActionLog(done=(mute_action(HOUR, title="Tests in progress", done_ago=3 * DAY),)), statuses=[update])
-    assert desk.sections[3].papers[0].title == "Something else"
+    assert papers_in(desk, "agents")[0].title == "Something else"
     assert desk.undo == ActionView(
         paper_id="status:able-crane/t",
         label="Undo: mute 'Tests in progress' for 1 hour",
@@ -766,7 +1129,7 @@ def pressed(outcome: ChoiceOutcome, label: str = "Merge now", ago: float = 12) -
 def test_a_paper_that_offers_no_choices_has_no_desk_choice() -> None:
     assert only(statuses=[status(Working())]).desk_choice is None
     assert only(statuses=[status(Working())]).volatile.choice_outcome_label == ""
-    assert only(prs=[pr()]).desk_choice is None
+    assert only(prs=[urgent_pr()]).desk_choice is None
     assert only(notes=[note()]).desk_choice is None
 
 
@@ -1016,7 +1379,7 @@ def test_a_status_update_lists_the_three_priorities_with_its_own_selected(
 
 
 def test_only_the_latest_revision_of_a_status_update_lists_priorities() -> None:
-    assert only(prs=[pr()]).priority_options == ()
+    assert only(prs=[urgent_pr()]).priority_options == ()
     assert only(notes=[note()]).priority_options == ()
     first = status(Done(), posted_ago=HOUR)
     latest = only(statuses=[replace(status(Working()), revision=2)], prefs=with_priority("low"))

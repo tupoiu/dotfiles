@@ -108,8 +108,39 @@ type OffDeskPaper = { id: string; title: string; label: string };
 type Section = { id: string; title: string; papers: Paper[] };
 // An action from the action log, as the undo or the redo button offers it.
 type ActionView = { paper_id: string; label: string; done_label: string };
+// One line of a row's reviewers column, and the reviewers that one word ("by", "reviewed", "waiting on") covers.
+type Reviewer = { label: string; mark: string; tone: string; tooltip: string };
+type ReviewerGroup = { label: string; reviewers: Reviewer[] };
+type Ci = { mark: string; tone: string; tooltip: string };
+// A pull request, as a row of the reviews module. `volatile` is what changes as time passes.
+type ReviewRow = {
+  id: string;
+  repo: string;
+  number_label: string;
+  url: string;
+  is_draft: boolean;
+  title: string;
+  diffweb_url: string | null;
+  ci: Ci | null;
+  next_step_label: string;
+  next_step_tone: string;
+  decision_label: string;
+  decision_tone: string;
+  reviewer_groups: ReviewerGroup[];
+  worktree_name: string;
+  worktree_url: string | null;
+  changed_since_look: boolean;
+  activity_label: string;
+  volatile: { activity_age: string; wait_label: string };
+  fingerprint: string;
+};
+type ReviewGroup = { id: string; title: string; rows: ReviewRow[]; note: string };
+type ReviewCounter = { count: number; label: string; tone: string };
+type Reviews = { counters: ReviewCounter[]; groups: ReviewGroup[]; checked_label: string };
 type DeskView = {
   sections: Section[];
+  // The reviews module. Missing when the server is older than it.
+  reviews?: Reviews;
   muted: OffDeskPaper[];
   put_away: OffDeskPaper[];
   notices: string[];
@@ -892,12 +923,11 @@ function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
   const existing = surface.querySelector<HTMLElement>(`:scope > [data-section="${section.id}"]`);
   if (existing) return existing;
   // Notes go across the top of the desk, and the low-priority status updates across the bottom.
-  // Between them, "Needs me" has the reviews under it, beside the agents' section, which is drawn
-  // as a desk blotter.
+  // Between them, "Needs me" is beside the agents' section, which is drawn as a desk blotter,
+  // and the reviews module (reviewsArea()) is across the desk under both.
   const lookBySectionId: Record<string, string> = {
     agents: "blotter",
     [NEEDS_ME_SECTION_ID]: "inlay needs-me-area",
-    reviews: "inlay reviews-area",
     [NOTES_SECTION_ID]: "inlay notes-area",
     [LOW_PRIORITY_SECTION_ID]: "inlay low-priority-area",
   };
@@ -922,7 +952,133 @@ function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
   return area;
 }
 
-/** Draw the papers of `view`: the tablets in their sections, and the muted and put-away papers under the heading. */
+// --- the reviews module ----------------------------------------------------------
+//
+// Every pull request, as rows on a dark screen: the server's `reviews` says what each row reads.
+// It's drawn again only when what it says changes, so a link in it keeps its focus between polls.
+
+function link(className: string, text: string, url: string, tooltip = ""): HTMLAnchorElement {
+  const node = el("a", className, text);
+  node.href = url;
+  node.target = "_blank";
+  node.rel = "noreferrer";
+  if (tooltip) node.title = tooltip;
+  return node;
+}
+
+/** The reviewers column of a row: under each word, its reviewers, one to a line. */
+function reviewersColumn(groups: ReviewerGroup[]): HTMLElement {
+  const column = el("div", "review-reviewers");
+  for (const group of groups) {
+    const stack = el("div", "reviewer-group");
+    stack.append(el("span", "reviewer-group-label", group.label));
+    for (const reviewer of group.reviewers) {
+      const line = el("span", `reviewer ${reviewer.tone}`.trim());
+      if (reviewer.mark) line.append(el("span", "reviewer-mark", reviewer.mark));
+      line.append(reviewer.label);
+      line.title = reviewer.tooltip;
+      stack.append(line);
+    }
+    column.append(stack);
+  }
+  return column;
+}
+
+function reviewRow(row: ReviewRow): HTMLElement {
+  const node = el("div", "review-row");
+  node.dataset.reviewRow = row.id;
+  node.classList.toggle("is-changed-since-look", row.changed_since_look);
+  const number = link(`review-number ${row.is_draft ? "is-draft" : ""}`.trim(), row.number_label, row.url);
+  number.title = `${row.repo} ${row.number_label}, ${row.is_draft ? "draft" : "open"} on GitHub`;
+
+  const about = el("div", "review-about");
+  about.append(
+    row.diffweb_url
+      ? link("review-title", row.title, row.diffweb_url, "Open this PR in diffweb")
+      : el("span", "review-title", row.title),
+  );
+  const under = el("div", "review-under-title");
+  under.append(el("span", "review-repo", row.repo));
+  if (row.decision_label) under.append(el("span", `review-decision ${row.decision_tone}`.trim(), row.decision_label));
+  if (row.worktree_name) {
+    const tooltip = `Open the diff of ${row.worktree_name}, the local worktree on this branch`;
+    under.append(
+      row.worktree_url
+        ? link("review-worktree", row.worktree_name, row.worktree_url, tooltip)
+        : el("span", "review-worktree", row.worktree_name),
+    );
+  }
+  about.append(under);
+
+  const ci = el("span", `review-ci ${row.ci?.tone ?? ""}`.trim(), row.ci?.mark ?? "");
+  if (row.ci) {
+    ci.title = row.ci.tooltip;
+    ci.setAttribute("role", "img");
+    ci.setAttribute("aria-label", row.ci.tooltip);
+  }
+  node.append(
+    number,
+    about,
+    ci,
+    el("span", `review-next-step ${row.next_step_tone}`.trim(), row.next_step_label),
+    // The dot is the HUD's, between what happened and how long ago.
+    el("span", "review-activity", row.activity_label ? `${row.activity_label} · ${row.volatile.activity_age}` : ""),
+    reviewersColumn(row.reviewer_groups),
+    el("span", `review-wait ${row.next_step_tone}`.trim(), row.volatile.wait_label),
+  );
+  return node;
+}
+
+function reviewsScreen(reviews: Reviews): HTMLElement {
+  const screen = el("div", "reviews-screen");
+  const bar = el("div", "reviews-bar");
+  bar.append(el("span", "reviews-live"), el("b", "", "Pull requests"), el("span", "reviews-checked", reviews.checked_label));
+  const counters = el("div", "review-counters");
+  for (const counter of reviews.counters) {
+    const node = el("div", "review-counter");
+    node.append(el("b", counter.count ? counter.tone : "zero", String(counter.count)), el("span", "", counter.label));
+    counters.append(node);
+  }
+  screen.append(bar, counters);
+  if (!reviews.groups.length) screen.append(el("p", "reviews-empty", "No pull requests."));
+  reviews.groups.forEach((group, groupIndex) => {
+    const heading = el("h3", "review-group-title");
+    heading.append(group.title, " ", el("b", "", String(group.rows.length)));
+    if (group.note) heading.append(el("span", "review-group-note", group.note));
+    const rows = el("div", "review-rows");
+    rows.dataset.reviewGroup = group.id;
+    if (groupIndex === 0) {
+      const head = el("div", "review-row review-head");
+      for (const name of ["pr", "title", "ci", "next", "last activity", "reviewers", "waiting"]) head.append(el("span", "", name));
+      rows.append(head);
+    }
+    rows.append(...group.rows.map(reviewRow));
+    screen.append(heading, rows);
+  });
+  return screen;
+}
+
+// What the module on the page was drawn from, as JSON.
+let drawnReviewsJson = "";
+
+/** The reviews module's area, made on first use, and drawn again if `reviews` says something else than it shows. */
+function reviewsArea(surface: HTMLElement, reviews: Reviews): HTMLElement {
+  let area = surface.querySelector<HTMLElement>(":scope > .reviews-area");
+  if (!area) {
+    area = el("section", "area inlay reviews-area");
+    area.append(el("h2", "area-title", "Reviews"));
+    drawnReviewsJson = "";
+  }
+  const reviewsJson = JSON.stringify(reviews);
+  if (reviewsJson !== drawnReviewsJson) {
+    drawnReviewsJson = reviewsJson;
+    const heading = area.firstElementChild;
+    setChildren(area, [...(heading ? [heading] : []), reviewsScreen(reviews)]);
+  }
+  return area;
+}
+
+/** Draw `view`: the tablets in their sections, the reviews module, and the muted and put-away papers under the heading. */
 function render(view: DeskView): void {
   byId("muted").replaceChildren(
     ...view.muted.map((paper) => offDeskPaper(paper, "Unmute", "unmute")),
@@ -960,7 +1116,12 @@ function render(view: DeskView): void {
     setChildren(area, [...(heading ? [heading] : []), ...(tablets.length ? tablets : empty)]);
     return area;
   });
-  // In the view's order, so a section the server starts sending later takes its place among the others.
+  // In the view's order, so a section the server starts sending later takes its place among the
+  // others. The reviews module goes before the low-priority section, which is across the bottom.
+  if (view.reviews) {
+    const lowPriorityPosition = areas.findIndex((area) => area.dataset.section === LOW_PRIORITY_SECTION_ID);
+    areas.splice(lowPriorityPosition < 0 ? areas.length : lowPriorityPosition, 0, reviewsArea(surface, view.reviews));
+  }
   setChildren(surface, areas);
   for (const [id, entry] of built) {
     if (!seen.has(id) && !entry.el.classList.contains("is-editing")) built.delete(id);
@@ -1394,11 +1555,19 @@ function papersOnDesk(view: DeskView): Paper[] {
  * would be drawn the same: its fingerprint for a paper on the desk, and the list it's in for one that's off it.
  */
 function appearanceByPaperId(view: DeskView): Map<string, string> {
-  return new Map([
+  const appearanceById = new Map([
     ...view.muted.map((paper): [string, string] => [paper.id, "muted"]),
     ...view.put_away.map((paper): [string, string] => [paper.id, "put away"]),
     ...papersOnDesk(view).map((paper): [string, string] => [paper.id, `on the desk: ${paper.fingerprint}`]),
   ]);
+  // A pull request's row in the reviews module is part of how it appears, with the group it's in.
+  // One that also has a paper is still one pull request.
+  for (const group of view.reviews?.groups ?? []) {
+    for (const row of group.rows) {
+      appearanceById.set(row.id, `${appearanceById.get(row.id) ?? ""} in ${group.id}: ${row.fingerprint}`);
+    }
+  }
+  return appearanceById;
 }
 
 type HeldUpdates = { count: number; needsMeCount: number };
@@ -1442,8 +1611,19 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
   };
   const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
     latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;
+  const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap((group) => group.rows).map((row) => [row.id, row]));
+  const withRowTimeText = (row: ReviewRow): ReviewRow => {
+    const latestRow = latestRowById.get(row.id);
+    return latestRow && latestRow.fingerprint === row.fingerprint ? { ...row, volatile: latestRow.volatile } : row;
+  };
   return {
     ...shown,
+    reviews: shown.reviews &&
+      latest.reviews && {
+        ...shown.reviews,
+        checked_label: latest.reviews.checked_label,
+        groups: shown.reviews.groups.map((group) => ({ ...group, rows: group.rows.map(withRowTimeText) })),
+      },
     sections: shown.sections.map((section) => ({ ...section, papers: section.papers.map(withTimeText) })),
     muted: shown.muted.map(withLatestLabel(latest.muted)),
     put_away: shown.put_away.map(withLatestLabel(latest.put_away)),
@@ -1472,6 +1652,8 @@ function withPaperAtLatest(shown: DeskView, latest: DeskView, paperId: string): 
     wasMarkedChanged && paper.id === paperId ? { ...paper, changed_since_look: true } : paper;
   return {
     ...latest,
+    // What Peter does to a paper changes no row, so the module's held changes stay held.
+    reviews: shown.reviews ?? latest.reviews,
     sections: latest.sections.map((latestSection) => {
       const shownPapers = shown.sections.find((section) => section.id === latestSection.id)?.papers ?? [];
       return { ...latestSection, papers: withItemAtLatest(shownPapers, latestSection.papers, paperId).map(withChangedMark) };

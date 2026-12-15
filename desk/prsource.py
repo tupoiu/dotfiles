@@ -122,8 +122,14 @@ def _pull_request(
         needs_reply=bool(detail.get("needs_reply")),
         worktree=LocalWorktree(worktree["id"], worktree["name"]) if worktree else None,
         decision=detail.get("decision"),
-        reviews=tuple(Review(r["name"], r["state"], bool(r.get("bot"))) for r in detail.get("reviewed") or ()),
-        requested_reviewers=tuple(RequestedReviewer(r["kind"], r["name"]) for r in detail.get("pending") or ()),
+        reviews=tuple(
+            Review(r["name"], r["state"], bool(r.get("bot")), by_me=r["name"] == viewer)
+            for r in detail.get("reviewed") or ()
+        ),
+        requested_reviewers=tuple(
+            RequestedReviewer(r["kind"], r["name"], is_me=r["kind"] == "user" and r["name"] == viewer)
+            for r in detail.get("pending") or ()
+        ),
         ci=check.get("ci"),
         ready_to_merge=bool(check.get("ready_to_merge")),
     )

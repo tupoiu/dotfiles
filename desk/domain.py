@@ -307,6 +307,7 @@ class Review:
     # An approval that was followed by a comment is still "APPROVED".
     state: str
     bot: bool
+    by_me: bool = False  # it's my review
 
 
 @dataclass(frozen=True)
@@ -315,6 +316,7 @@ class RequestedReviewer:
 
     kind: Literal["user", "team"]
     name: str  # a login, or a team as org/slug
+    is_me: bool = False  # it's me who's asked, not a team I'm in
 
 
 @dataclass(frozen=True)

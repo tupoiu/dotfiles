@@ -131,7 +131,11 @@ def test_the_pull_requests_are_the_huds_with_their_reviews_and_ci() -> None:
     assert review_request.body_html == "<p>Fix it.</p>"
     assert review_request.decision == "REVIEW_REQUIRED"
     assert review_request.reviews == (Review("claude", "COMMENTED", bot=True),)
-    assert review_request.requested_reviewers == (RequestedReviewer("team", "acme/science"), RequestedReviewer("user", ME))
+    # It's me who's asked, as well as a team.
+    assert review_request.requested_reviewers == (
+        RequestedReviewer("team", "acme/science"),
+        RequestedReviewer("user", ME, is_me=True),
+    )
     assert review_request.last_activity == PrActivity("comment", None, "claude", by_me=False, happened_at=2600.0)
     assert review_request.needs_reply is True
     # diffweb checks CI only on my open pull requests that aren't drafts.
@@ -144,6 +148,34 @@ def test_the_pull_requests_are_the_huds_with_their_reviews_and_ci() -> None:
 
     # Missing from the details: none of what they'd say.
     assert (draft.number, draft.draft, draft.body_html, draft.reviews, draft.last_activity) == (3, True, "", (), None)
+
+
+def test_a_review_and_a_request_for_one_say_when_they_are_mine() -> None:
+    by_url = answers()
+    by_url[f"{DIFFWEB}/api/hud/details?mode=fresh"]["data"]["PR_1"] = detail(
+        reviewed=[
+            {"name": ME, "state": "COMMENTED", "bot": False},
+            {"name": "amy", "state": "APPROVED", "bot": False},
+        ],
+        # A team with my login for its name isn't me.
+        pending=[{"kind": "user", "name": ME}, {"kind": "user", "name": "amy"}, {"kind": "team", "name": ME}],
+    )
+    review_request, *_ = source(by_url).fetch()
+    assert review_request.reviews == (
+        Review(ME, "COMMENTED", bot=False, by_me=True),
+        Review("amy", "APPROVED", bot=False, by_me=False),
+    )
+    assert [(reviewer.kind, reviewer.name, reviewer.is_me) for reviewer in review_request.requested_reviewers] == [
+        ("user", ME, True), ("user", "amy", False), ("team", ME, False),
+    ]
+
+
+def test_without_a_viewer_from_diffweb_no_review_or_request_is_mine() -> None:
+    by_url = answers()
+    del by_url[f"{DIFFWEB}/api/hud?mode=fresh"]["data"]["viewer"]
+    review_request, *_ = source(by_url).fetch()
+    assert [review.by_me for review in review_request.reviews] == [False]
+    assert [reviewer.is_me for reviewer in review_request.requested_reviewers] == [False, False]
 
 
 def test_a_review_request_that_only_asked_a_team_waits_from_when_it_became_ready() -> None:
