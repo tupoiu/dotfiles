@@ -113,7 +113,7 @@ type Reviewer = { label: string; mark: string; tone: string; tooltip: string };
 type ReviewerGroup = { label: string; reviewers: Reviewer[] };
 type Ci = { mark: string; tone: string; tooltip: string };
 // A pull request, as a row of the reviews module. `volatile` is what changes as time passes.
-type ReviewRow = {
+type PrRow = {
   id: string;
   repo: string;
   number_label: string;
@@ -134,9 +134,9 @@ type ReviewRow = {
   volatile: { activity_age: string; wait_label: string };
   fingerprint: string;
 };
-type ReviewGroup = { id: string; title: string; rows: ReviewRow[]; note: string };
+type PrGroup = { id: string; title: string; rows: PrRow[]; note: string };
 type ReviewCounter = { count: number; label: string; tone: string };
-type Reviews = { counters: ReviewCounter[]; groups: ReviewGroup[]; checked_label: string };
+type Reviews = { counters: ReviewCounter[]; groups: PrGroup[]; checked_label: string };
 type DeskView = {
   sections: Section[];
   // The reviews module. Missing when the server is older than it.
@@ -762,7 +762,7 @@ function buildPaper(paper: Paper): HTMLElement {
   const hasEntries = entriesBeforeTitle.length + entriesUnderTitle.length > 0;
   if (hasEntries) {
     // A pull request: its first line is the entries before the title and then the title, in full.
-    // Its second, added below, is the rest of the entries. They're the same contracted and open.
+    // Its second, added below, is the rest of the entries.
     tablet.classList.add("has-entries");
     const ageByEntryId = paper.volatile.entry_age_by_id ?? {};
     const titleLine = el("div", "title-line");
@@ -955,9 +955,10 @@ function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
 // --- the reviews module ----------------------------------------------------------
 //
 // Every pull request, as rows on a dark screen: the server's `reviews` says what each row reads.
-// It's drawn again only when what it says changes, so a link in it keeps its focus between polls.
+// It's drawn again only when something other than its time text changes, so a link in it keeps its
+// focus between polls. The time text ("checked 40s ago", a row's ages) is updated in place.
 
-function link(className: string, text: string, url: string, tooltip = ""): HTMLAnchorElement {
+function newTabLink(className: string, text: string, url: string, tooltip = ""): HTMLAnchorElement {
   const node = el("a", className, text);
   node.href = url;
   node.target = "_blank";
@@ -984,17 +985,17 @@ function reviewersColumn(groups: ReviewerGroup[]): HTMLElement {
   return column;
 }
 
-function reviewRow(row: ReviewRow): HTMLElement {
+function reviewRow(row: PrRow): HTMLElement {
   const node = el("div", "review-row");
   node.dataset.reviewRow = row.id;
   node.classList.toggle("is-changed-since-look", row.changed_since_look);
-  const number = link(`review-number ${row.is_draft ? "is-draft" : ""}`.trim(), row.number_label, row.url);
+  const number = newTabLink(`review-number ${row.is_draft ? "is-draft" : ""}`.trim(), row.number_label, row.url);
   number.title = `${row.repo} ${row.number_label}, ${row.is_draft ? "draft" : "open"} on GitHub`;
 
   const about = el("div", "review-about");
   about.append(
     row.diffweb_url
-      ? link("review-title", row.title, row.diffweb_url, "Open this PR in diffweb")
+      ? newTabLink("review-title", row.title, row.diffweb_url, "Open this PR in diffweb")
       : el("span", "review-title", row.title),
   );
   const under = el("div", "review-under-title");
@@ -1004,7 +1005,7 @@ function reviewRow(row: ReviewRow): HTMLElement {
     const tooltip = `Open the diff of ${row.worktree_name}, the local worktree on this branch`;
     under.append(
       row.worktree_url
-        ? link("review-worktree", row.worktree_name, row.worktree_url, tooltip)
+        ? newTabLink("review-worktree", row.worktree_name, row.worktree_url, tooltip)
         : el("span", "review-worktree", row.worktree_name),
     );
   }
@@ -1021,12 +1022,22 @@ function reviewRow(row: ReviewRow): HTMLElement {
     about,
     ci,
     el("span", `review-next-step ${row.next_step_tone}`.trim(), row.next_step_label),
-    // The dot is the HUD's, between what happened and how long ago.
-    el("span", "review-activity", row.activity_label ? `${row.activity_label} · ${row.volatile.activity_age}` : ""),
+    el("span", "review-activity"),
     reviewersColumn(row.reviewer_groups),
-    el("span", `review-wait ${row.next_step_tone}`.trim(), row.volatile.wait_label),
+    el("span", `review-wait ${row.next_step_tone}`.trim()),
   );
+  updateRowTimeText(node, row);
   return node;
+}
+
+/** Write the text of a row that changes as time passes: the last activity with its age, and the wait. */
+function updateRowTimeText(node: HTMLElement, row: PrRow): void {
+  // The dot is the HUD's, between what happened and how long ago.
+  const activity = row.activity_label ? `${row.activity_label} · ${row.volatile.activity_age}` : "";
+  for (const [selector, text] of [[".review-activity", activity], [".review-wait", row.volatile.wait_label]] as const) {
+    const part = node.querySelector<HTMLElement>(`:scope > ${selector}`);
+    if (part && part.textContent !== text) part.textContent = text;
+  }
 }
 
 function reviewsScreen(reviews: Reviews): HTMLElement {
@@ -1058,8 +1069,13 @@ function reviewsScreen(reviews: Reviews): HTMLElement {
   return screen;
 }
 
-// What the module on the page was drawn from, as JSON.
+// What the module on the page was drawn from, as JSON, without its time text.
 let drawnReviewsJson = "";
+
+/** `reviews` as JSON, without the text that changes as time passes. */
+function reviewsJsonWithoutTimeText(reviews: Reviews): string {
+  return JSON.stringify(reviews, (key, value) => (key === "volatile" || key === "checked_label" ? undefined : value));
+}
 
 /** The reviews module's area, made on first use, and drawn again if `reviews` says something else than it shows. */
 function reviewsArea(surface: HTMLElement, reviews: Reviews): HTMLElement {
@@ -1069,11 +1085,18 @@ function reviewsArea(surface: HTMLElement, reviews: Reviews): HTMLElement {
     area.append(el("h2", "area-title", "Reviews"));
     drawnReviewsJson = "";
   }
-  const reviewsJson = JSON.stringify(reviews);
+  const reviewsJson = reviewsJsonWithoutTimeText(reviews);
   if (reviewsJson !== drawnReviewsJson) {
     drawnReviewsJson = reviewsJson;
     const heading = area.firstElementChild;
     setChildren(area, [...(heading ? [heading] : []), reviewsScreen(reviews)]);
+    return area;
+  }
+  const checked = area.querySelector<HTMLElement>(".reviews-checked");
+  if (checked && checked.textContent !== reviews.checked_label) checked.textContent = reviews.checked_label;
+  for (const row of reviews.groups.flatMap((group) => group.rows)) {
+    const node = area.querySelector<HTMLElement>(`[data-review-row="${CSS.escape(row.id)}"]`);
+    if (node) updateRowTimeText(node, row);
   }
   return area;
 }
@@ -1119,8 +1142,8 @@ function render(view: DeskView): void {
   // In the view's order, so a section the server starts sending later takes its place among the
   // others. The reviews module goes before the low-priority section, which is across the bottom.
   if (view.reviews) {
-    const lowPriorityPosition = areas.findIndex((area) => area.dataset.section === LOW_PRIORITY_SECTION_ID);
-    areas.splice(lowPriorityPosition < 0 ? areas.length : lowPriorityPosition, 0, reviewsArea(surface, view.reviews));
+    const lowPriorityAreaIndex = areas.findIndex((area) => area.dataset.section === LOW_PRIORITY_SECTION_ID);
+    areas.splice(lowPriorityAreaIndex < 0 ? areas.length : lowPriorityAreaIndex, 0, reviewsArea(surface, view.reviews));
   }
   setChildren(surface, areas);
   for (const [id, entry] of built) {
@@ -1553,6 +1576,7 @@ function papersOnDesk(view: DeskView): Paper[] {
 /**
  * How each paper of `view` appears on the page, as text that's the same in two views when the paper
  * would be drawn the same: its fingerprint for a paper on the desk, and the list it's in for one that's off it.
+ * A pull request's row in the reviews module is part of it, whether or not it has a paper.
  */
 function appearanceByPaperId(view: DeskView): Map<string, string> {
   const appearanceById = new Map([
@@ -1573,7 +1597,8 @@ function appearanceByPaperId(view: DeskView): Map<string, string> {
 type HeldUpdates = { count: number; needsMeCount: number };
 
 /**
- * How much the update button would change: the papers that `latest` has differently from `shown`
+ * How much the update button would change: the papers and the rows of the reviews module that
+ * `latest` has differently from `shown`
  * (new, gone, moved to another section, or saying something else), and how many of those need Peter.
  * One needs him if it's now in "Needs me", or it has a flag whose level isn't the one shown (so a
  * flag that went from urgent to important counts too). Papers that only changed their order in a
@@ -1612,16 +1637,15 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
   const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
     latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;
   const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap((group) => group.rows).map((row) => [row.id, row]));
-  const withRowTimeText = (row: ReviewRow): ReviewRow => {
+  const withRowTimeText = (row: PrRow): PrRow => {
     const latestRow = latestRowById.get(row.id);
     return latestRow && latestRow.fingerprint === row.fingerprint ? { ...row, volatile: latestRow.volatile } : row;
   };
   return {
     ...shown,
-    reviews: shown.reviews &&
-      latest.reviews && {
+    reviews: shown.reviews && {
         ...shown.reviews,
-        checked_label: latest.reviews.checked_label,
+        checked_label: latest.reviews?.checked_label ?? shown.reviews.checked_label,
         groups: shown.reviews.groups.map((group) => ({ ...group, rows: group.rows.map(withRowTimeText) })),
       },
     sections: shown.sections.map((section) => ({ ...section, papers: section.papers.map(withTimeText) })),

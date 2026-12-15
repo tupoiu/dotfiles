@@ -364,17 +364,18 @@ class CiView:
 
 
 @dataclass(frozen=True)
-class ReviewRowVolatile:
+class PrRowVolatile:
     """The parts of a row that change as time passes."""
 
     activity_age: str  # how long ago the last activity was: "3d". "": nothing has happened on it
-    # How long it has waited: "ignored 53d" or "ready 2h" on a review request, and how long a
-    # draft has been quiet: "6d". "": one of my open pull requests.
+    # How long it has waited: "ignored 53d" or "ready 2h" on a review request ("draft" on one
+    # that isn't ready and isn't flagged), and how long a draft of mine has been quiet: "6d".
+    # "": one of my open pull requests.
     wait_label: str
 
 
 @dataclass(frozen=True)
-class ReviewRowView:
+class PrRowView:
     """A pull request, as a row of the reviews module."""
 
     id: str  # the pull request's paper id, which a review request that's urgent has a paper under too
@@ -397,18 +398,18 @@ class ReviewRowView:
     worktree_url: str | None  # diffweb's page for that worktree's diff
     # It's new in the module since Peter's last look.
     changed_since_look: bool
-    volatile: ReviewRowVolatile
+    volatile: PrRowVolatile
     # Changes exactly when something other than `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
 
 @dataclass(frozen=True)
-class ReviewGroupView:
+class PrGroupView:
     """The rows under one heading of the reviews module."""
 
     id: Literal["your_move", "waiting_on_others", "drafts"]
     title: str
-    rows: tuple[ReviewRowView, ...]
+    rows: tuple[PrRowView, ...]
     note: str = ""  # beside the heading. "": none
 
 
@@ -418,7 +419,7 @@ class ReviewCounterView:
 
     count: int
     label: str  # "to review"
-    tone: Literal["ask", "reply", "go", "late"]  # the colour of a count that isn't 0
+    tone: Literal["ask", "reply", "go", "fail"]  # the colour of a count that isn't 0
 
 
 @dataclass(frozen=True)
@@ -426,7 +427,7 @@ class ReviewsView:
     """The reviews module: every pull request that waits for my review, and every open one of mine."""
 
     counters: tuple[ReviewCounterView, ...]
-    groups: tuple[ReviewGroupView, ...]  # a group with no rows is left out
+    groups: tuple[PrGroupView, ...]  # a group with no rows is left out
     checked_label: str  # "checked 40s ago". "": the pull requests were never fetched
 
 
@@ -481,7 +482,7 @@ def build_view(
                 changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
             )
             for pr in snapshot.prs
-            if not pr.mine and (flag := _review_flag(pr, rules, now)) is not None and flag.level == "urgent"
+            if not pr.mine and (flag := _review_request_flag(pr, rules, now)) is not None and flag.level == "urgent"
         ),
     ]:
         paper_prefs = prefs.get(paper.id, PaperPrefs())
@@ -1015,7 +1016,7 @@ def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:
 # can't sit unseen in the module: that paper can be muted, and it's the paper that's flagged.
 
 
-def _review_flag(pr: PullRequest, rules: Rules, now: float) -> Flag | None:
+def _review_request_flag(pr: PullRequest, rules: Rules, now: float) -> Flag | None:
     """How long a review request has been ignored, as a flag. None: not long enough to flag."""
     return _flag(rules.pr_review, now - pr.waiting_since)
 
@@ -1116,7 +1117,7 @@ def _entries_under_title(
     age_by_id: dict[str, str] = {}
     if pr.worktree:
         # The word, not the worktree's name, which can be as long as the line. The tooltip has the
-        # name, and so has the link to the worktree on the open paper.
+        # name, and so has the link to the worktree on the paper.
         entries.append(
             Entry(
                 id="worktree",
@@ -1151,7 +1152,7 @@ _REVIEW_VERBS = {
 def _activity_label(activity: PrActivity, pr: PullRequest) -> str:
     """Who did the last thing on a pull request, and what: "jon committed", "you approved".
 
-    The HUD's words, but for "author": on a paper that already names the author, the login
+    The HUD's words, but for "author": on a paper or a row that already names the author, the login
     isn't said a second time.
     """
     if activity.actor is None:
@@ -1198,9 +1199,9 @@ _CI_VIEWS = {
 def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: float | None) -> ReviewsView:
     diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
 
-    def rows(prs: Sequence[PullRequest]) -> tuple[ReviewRowView, ...]:
+    def rows_of(prs: Sequence[PullRequest]) -> tuple[PrRowView, ...]:
         return tuple(
-            _review_row(
+            _pr_row(
                 pr,
                 rules,
                 diffweb_url,
@@ -1219,14 +1220,14 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
     to_merge = quietest_last([pr for pr in mine if pr.ready_to_merge])
     # A draft that needs my reply is mine to move too.
     to_reply = quietest_last([pr for pr in mine if pr.needs_reply and not pr.ready_to_merge])
-    quiet = [pr for pr in mine if not pr.ready_to_merge and not pr.needs_reply]
+    not_my_move = [pr for pr in mine if not pr.ready_to_merge and not pr.needs_reply]
     groups = (
-        ReviewGroupView("your_move", "Your move", rows([*to_review, *to_merge, *to_reply])),
-        ReviewGroupView("waiting_on_others", "Waiting on others", rows(quietest_last([pr for pr in quiet if not pr.draft]))),
-        ReviewGroupView(
+        PrGroupView("your_move", "Your move", rows_of([*to_review, *to_merge, *to_reply])),
+        PrGroupView("waiting_on_others", "Waiting on others", rows_of(quietest_last([pr for pr in not_my_move if not pr.draft]))),
+        PrGroupView(
             "drafts",
             "Drafts",
-            rows(quietest_last([pr for pr in quiet if pr.draft])),
+            rows_of(quietest_last([pr for pr in not_my_move if pr.draft])),
             note='a draft that needs your reply is in "Your move"',
         ),
     )
@@ -1236,25 +1237,27 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
             ReviewCounterView(len(to_review), "to review", "ask"),
             ReviewCounterView(len(to_reply), "need your reply", "reply"),
             ReviewCounterView(len(to_merge), "ready to merge", "go"),
-            ReviewCounterView(failing_count, "CI failing", "late"),
+            ReviewCounterView(failing_count, "CI failing", "fail"),
         ),
         groups=tuple(group for group in groups if group.rows),
         checked_label=f"checked {_duration_short(now - snapshot.fetched_at)} ago" if snapshot.fetched_at is not None else "",
     )
 
 
-def _review_row(
+def _pr_row(
     pr: PullRequest, rules: Rules, diffweb_url: str | None, now: float, changed_since_look: bool
-) -> ReviewRowView:
+) -> PrRowView:
     next_step_label: str
     next_step_tone: Literal["", "ask", "warn", "late", "go", "reply"]
     wait_label = ""
     if not pr.mine:
-        flag = _review_flag(pr, rules, now)
+        flag = _review_request_flag(pr, rules, now)
         next_step_label = "review"
         next_step_tone = {"urgent": "late", "important": "warn"}.get(flag.level, "ask") if flag else "ask"
         if flag:
             wait_label = f"ignored {_duration_short(now - pr.waiting_since)}"
+        elif pr.draft:
+            wait_label = "draft"  # what the HUD's "ready for" column says of a draft
         elif pr.ready_at is not None:
             wait_label = f"ready {_duration_short(now - pr.ready_at)}"
     elif pr.ready_to_merge:
@@ -1273,7 +1276,7 @@ def _review_row(
         decision_label, decision_tone = "approved", "approved"
     elif pr.decision == "CHANGES_REQUESTED":
         decision_label, decision_tone = "changes requested", "changes"
-    row = ReviewRowView(
+    row = PrRowView(
         id=pr.paper_id,
         repo=pr.repo.split("/")[-1],
         number_label=f"#{pr.number}",
@@ -1291,7 +1294,7 @@ def _review_row(
         worktree_name=pr.worktree.name if pr.worktree else "",
         worktree_url=_diffweb_worktree_url(diffweb_url, pr.worktree) if diffweb_url and pr.worktree else None,
         changed_since_look=changed_since_look,
-        volatile=ReviewRowVolatile(
+        volatile=PrRowVolatile(
             activity_age=_duration_short(now - pr.last_activity.happened_at) if pr.last_activity else "",
             wait_label=wait_label,
         ),

@@ -55,7 +55,7 @@ from desk.papers import (
     ReviewCounterView,
     ReviewerGroupView,
     ReviewerView,
-    ReviewRowView,
+    PrRowView,
     RevisionOption,
     ShownRevision,
     Rules,
@@ -636,7 +636,7 @@ def row_numbers_by_group_id(desk: DeskView) -> dict[str, list[str]]:
     return {group.id: [row.number_label for row in group.rows] for group in desk.reviews.groups}
 
 
-def only_row(pull_request: PullRequest, rules: Rules = RULES, now: float = NOW) -> ReviewRowView:
+def only_row(pull_request: PullRequest, rules: Rules = RULES, now: float = NOW) -> PrRowView:
     (group,) = view(prs=[pull_request], rules=rules, now=now).reviews.groups
     (row,) = group.rows
     return row
@@ -718,7 +718,7 @@ def test_the_counters_are_what_is_mine_to_do_and_the_ci_that_fails() -> None:
         ReviewCounterView(2, "to review", "ask"),
         ReviewCounterView(2, "need your reply", "reply"),
         ReviewCounterView(1, "ready to merge", "go"),
-        ReviewCounterView(2, "CI failing", "late"),
+        ReviewCounterView(2, "CI failing", "fail"),
     )
     assert [counter.count for counter in view().reviews.counters] == [0, 0, 0, 0]
 
@@ -871,7 +871,7 @@ def test_without_a_diffweb_address_a_row_has_no_links_to_diffweb() -> None:
 
 
 def test_a_row_says_the_last_activity_in_the_huds_words_with_its_age() -> None:
-    def activity_and_age(row: ReviewRowView) -> tuple[str, str]:
+    def activity_and_age(row: PrRowView) -> tuple[str, str]:
         return row.activity_label, row.volatile.activity_age
 
     assert activity_and_age(only_row(review_request())) == ("author committed", "2h")
@@ -886,6 +886,7 @@ def test_a_rows_fingerprint_ignores_passing_time_but_not_real_changes() -> None:
     later = only_row(review_request(), now=NOW + HOUR)
     assert (first.volatile.activity_age, first.volatile.wait_label) == ("2h", "ready 3h")
     assert (later.volatile.activity_age, later.volatile.wait_label) == ("3h", "ready 4h")
+    assert only_row(review_request(draft=True)).volatile.wait_label == "draft"  # it isn't ready
     # A new last activity is a real change, so the page holds it.
     assert only_row(review_request(last_activity=activity("comment", "amy"))).fingerprint != first.fingerprint
     assert first.fingerprint and later.fingerprint == first.fingerprint

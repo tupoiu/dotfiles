@@ -159,8 +159,9 @@ sources of remote images are removed. Pictures must be attached, not linked.
   it's drawn as it is now, and whatever else is held stays held.
 - **Since you last looked**: a status update that's new, or says something new,
   since the look before your last one has a brass outline in place of the dark
-  one. So does a pull request that desk fetched since then for the first time,
-  or again after it had left the desk. So after you press the update button,
+  one. So does the paper of an urgent review request that desk fetched since
+  then for the first time, or again after it had left the desk; a new row of
+  the reviews module has an amber left edge instead. So after you press the update button,
   what came with that press is outlined, and it stays outlined until your next
   look. A paper you act on while its change is held is drawn as it is now,
   with the outline. Posting the same content again isn't a change, and your
@@ -399,8 +400,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   same content again doesn't bring it back. Put-away papers are listed under
   the heading too, with "Take out". A note that's put away stays away until
   you take it out.
-- **Corner button**: expands or contracts a paper to one line (a pull
-  request: to its first two). A contracted
+- **Corner button**: expands or contracts a paper to one line. A contracted
   status update opens again when its agent asks for something else or changes
   state. A low-priority one doesn't: it stays contracted, or open if you
   opened it.
