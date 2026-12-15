@@ -246,8 +246,8 @@ sources of remote images are removed. Pictures must be attached, not linked.
   A note that's being edited stays as it is while the page refreshes and when
   you press the update button. Every
   save that changes the text is kept as a revision, and nothing is overwritten
-  (see "Revisions" below). A note is up to 20 kB, can't be empty, can be contracted and put
-  away, can't be muted and is never flagged. There's no delete. The newest
+  (see "Revisions" below). A note is up to 20 kB, can't be empty, can be contracted, muted and put
+  away, and is never flagged. There's no delete. The newest
   note comes first, and editing a note doesn't move it.
 - **Revisions**: every post of a status update, and every save of a note that
   changes its text, is kept as a revision, numbered from 1. An open status update or note says
@@ -348,7 +348,7 @@ sources of remote images are removed. Pictures must be attached, not linked.
   A low-priority status update is never flagged, however long it has asked.
   If its agent posts it again without `priority: low`, the count starts at
   that post: the time it asked as low priority isn't time you ignored it.
-- **Mute**: review requests and status updates that need input have two mute
+- **Mute**: review requests, status updates that need input and notes have two mute
   controls, each one button in two parts: "Mute | 1h" and "Mute | 1d". (A
   low-priority status update has none: put it away instead.) "Mute"
   mutes for the duration beside it. The duration opens a list (1h, 2h, 6h,
@@ -512,7 +512,7 @@ The API:
 - `POST /api/undo`, `POST /api/redo`: reverse Peter's most recent action that isn't undone, or do again the one he undid most recently. Neither takes a body, and both answer with the whole desk, like the paper actions. With nothing to undo or redo they change nothing and answer the same way, because the page can be behind and a key can be pressed twice. The actions are the paper actions above that changed something; each is kept in the action log with its paper's id and title, the time, and the before and after of each of the paper's settings it changed. The log keeps the 200 most recent. A post that ends a status update's mute and opens it (the agent asks for something else, or changes state) takes that paper's actions out of the log.
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.
-- Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id, except that a note can't be muted (409).
+- Both answer with the whole desk, like the paper actions. Text that's empty or over 20 kB is refused (422) with `{"error": ...}` saying why. The paper actions work on a note's paper id.
 - `GET /api/papers/revisions?paper_id=...`: the revisions of a paper on the desk, newest first, as `{"revisions": [...]}`. Each has its `number`, its `label` ("r2"), its `title`, an `age_label` ("3 hours ago") and `is_latest`. A pull request has none.
 - `GET /api/papers/revision?paper_id=...&revision=2`: the paper as it read at that revision, in the form `GET /api/desk` gives a paper. At the latest revision it's the same paper. At an earlier one its `revision.is_latest` is false, and it has no mute groups, can't be put away and can't be edited. Its `marks` are those shown on that revision, and its `mark_control` is the latest revision's.
 - Both only read. The paper id is a query parameter because it has `/` and `:` in it. An id that no paper has, or a revision the paper doesn't have, is a 404; a paper that's muted or put away is a 409.

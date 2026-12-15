@@ -705,7 +705,7 @@ def test_saving_a_note_that_does_not_exist_is_a_404(fx: Fixture) -> None:
     assert (reply.status_code, reply.json()) == (404, {"error": "desk has no paper note:nope"})
 
 
-def test_a_note_can_be_minimised_but_not_muted(fx: Fixture) -> None:
+def test_a_note_can_be_minimised_and_muted(fx: Fixture) -> None:
     paper_id = fx.write_note(NOTE)
     assert fx.papers()[paper_id]["minimised"] is False
     fx.client.post("/api/papers/minimise", json={"paper_id": paper_id, "minimised": True})
@@ -716,7 +716,10 @@ def test_a_note_can_be_minimised_but_not_muted(fx: Fixture) -> None:
     assert fx.papers()[paper_id]["minimised"] is False
 
     muted = fx.client.post("/api/papers/mute", json={"paper_id": paper_id, "duration": "1h"})
-    assert (muted.status_code, muted.json()["error"]) == (409, f"{paper_id} can't be muted for '1h'")
+    assert muted.status_code == 200
+    assert [p["id"] for p in muted.json()["muted"]] == [paper_id]
+    assert fx.papers() == {}
+    fx.client.post("/api/papers/unmute", json={"paper_id": paper_id})
     assert list(fx.papers()) == [paper_id]
 
 

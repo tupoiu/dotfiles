@@ -230,6 +230,16 @@ def test_a_poll_and_an_update_leave_a_note_that_is_being_edited_as_it_is(page: s
     expect(tablet(page, "Today")).to_contain_text("Changed elsewhere.")
 
 
+def test_a_note_can_be_muted_and_unmuted(page: sync_api.Page, desk: Desk, url: str) -> None:
+    desk.write_note("# Today\n\nShip notes.")
+    page.goto(url)
+    tablet(page, "Today").get_by_role("button", name="Mute for 1 hour: Today").click()
+    expect(tablet(page, "Today")).to_have_count(0)
+    expect(page.locator(".muted-paper", has_text="Today")).to_be_visible()
+    page.locator(".muted-paper").get_by_role("button", name="Unmute").click()
+    expect(tablet(page, "Today")).to_be_visible()
+
+
 def test_a_poll_leaves_a_new_note_that_is_not_saved_yet_as_it_is(page: sync_api.Page, desk: Desk, url: str) -> None:
     page.goto(url)
     page.get_by_role("button", name="Write a note").click()

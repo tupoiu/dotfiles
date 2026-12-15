@@ -1112,7 +1112,7 @@ def _note_paper(
         tone="",
         minimised=_minimised(prefs, default=False, urgent=False),
         can_minimise=True,
-        mute_groups=(),
+        mute_groups=_MUTE_GROUPS,
         can_put_away=True,
         editable_note=EditableNote(note_id=note.id, text=note.text),
         desk_choice=None,
@@ -1133,7 +1133,7 @@ def _note_paper(
 def note_at_revision(latest: PaperView, latest_number: int, note: Note, content: NoteContent, now: float) -> PaperView:
     """A note's paper as it read at `note`, a revision before its latest.
 
-    It says when that revision was written, and it can't be edited or put away:
+    It says when that revision was written, and it can't be edited, muted or put away:
     those act on the note as it is now. Whether it's contracted is `latest`'s.
     """
     paper, _, _ = _note_paper(note, content, PaperPrefs(), now)
@@ -1141,6 +1141,7 @@ def note_at_revision(latest: PaperView, latest_number: int, note: Note, content:
         replace(
             paper,
             minimised=latest.minimised,
+            mute_groups=(),
             can_put_away=False,
             editable_note=None,
             revision=_shown_revision(note.revision, latest_number),

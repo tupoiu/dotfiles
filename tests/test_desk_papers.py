@@ -492,9 +492,10 @@ def test_a_note_is_an_open_paper_by_me_in_my_notes_that_can_be_edited() -> None:
     assert (paper.source_label, paper.agent_label) == ("", "")  # nobody's name on Peter's own paper
 
 
-def test_a_note_can_be_minimised_and_put_away_but_not_muted_and_is_never_urgent() -> None:
+def test_a_note_can_be_minimised_put_away_and_muted_and_is_never_urgent() -> None:
     paper = only(notes=[note(written_ago=30 * DAY)])
-    assert (paper.minimised, paper.can_minimise, paper.can_put_away, paper.mute_groups) == (False, True, True, ())
+    assert (paper.minimised, paper.can_minimise, paper.can_put_away) == (False, True, True)
+    assert [group.default_option_id for group in paper.mute_groups] == ["1h", "1d"]
     assert (paper.flag, paper.tone) == (None, "")
     assert only(notes=[note()], prefs={"note:n1": PaperPrefs(minimised=True)}).minimised is True
 
@@ -509,6 +510,14 @@ def test_a_note_put_away_stays_away_until_it_is_taken_out() -> None:
     assert papers_in(away, "my_notes") == ()
     assert [(p.id, p.title, p.label) for p in away.put_away] == [("note:n1", "Today", "until you take it out")]
     assert away.count_label == "0 papers on the desk, 1 put away"
+
+
+def test_a_muted_note_comes_back_when_its_mute_ends() -> None:
+    prefs = {"note:n1": PaperPrefs(muted_until=NOW + HOUR)}
+    muted = view(notes=[note(written_ago=40)], prefs=prefs)
+    assert papers_in(muted, "my_notes") == ()
+    assert [(p.id, p.title, p.label) for p in muted.muted] == [("note:n1", "Today", "back in 60 min")]
+    assert [p.id for p in papers_in(view(notes=[note(written_ago=40)], prefs=prefs, now=NOW + HOUR), "my_notes")] == ["note:n1"]
 
 
 def test_notes_are_in_the_order_they_were_first_written_newest_first() -> None:
