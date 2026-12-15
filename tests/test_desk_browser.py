@@ -12,6 +12,7 @@ pressing it draws.
 
 from __future__ import annotations
 
+import base64
 import itertools
 import json
 import re
@@ -36,7 +37,7 @@ from desk.domain import (
     StatusKey,
 )
 from desk.papers import Rules, UrgencyRule
-from desk.service import Desk
+from desk.service import Desk, UploadedFile
 from desk.store import Store
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -2115,3 +2116,39 @@ def test_marking_a_paper_whose_newer_revision_is_held_keeps_it_at_the_revision_m
     expect(mark_float(page).get_by_role("textbox", name="Why (optional)")).to_be_focused()
     expect(status_tablet(page).locator("mark.pay-grade-mark")).to_have_text("the legend")
     expect(revision_label(page)).to_have_text("r1 of 2")
+
+
+# --- a picture shown bigger ------------------------------------------------------
+
+# A 1x1 PNG.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def test_pressing_a_picture_shows_it_bigger_and_a_press_or_escape_closes_it(
+    page: sync_api.Page, desk: Desk, url: str
+) -> None:
+    desk.post_status(
+        "---\nagent: able-crane\ntask: fix-auth\nstate: working\nattach: {shot: shot.png}\n---\n"
+        "# Auth test fixed\n\nHere it is.\n\n{{shot}}\n",
+        fragments={}, attachments={"shot": UploadedFile("shot.png", PNG)}, expected=StatusKey("able-crane", "fix-auth"),
+        tab_name=None, pane_id=None, agent_session_id=None,
+    )
+    page.set_viewport_size({"width": 1200, "height": 800})
+    page.goto(url)
+    viewer = page.get_by_role("dialog", name="Picture")
+    expect(viewer).to_be_hidden()
+
+    status_tablet(page).locator(".rich img").click()
+    expect(viewer).to_be_visible()
+    # Scaled up to fit the window: 800 high, less the room left around it.
+    box = viewer.locator("img").bounding_box()
+    assert box is not None and 700 <= box["height"] <= 800
+
+    page.keyboard.press("Escape")
+    expect(viewer).to_be_hidden()
+    status_tablet(page).locator(".rich img").click()
+    expect(viewer).to_be_visible()
+    page.mouse.click(10, 10)
+    expect(viewer).to_be_hidden()

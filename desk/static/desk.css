@@ -536,7 +536,7 @@ pre code { padding: 0; background: none; color: inherit; }
 .rich p, .rich ul, .rich ol, .rich figure, .rich table, .rich pre { margin-block: 0 9px; }
 .rich ul, .rich ol { padding-inline-start: 1.2em; }
 .rich img, .rich svg { display: block; max-width: 100%; height: auto; }
-.rich img { border: 1px solid #d7ccba; padding: 6px; background: #fffdf7; box-shadow: 0 2px 4px #48372229; }
+.rich img { cursor: zoom-in; border: 1px solid #d7ccba; padding: 6px; background: #fffdf7; box-shadow: 0 2px 4px #48372229; }
 .rich svg { width: 100%; max-width: 380px; background: #f3eee2; border: 1px solid var(--rule); border-radius: 2px; }
 .rich svg text { fill: #3e4b40; font: 500 12px var(--mono); }
 .rich figcaption { color: var(--quiet); font: 500 .72rem var(--mono); }
@@ -1191,5 +1191,26 @@ body { padding-block-end: 44px; }
   font: 600 .76rem/1 "DM Sans", system-ui, sans-serif;
 }
 .float-row > button:hover { background: #ece3d0; }
+
+/* --- a picture shown bigger ------------------------------------------------- */
+.picture-viewer {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-out;
+}
+.picture-viewer:focus, .picture-viewer:focus-visible { outline: none; }
+.picture-viewer::backdrop { background: #1d1a15d9; }
+.picture-viewer img {
+  display: block;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  padding: 8px;
+  background: #fffdf7;
+  box-shadow: 0 8px 28px #00000066;
+}
 
 [hidden] { display: none !important; }

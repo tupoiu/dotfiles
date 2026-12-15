@@ -1336,6 +1336,49 @@ function listenForMarks(): void {
   window.addEventListener("resize", positionFloat);
 }
 
+// --- a picture shown bigger --------------------------------------------------
+//
+// Pressing a picture in a paper shows it as big as the window allows. A press anywhere, or
+// Escape, closes it again.
+
+const pictureViewer = el("dialog", "picture-viewer");
+pictureViewer.setAttribute("aria-label", "Picture");
+const pictureViewerImage = el("img");
+pictureViewer.append(pictureViewerImage);
+pictureViewer.addEventListener("click", () => pictureViewer.close());
+pictureViewer.addEventListener("close", () => pictureViewerImage.removeAttribute("src"));
+
+/** Room left around a picture shown bigger, and taken by its frame. */
+const PICTURE_VIEWER_MARGIN_PX = 64;
+
+function showPicture(picture: HTMLImageElement): void {
+  pictureViewerImage.src = picture.currentSrc || picture.src;
+  pictureViewerImage.alt = picture.alt;
+  // Scaled up as well as down, so that a small picture is bigger too. An SVG without a size of
+  // its own has no natural width: the stylesheet's limits are all it gets.
+  const { naturalWidth, naturalHeight } = picture;
+  if (naturalWidth && naturalHeight) {
+    const scale = Math.min(
+      (window.innerWidth - PICTURE_VIEWER_MARGIN_PX) / naturalWidth,
+      (window.innerHeight - PICTURE_VIEWER_MARGIN_PX) / naturalHeight,
+    );
+    pictureViewerImage.style.width = `${Math.floor(naturalWidth * scale)}px`;
+  } else {
+    pictureViewerImage.style.removeProperty("width");
+  }
+  pictureViewer.showModal();
+}
+
+function listenForPictures(): void {
+  document.body.append(pictureViewer);
+  document.addEventListener("click", (event) => {
+    const picture = event.target instanceof Element ? event.target.closest<HTMLImageElement>(".rich img") : null;
+    // A click that ends a selection isn't a press of the picture.
+    if (!picture || !document.getSelection()?.isCollapsed) return;
+    showPicture(picture);
+  });
+}
+
 // --- what's shown and what's held ---------------------------------------------
 //
 // The page shows the desk as it was at Peter's last look, so that nothing changes under him
@@ -1786,6 +1829,7 @@ corner.append(confirmation, undoControl, updateButton, zoomControl(desk));
 desk.after(corner);
 document.addEventListener("keydown", handleUndoKeys);
 listenForMarks();
+listenForPictures();
 void look();
 setInterval(() => void refresh(), POLL_MS);
 window.addEventListener("hashchange", showLinkedPaper);
