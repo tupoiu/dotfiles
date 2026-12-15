@@ -57,6 +57,7 @@ The smallest desk that's useful every day.
 - A dossier is a collection of status update stacks from different agents or tasks.
 - Stacking two status updates on top of one another makes an untitled dossier.
 - Hovering over the top of an untitled dossier prompts for a title.
+- A dossier gives its papers their context, so a headline doesn't have to. Peter couldn't tell what this headline was about: "#6869 is green (incl. HITL) and Yuliya's review is re-requested; sandcastle PR #10250 is a green draft". It belongs in a "Test system standardisation" dossier, and that's what would tell him. (Before this, Peter's first thought was to put the context in the headline: "#6869 (test system standardisation) is green".)
 
 ## Stage 3 - Status updates that update themselves
 
@@ -84,6 +85,22 @@ The smallest desk that's useful every day.
 
 - Every Friday at 4pm, the `/nineteen84` weekly recap artifact is put on the desk as a piece of paperwork.
 - Maybe: the recap reads the desk's own history of status updates. Peter called this scope creep for now.
+
+## Stage 8 - Sweeper agent
+
+- Once a day, on a timer, a sweeper agent reads the Claude Code transcripts of every agent.
+- It finds anything important that isn't on the desk, and posts it with `desk post`.
+- The point is to catch what an agent said in its session but never posted, or what fell off the desk.
+- A put-away paper counts as on the desk: Peter put it away because he decided it wasn't relevant then. The sweeper only posts about it if something important happened after it was put away.
+- It posts one roundup status update a day, with a section for each thing it found. Each section has the full detail, collapsed by default.
+- Each thing in the roundup has two buttons: "Split into a status update", which makes it a paper of its own, and "Mark as ignored", which tells the sweeper not to bring it up again.
+
+### Answers to Claude's questions
+
+Answered 11 Dec 2026.
+
+- **Does the sweeper treat a put-away paper as missing, or as on the desk?** As on the desk: it exists, and it was deemed not relevant at the time it was put away.
+- **One status update per thing found, or one a day that lists them all?** One roundup that can be split into several. Each item gets a button to split it into a status update, and one to mark it as ignored. Don't shy away from detail, but collapse it by default.
 
 ## After the ideas memo
 
@@ -133,6 +150,8 @@ Asked after the round-2 canvas and the prior-art research (`reports/Agent status
 - Does the surveillance process make its own status updates, or add to the agents' ones?
 - Where is the separate place for below-my-pay-grade status updates?
 - What are "Cooldown", "Warmup" and "Understanding: Code tour 1/2 done" in the dossier drawing: status update titles, tasks, or categories?
+- Who acts on the roundup's buttons? A desk choice is typed into the pane of the agent that posted it, and a sweeper that runs once a day on a timer may have exited by the time Peter presses one. desk could split an item and keep the ignored list itself instead.
+- "Ignored" already means a paper Peter hasn't looked at (it's what makes a paper important, then urgent). Does "Mark as ignored" need another word, such as "dismiss"?
 
 Answered by what was built:
 
