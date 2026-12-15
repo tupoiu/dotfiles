@@ -6,8 +6,10 @@
   <title>Desk · Reviews, C's groups in A's look</title>
   <!-- Claude wrote this mockup on 14 December 2026, after Peter chose a mix of reviews-modules.html:
        "The content/headings of C but in the visual style of A. And wider please". It's 960px wide,
-       against 640px for the three before. The pull requests are the ones in reviews-modules.html;
-       their CI states and the reviewers still asked for are made up there too. -->
+       against 640px for the three before. On 15 December it gained the HUD's reviews (Peter: "The
+       mockup doesn't have the "REVIEWS" section of the HUD"), and its pull requests became the real
+       ones: Peter's from a screenshot of diffweb's HUD that day, the review request from his desk.
+       Only #7768's reviews are made up: desk doesn't fetch reviews for review requests yet. -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
   <style>
     :root {
@@ -62,26 +64,38 @@
     .counter { display: flex; align-items: baseline; gap: 9px; padding: 8px 12px 7px; }
     .counter + .counter { border-left: 1px solid var(--screen-line); }
     .counter b { font: 600 20px/1 var(--mono); }
+    .counter b.zero { color: var(--faint); }
     .counter span { color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 
     h3 { display: flex; align-items: baseline; gap: 8px; margin: 12px 12px 3px; color: #6fa884; font: 600 10.5px/1.4 var(--mono); letter-spacing: .13em; text-transform: uppercase; }
     h3 b { color: var(--text); }
     h3 .right { margin-inline-start: auto; color: var(--dim); font-weight: 500; letter-spacing: .03em; text-transform: none; }
 
-    /* One line per pull request. Wider than A, so the title gets most of the room and the
-       next step has a column of its own. */
-    .row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 9px 74px 130px 160px 80px; align-items: center; gap: 0 10px; padding: 3px 12px; }
+    /* A pull request: one line, then the HUD's reviews under the title when there are any. */
+    .row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 12px 74px 210px 84px; align-items: center; gap: 0 10px; padding: 4px 12px; border-top: 1px solid #16231c; }
     .row:hover { background: var(--screen-hover); }
-    .head { padding-block: 0 2px; color: var(--faint); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; }
+    .head { padding-block: 0 2px; border-top: 0; color: var(--faint); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; }
     .head:hover { background: none; }
     .head .wait { color: var(--faint); font-size: 9.5px; }
     .num { color: var(--green); }
     .num.is-draft { color: #7d9086; }
     .title { color: var(--bright); font: 500 13px/1.35 var(--sans); }
     .step { font-weight: 600; }
-    .who, .act { color: var(--muted); }
+    .act { color: var(--muted); font-size: 10.5px; }
     .wait { text-align: end; color: var(--text); font-size: 10.5px; white-space: nowrap; }
-    .act { font-size: 10.5px; }
+
+    .reviews { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; padding-block: 3px 1px; font-size: 10px; }
+    .reviews .label { color: var(--dim); }
+    .reviews .label + .label, .reviews .chip + .label, .reviews .decision + .label, .reviews .wt + .label { margin-inline-start: 8px; }
+    .chip { padding: 0 5px; border: 1px solid #2c4236; border-radius: 3px; color: var(--muted); white-space: nowrap; }
+    .chip.approved { border-color: #2f6b45; color: var(--green); }
+    .chip.changes { border-color: #7a3a33; color: var(--red); }
+    .chip.commented { border-color: #2f5d6b; color: var(--blue); }
+    .chip.team { color: var(--text); background: #16231c; }
+    .decision { font-weight: 600; }
+    .decision.approved { color: var(--green); }
+    .decision.changes { color: var(--red); }
+    .wt { padding: 0 6px; border-radius: 999px; background: #13283a; color: #8ec5f0; white-space: nowrap; }
 
     .pass { color: var(--green); }
     .fail { color: var(--red); }
@@ -94,91 +108,113 @@
 
     /* C's drafts: two to a line */
     .drafts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; padding: 0 12px; }
-    .draft { display: grid; grid-template-columns: 52px 9px minmax(0, 1fr) 34px; align-items: center; gap: 0 8px; padding: 3px 0; color: #aac2b1; font: 500 12px/1.35 var(--sans); }
+    .draft { display: grid; grid-template-columns: 52px minmax(0, 1fr) 30px; align-items: center; gap: 0 8px; padding: 4px 0; border-top: 1px solid #16231c; color: #aac2b1; font: 500 12px/1.35 var(--sans); }
     .draft .num, .draft .age { font: 500 10.5px/1.35 var(--mono); }
     .draft .age { text-align: end; color: var(--muted); }
+    .draft .reviews { grid-column: 2 / -1; font-family: var(--mono); }
 
     .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-block-start: 10px; padding: 6px 12px 3px; border-top: 1px solid var(--screen-line); color: var(--dim); font-size: 10px; }
   </style>
 </head>
 <body>
   <section class="mock">
-    <p class="mock-name"><b>C's groups in A's look, 960px wide.</b> One dark screen like the HUD, grouped by who has to act next.</p>
+    <p class="mock-name"><b>C's groups in A's look, 960px wide, with the HUD's reviews.</b> Real pull requests from 15 December.</p>
     <div class="area"><h2 class="area-title">Reviews</h2><div class="hud" id="hud"></div></div>
   </section>
 
   <script>
-    // The same pull requests as reviews-modules.html. ci and the reviewers are made up there too.
+    // reviewed: [name, "approved" | "changes" | "commented"]. waiting: names; a name with a "/" is a team.
     const reviews = [
-      { repo: "ionics", n: 7768, title: "Servo fit-regression testing: replay real servo runs in CI", author: "JackMTB", ready: "60d", act: "claude said · 3d", ignored: "49d", flag: "urgent", ci: "pass" },
-      { repo: "ionics", n: 10047, title: "Split the maintenance service into services of their own", author: "oxionics-ludovic-henno", ready: "1d", act: "mergify said · 1d", ignored: "1d", flag: "important", ci: "pass" },
-      { repo: "ionics", n: 10049, title: "Deploy the services split out of the maintenance service", author: "oxionics-ludovic-henno", ready: "1d", act: "github-actions said · 23h", ignored: "1d", flag: "important", ci: "fail" },
-      { repo: "ionics", n: 10088, title: "Record the RPE stopping point and publish its final estimate", author: "tharveybrown", ready: "22h", act: "dougalmain-oi approved · 35m", ci: "pass" },
+      { n: 7768, title: "Servo fit-regression testing: replay real servo runs in CI", author: "JackMTB", act: "claude commented · 3d", ready: "60d", ignored: "53d", flag: "urgent", ci: "pass",
+        reviewed: [["claude", "commented"]], waiting: ["pjob"] },
     ];
     const mine = [
-      { repo: "it-automation", n: 530, title: "Run miniq in boss mode with the authoritative stores", ci: "run", pending: ["dan-rosado"], act: "you pushed", age: "23h" },
-      { repo: "it-automation", n: 529, title: "Stop deploying the orchestrator stack to k8s systems", ci: "pass", pending: ["dan-rosado"], act: "you pushed", age: "1d" },
-      { repo: "it-automation", n: 455, title: "Deploy kasli-por-service on every maintenance-service host", ci: "pass", changes: ["dan-rosado"], act: "dan-rosado said", age: "59d", reply: "dan-rosado" },
-      { repo: "ionics", n: 9808, title: "Stop making Argo Workflows namespaces privileged", ci: "pass", approved: ["dan-rosado"], act: "dan-rosado approved", age: "2d", merge: true },
-      { repo: "ionics", n: 6869, title: "Standardise the blue-barrel test systems to the class template", ci: "fail", pending: ["infra"], act: "mergify said", age: "31d", reply: "mergify" },
-      { repo: "ionics", n: 10123, title: "Move CLAUDE.md files to AGENTS.md so Codex reads them too", draft: true, ci: "pass", act: "github-actions said", age: "1d" },
-      { repo: "ionics", n: 9917, title: "Open the Web UI's Grafana links in Olly", draft: true, ci: "pass", act: "you pushed", age: "3d" },
-      { repo: "ionics", n: 8516, title: "dv-929: move _generated to the rendered repo, and pin each deploy to its render", draft: true, ci: "fail", act: "dan-rosado said", age: "6d", reply: "dan-rosado" },
-      { repo: "ionics", n: 9749, title: "Move the Kasli loggers and jobs to an ionics-kaslis namespace, deployed by one kasli-jobs ApplicationSet", draft: true, ci: "none", act: "you pushed", age: "7d" },
-      { repo: "ionics", n: 8627, title: "dv-929: deploy every GitOps config from the rendered repo (stacked on #8516)", draft: true, ci: "none", act: "dan-rosado said", age: "22d", reply: "dan-rosado" },
-      { repo: "ionics", n: 8289, title: "kasli-por-service: read sysfs off the runtime with a timeout", draft: true, ci: "pass", act: "github-actions said", age: "44d" },
+      { repo: "ionics", n: 10244, title: "Remove the deprecated app_namespaces variable", draft: true, act: "you committed · 22h", age: "22h", wt: "ionics.pj-remove-app-namespaces" },
+      { repo: "ionics", n: 9749, title: "Move the Kasli loggers and jobs to an ionics-kaslis namespace, deployed by one kasli-jobs ApplicationSet", draft: true, act: "you committed · 1w", age: "1w",
+        reviewed: [["oxionics-ross-kelso", "approved"]] },
+      { repo: "ionics", n: 10276, title: "Intent: cool-down, warm-up and cryostat cycling in the maintenance service", ci: "pass", act: "github-actions commented · 16h", wt: "ionics.pj-cryo-service-intent",
+        reviewed: [["claude", "commented"]], waiting: ["OxIonics/software-qtools", "dorin-dumitrascuta-oxionics", "rich171"] },
+      { repo: "ionics", n: 10250, title: "Build the remaining test systems' controllers from the blue-barrel template", ci: "pass", act: "mike-oi approved · 18h", wt: "ionics.pj-sandcastle-bb-template",
+        reviewed: [["mike-oi", "approved"]], waiting: ["OxIonics/science", "OxIonics/software-platform", "laird-egan-oxionics", "oxionics-norbert-deak", "oxionics-jonathan-graham"] },
+      { repo: "ionics", n: 6869, title: "Standardise the blue-barrel test systems' controllers to the class template", ci: "pass", act: "you committed · 20h", wt: "ionics.sysw-4786-standardise-test-systems", decision: "changes",
+        reviewed: [["oxionics-yuliya-rothman", "changes"], ["N8ManOI", "approved"], ["claude", "commented"]],
+        waiting: ["OxIonics/science", "OxIonics/software-controllers", "WJCFerguson", "oxionics-yuliya-rothman", "oxionics-callum-adair"] },
+      { repo: "ionics", n: 10123, title: "Move CLAUDE.md files to AGENTS.md so Codex reads them too", draft: true, act: "github-actions commented · 4d", age: "4d", wt: "ionics.pj-agents-md" },
+      { repo: "ionics", n: 9917, title: "Open the Web UI's Grafana links in Olly", draft: true, act: "you committed · 6d", age: "6d", wt: "ionics.pj-olly-grafana-links" },
+      { repo: "ionics", n: 8516, title: "dv-929: move _generated to the rendered repo, and pin each deploy to its render", draft: true, act: "dan-rosado commented · 1w", age: "1w", reply: true, wt: "ionics.pj-rendered-pin-sha",
+        reviewed: [["dan-rosado", "approved"], ["oxionics-philip-grylls", "approved"], ["oxionics-callum-adair", "approved"]],
+        waiting: ["OxIonics/science", "tharveybrown", "mkodrycka", "OxIonics/software-runtime", "oxionics-monica-galan", "oxionics-dan-willans"] },
+      { repo: "ionics", n: 8627, title: "dv-929: deploy every GitOps config from the rendered repo (stacked on #8516)", draft: true, act: "dan-rosado commented · 3w", age: "3w", reply: true, wt: "ionics.pj-render-all-config" },
+      { repo: "ionics", n: 8289, title: "kasli-por-service: read sysfs off the runtime with a timeout", draft: true, act: "github-actions commented · 6w", age: "6w", wt: "ionics.pj-kasli-por-nonblocking-sysfs" },
+      { repo: "it-automation", n: 529, title: "Stop deploying the orchestrator stack to k8s systems", ci: "pass", act: "you committed · 4d", wt: "it-automation.pj-stop-deploying-k8s-systems",
+        waiting: ["OxIonics/software-platform", "oxionics-jonathan-graham"] },
+      { repo: "it-automation", n: 530, title: "Run miniq in boss mode with the authoritative stores", ci: "pass", act: "you committed · 4d", wt: "it-automation.pj-miniq-boss",
+        waiting: ["OxIonics/software-platform", "oxionics-jonathan-graham"] },
+      { repo: "it-automation", n: 455, title: "Deploy kasli-por-service on every maintenance-service host", ci: "pass", act: "dan-rosado commented · 8w", reply: true, wt: "it-automation.pj-kasli-por-all-systems", decision: "approved",
+        reviewed: [["dan-rosado", "approved"]] },
     ];
     const open = mine.filter((pr) => !pr.draft);
-    const drafts = mine.filter((pr) => pr.draft);
     const toReply = mine.filter((pr) => pr.reply);
     const toMerge = mine.filter((pr) => pr.merge);
     const waiting = open.filter((pr) => !pr.reply && !pr.merge);
-    const quietDrafts = drafts.filter((pr) => !pr.reply);
-    const failing = [...reviews, ...mine].filter((pr) => pr.ci === "fail" && !pr.draft);
+    const quietDrafts = mine.filter((pr) => pr.draft && !pr.reply);
+    const failing = [...reviews, ...mine].filter((pr) => pr.ci === "fail");
 
     const esc = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    const ciMark = { pass: "●", fail: "●", run: "◐", none: "○" };
-    const ci = (pr) => `<span class="${pr.ci}">${ciMark[pr.ci]}</span>`;
+    // As the HUD: ✓ passed, ✗ failed, ● running. Drafts aren't checked, so they have none.
+    const ciMark = { pass: "✓", fail: "✗", run: "●" };
+    const ci = (pr) => `<span class="${pr.ci ?? "none"}">${ciMark[pr.ci] ?? ""}</span>`;
     const num = (pr) => `<span class="num ${pr.draft ? "is-draft" : ""}">#${pr.n}</span>`;
-    const reviewers = (pr) =>
-      [
-        ...(pr.approved ?? []).map((name) => `<span class="pass">✓</span> ${name}`),
-        ...(pr.changes ?? []).map((name) => `<span class="fail">✗</span> ${name}`),
-        ...(pr.pending ?? []).map((name) => `◌ ${name}`),
-      ].join(" ") || '<span class="none">-</span>';
+    const marks = { approved: "✓", changes: "✗", commented: "○" };
 
-    const row = (pr, step, who, wait) => `
+    // The HUD's reviews cell, as one wrapping line: the decision, who reviewed and how, and who
+    // it's still waiting on. A review request starts with its author.
+    function reviewsLine(pr) {
+      const parts = [];
+      if (pr.author) parts.push(`<span class="label">by</span><span class="chip">@${pr.author}</span>`);
+      if (pr.decision) parts.push(`<span class="decision ${pr.decision}">${pr.decision === "changes" ? "changes requested" : "approved"}</span>`);
+      if (pr.merge) parts.push('<span class="decision approved">✓ ready to merge</span>');
+      if (pr.reviewed?.length)
+        parts.push('<span class="label">reviewed</span>' + pr.reviewed.map(([name, how]) => `<span class="chip ${how}">${marks[how]} @${name}</span>`).join(""));
+      if (pr.waiting?.length)
+        parts.push('<span class="label">waiting on</span>' + pr.waiting.map((name) => (name.includes("/") ? `<span class="chip team">${name}</span>` : `<span class="chip">@${name === "pjob" ? "you" : name}</span>`)).join(""));
+      if (pr.wt) parts.push(`<span class="wt">${pr.wt}</span>`);
+      return parts.length ? `<div class="reviews">${parts.join("")}</div>` : "";
+    }
+
+    const row = (pr, step, wait = "") => `
       <div class="row">
         ${num(pr)}
         <span class="title ellipsis">${esc(pr.title)}</span>
         ${ci(pr)}
         <span class="step ellipsis">${step}</span>
-        <span class="who ellipsis">${who}</span>
         <span class="act ellipsis">${pr.act}</span>
         <span class="wait">${wait}</span>
+        ${reviewsLine(pr)}
       </div>`;
-    const head = (step, who, wait) => `
-      <div class="row head"><span>pr</span><span>title</span><span></span><span>${step}</span><span>${who}</span><span>last activity</span><span class="wait">${wait}</span></div>`;
+    const head = `
+      <div class="row head"><span>pr</span><span>title</span><span>ci</span><span>next</span><span>last activity</span><span class="wait">waiting</span></div>`;
 
     const reviewRow = (pr) => {
       const tone = pr.flag === "urgent" ? "late" : pr.flag ? "warn" : "";
       const wait = pr.flag ? `<span class="${tone}">ignored ${pr.ignored}</span>` : `ready ${pr.ready}`;
-      return row(pr, `<span class="${tone || "ask"}">review</span>`, pr.author, wait);
+      return row(pr, `<span class="${tone || "ask"}">review</span>`, wait);
     };
-    const mergeRow = (pr) => row(pr, '<span class="go">merge</span>', reviewers(pr), pr.age);
-    const replyRow = (pr) => row(pr, '<span class="warn">↩ reply</span>', pr.reply, pr.age);  // a draft's number is grey
-    const waitingRow = (pr) => row(pr, pr.ci === "run" ? '<span class="run">CI running</span>' : '<span class="none">review</span>', reviewers(pr), pr.age);
+    const mergeRow = (pr) => row(pr, '<span class="go">merge</span>');
+    const replyRow = (pr) => row(pr, '<span class="warn">↩ reply</span>');  // a draft's number is grey
+    const waitingRow = (pr) => row(pr, '<span class="none">review</span>');
 
+    const counter = (count, tone, label) => `<div class="counter"><b class="${count ? tone : "zero"}">${count}</b><span>${label}</span></div>`;
     document.getElementById("hud").innerHTML = `
       <div class="bar"><span class="live"></span><b>Pull requests</b><span class="right">checked 40s ago · ⟳</span></div>
       <div class="counters">
-        <div class="counter"><b class="ask">${reviews.length}</b><span>to review</span></div>
-        <div class="counter"><b class="warn">${toReply.length}</b><span>need your reply</span></div>
-        <div class="counter"><b class="go">${toMerge.length}</b><span>ready to merge</span></div>
-        <div class="counter"><b class="late">${failing.length}</b><span>CI failing</span></div>
+        ${counter(reviews.length, "ask", "to review")}
+        ${counter(toReply.length, "warn", "need your reply")}
+        ${counter(toMerge.length, "go", "ready to merge")}
+        ${counter(failing.length, "late", "CI failing")}
       </div>
       <h3>Your move <b>${reviews.length + toMerge.length + toReply.length}</b></h3>
-      ${head("next", "author / reviewers", "waiting")}
+      ${head}
       ${reviews.map(reviewRow).join("")}
       ${toMerge.map(mergeRow).join("")}
       ${toReply.map(replyRow).join("")}
@@ -186,9 +222,9 @@
       ${waiting.map(waitingRow).join("")}
       <h3>Drafts <b>${quietDrafts.length}</b><span class="right">a draft that needs your reply is in "Your move"</span></h3>
       <div class="drafts">
-        ${quietDrafts.map((pr) => `<div class="draft">${num(pr)}${ci(pr)}<span class="ellipsis">${esc(pr.title)}</span><span class="age">${pr.age}</span></div>`).join("")}
+        ${quietDrafts.map((pr) => `<div class="draft">${num(pr)}<span class="ellipsis">${esc(pr.title)}</span><span class="age">${pr.age}</span>${reviewsLine({ ...pr, wt: undefined })}</div>`).join("")}
       </div>
-      <div class="legend"><span><span class="pass">●</span> CI passed</span><span><span class="fail">●</span> failed</span><span><span class="run">◐</span> running</span><span><span class="none">○</span> no CI</span><span>✓ approved</span><span>✗ changes asked</span><span>◌ review asked</span><span><span class="late">ignored</span> URGENT</span><span><span class="warn">ignored</span> IMPORTANT</span><span><span class="num is-draft">#8516</span> draft</span></div>`;
+      <div class="legend"><span><span class="pass">✓</span> CI passed</span><span><span class="fail">✗</span> failed</span><span><span class="run">●</span> running</span><span><span class="chip approved">✓</span> approved</span><span><span class="chip changes">✗</span> changes requested</span><span><span class="chip commented">○</span> commented</span><span><span class="chip team">team</span></span><span><span class="wt">worktree</span></span><span><span class="late">ignored</span> URGENT</span><span><span class="warn">ignored</span> IMPORTANT</span><span><span class="num is-draft">#8516</span> draft</span></div>`;
   </script>
 </body>
 </html>
