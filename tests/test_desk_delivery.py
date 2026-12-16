@@ -144,11 +144,14 @@ def test_nothing_is_typed_when_herdr_names_no_session_in_the_pane(tmp_path: Path
 
 @pytest.mark.parametrize(
     "line",
-    ["", "Merge now\nrm -rf ~", "Merge now\r", "Merge\x1b[2J now", "Merge\tnow", "Merge now\x03", "Merge \u202enow"],
+    [
+        "", "\nMerge now", "Merge now\n", "Merge now\r", "Merge now\r\nrm -rf ~", "Merge\x1b[2J now", "Merge\tnow",
+        "Merge now\x03", "Merge \u202enow", "Merge now\n[x] one\x1b[2J",
+    ],
 )
-def test_nothing_is_typed_unless_the_line_is_one_line_of_printable_text(tmp_path: Path, line: str) -> None:
+def test_nothing_is_typed_unless_the_text_is_lines_of_printable_text(tmp_path: Path, line: str) -> None:
     herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")]})
-    assert herdr.deliver(line=line) == DeliveryFailed("the line to type isn't one line of printable text")
+    assert herdr.deliver(line=line) == DeliveryFailed("the text to type isn't lines of printable text")
     assert herdr.calls() == []  # herdr isn't even asked about the pane
 
 
@@ -283,3 +286,18 @@ def test_when_enter_cannot_be_pressed_the_line_is_typed_and_not_entered(tmp_path
         f"the line was typed into the pane, but Enter wasn't pressed (herdr said: pane {PANE_ID} not found)"
     )
     assert herdr.calls() == [GET, SEND_TEXT, WAIT_FOR_ECHO, ENTER]
+
+
+def test_text_of_several_lines_is_typed_in_one_go_and_entered_once(tmp_path: Path) -> None:
+    # herdr types a line feed as Ctrl+J, which an agent's input takes as a new line of the message.
+    message = '[desk] Peter responded to your status update fix-auth.\n[ ] One\n[x] Two\n\nPeter chose "Merge now".'
+    herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")]})
+    assert herdr.deliver(line=message) == Delivered()
+    assert herdr.calls() == [
+        GET,
+        ["pane", "send-text", PANE_ID, message],
+        # Its first line is what's looked for in the pane.
+        ["pane", "wait-output", PANE_ID, "--match", "[desk] Peter responded t", "--source", "visible", "--timeout", "1000"],
+        ENTER,
+        WAIT_FOR_START,
+    ]

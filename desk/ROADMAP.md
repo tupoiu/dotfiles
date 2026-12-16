@@ -77,27 +77,16 @@ The smallest desk that's useful every day.
 - A separate place for whole status updates that are below Peter's pay grade.
 - The comments are recorded. The weekly/biweekly retro uses them to decide whether a rule can stop these coming in, whether to improve the format, or whether to delegate better.
 
-## Checkbox selections on a status update
+## Checkbox selections on a status update (done)
 
-Asked for by Peter on 16 Dec 2026. Not built yet.
+Asked for by Peter on 16 Dec 2026, and built the same day. The README's "The format" and "Desk choices" say how it works.
 
-- An agent can put a list of checkboxes on a status update, with its own wording for each, beside its desk choices. Each checkbox can start ticked or not.
-- Peter ticks the ones he means, then presses one of the agent's choice buttons, such as "Try and merge these", "Watch these and make a status update" or "None of these are worth merging". The agent decides what the buttons say and what each one sends.
-- The agent gets one message that lists every checkbox with whether it was ticked, then says which button Peter pressed and that button's `send` text. Peter's sketch of it:
-
-  ```
-  [desk] The user responded to status update {update num}
-  [ ] Codeowners change (PR #{}, ionics)
-  [x] Deploy kasli reset service (PR #{}, it-automation)
-
-  User selected: Try and merge the selected PRs if they don't have meaningful changes in the PR comments
-  ```
-
-- The paper keeps what he ticked, and shows it once the choice is delivered, as it shows which choice he pressed.
-- To settle when it's built:
-  - A choice is typed into the agent's pane as one line today, because a line end in a terminal enters the text early. The sketch has several lines, so either the message is worded on one line, or delivery learns to paste several lines safely.
-  - Whether a button can be pressed with nothing ticked.
-  - Whether ticks that haven't been sent yet are kept when the page is reloaded.
+- An agent puts `checkboxes` on a status update beside its `choices`, each with its own wording, ticked or not to start with.
+- Peter ticks the ones he means and presses one of the agent's choice buttons. The agent gets one message of several lines: each checkbox with `[x]` or `[ ]`, then the choice and its `send` text.
+- What was settled:
+  - The message has several lines. herdr types a line feed as Ctrl+J, which an agent's input box takes as a new line of the same message, so nothing is entered early.
+  - A choice can be pressed with nothing ticked.
+  - Ticks that haven't been sent are kept by the page, and a reload starts them as the agent set them.
 
 ## Stage 6 - IonQ reskin
 

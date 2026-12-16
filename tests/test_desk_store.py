@@ -533,8 +533,15 @@ def test_a_version_8_database_starts_its_history_with_what_its_other_tables_say_
         )
         store.save_status(status_update(1), "# raw")
         store.save_status(status_update(2), "# raw")
-        store.save_choice_attempt(key, 1, ChoiceAttempt("Wait for Jon", 150.0, AgentNotWaiting("working")))
-        store.save_choice_attempt(key, 2, ChoiceAttempt("Merge now", 250.0, Delivered()))
+        # Written as version 8 kept them: its table has no column for what was ticked.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany(
+                "INSERT INTO choice_attempts (agent, task, revision, label, attempted_at, outcome) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (key.agent, key.task, 1, "Wait for Jon", 150.0, '{"kind": "agent_not_waiting", "agent_status": "working"}'),
+                    (key.agent, key.task, 2, "Merge now", 250.0, '{"kind": "delivered"}'),
+                ],
+            )
         store.save_note(Note(id="n1", revision=1, text="\n# Today\n\nBuy milk.", written_at=400.0, created_at=400.0))
         store.save_note(Note(id="n1", revision=2, text="Tomorrow\r\nBuy milk.", written_at=600.0, created_at=400.0))
     assert user_version(path) == 8
@@ -604,3 +611,13 @@ def test_a_mark_is_shown_on_each_revision_that_says_the_same(tmp_path: Path) -> 
     shown_on = {revision: [mark.id for mark in store.marks_shown_on(key, revision)] for revision in (1, 2, 3, 4)}
     assert shown_on == {1: [mark_id], 2: [mark_id], 3: [], 4: [mark_id]}
     assert [mark.revision for mark in store.latest_marks()] == [1]  # it's still the mark made on revision 1
+
+
+def test_what_was_ticked_is_kept_with_the_choice(tmp_path: Path) -> None:
+    store = Store(tmp_path / "desk.db")
+    update = status_update(1)
+    store.save_status(update, "# raw")
+    assert store.latest_statuses()[0].content.checkboxes == ()
+    store.save_choice_attempt(update.key, 1, ChoiceAttempt("Merge now", 110.0, Delivered(), ticked_labels=("One", "Three")))
+    attempt = store.latest_statuses()[0].choice_attempt
+    assert attempt is not None and attempt.ticked_labels == ("One", "Three")

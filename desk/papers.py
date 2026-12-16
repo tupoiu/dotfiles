@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from html import escape
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Literal, get_args
@@ -22,6 +22,7 @@ from .domain import (
     AgentNotWaiting,
     AnotherSession,
     Block,
+    Checkbox,
     Choice,
     ChoiceAttempt,
     Delivered,
@@ -203,11 +204,23 @@ class EditableNote:
 
 
 @dataclass(frozen=True)
+class CheckboxView:
+    """One checkbox beside a desk choice."""
+
+    label: str  # what it says, and what names it to the API
+    # Whether it's drawn ticked: as the agent asked, until Peter presses a choice; then as it was
+    # when he pressed it. What he ticks before that is the page's to keep.
+    is_checked: bool
+
+
+@dataclass(frozen=True)
 class ChoiceView:
     """One choice of a desk choice, as a button."""
 
     label: str  # what the button says, and what names the choice to the API
-    delivery_line: str  # what pressing it types into the agent's pane, for Peter to check
+    # What pressing it types into the agent's pane, for Peter to check. On an update with
+    # checkboxes it's the choice's own line, the last of the message (see `choice_message`).
+    delivery_line: str
     # The end of `delivery_line` that the agent wrote: what it asked to have sent after its label. "": nothing.
     send_text: str
     is_chosen: bool  # Peter pressed it, and it was delivered
@@ -220,12 +233,17 @@ class DeskChoiceView:
     `Volatile.choice_outcome_label` says which one Peter pressed last, and when.
     """
 
-    caption: str  # above the buttons: "Send able-crane one of these". "" on an earlier revision
+    # Above the buttons: "Send able-crane one of these", or with checkboxes "Tick what you mean, then
+    # send able-crane one of these". "" on an earlier revision
+    caption: str
     choices: tuple[ChoiceView, ...]  # empty when the revision shown doesn't offer its choices
     can_choose: bool  # False: the buttons are drawn disabled
     # Why no choice can be pressed, or what went wrong with the last one pressed: why nothing was
     # typed, or what to look for in the agent's pane when the line was typed. "": neither.
     problem: str
+    # What Peter ticks before he presses a choice. Empty when the agent gave none, and on an
+    # earlier revision that no choice was delivered on.
+    checkboxes: tuple[CheckboxView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -688,7 +706,9 @@ def status_at_revision(
             can_minimise=latest.can_minimise,
             mute_groups=(),
             can_put_away=False,
-            desk_choice=DeskChoiceView(caption="", choices=(), can_choose=False, problem="") if chosen else None,
+            desk_choice=DeskChoiceView(caption="", choices=(), checkboxes=_ticked_checkboxes(update), can_choose=False, problem="")
+            if chosen
+            else None,
             priority_label=_LOW_PRIORITY_LABEL if update.content.priority == "low" else "",
             priority_options=(),
             volatile=Volatile(
@@ -905,13 +925,50 @@ def _day_and_time(at: float, now: float, timezone: tzinfo | None) -> str:
 
 
 def delivery_line(key: StatusKey, choice: Choice) -> str:
-    """The line that's typed into the agent's pane when Peter presses `choice` on the status update `key`.
+    """The line that's typed into the agent's pane when Peter presses `choice` on the status update
+    `key`, when the update has no checkboxes.
 
     It says where it's from, so the agent knows it isn't Peter at the keyboard. It's one line of
-    printable text whatever the agent wrote: typed into a terminal, a newline would enter the
-    line early and a control character could be a key press.
+    printable text whatever the agent wrote: typed into a terminal, a control character could be a
+    key press.
     """
     line = f'[desk] Peter chose "{_printable_line(choice.label)}" on your status update {key.task}.'
+    send_text = _typed_send_text(choice)
+    return f"{line} {send_text}" if send_text else line
+
+
+def choice_message(
+    key: StatusKey, choice: Choice, checkboxes: Sequence[Checkbox], ticked_labels: Collection[str]
+) -> str:
+    """What's typed into the agent's pane when Peter presses `choice` on the status update `key`.
+
+    Without checkboxes it's `delivery_line`. With them it's several lines: where it's from, each
+    checkbox with whether it was ticked, an empty line, and the choice's own line.
+
+        [desk] Peter responded to your status update merge-prs.
+        [ ] Codeowners change (PR #10301, ionics)
+        [x] Deploy kasli reset service (PR #455, it-automation)
+
+        Peter chose "Try and merge these". Merge the ticked ones if their comments ask for nothing.
+    """
+    if not checkboxes:
+        return delivery_line(key, choice)
+    return "\n".join(
+        [
+            f"[desk] Peter responded to your status update {key.task}.",
+            *(
+                f"[{'x' if checkbox.label in ticked_labels else ' '}] {_printable_line(checkbox.label)}"
+                for checkbox in checkboxes
+            ),
+            "",
+            _choice_line(choice),
+        ]
+    )
+
+
+def _choice_line(choice: Choice) -> str:
+    """The last line of a message with checkboxes: which choice Peter pressed, and what it sends."""
+    line = f'Peter chose "{_printable_line(choice.label)}".'
     send_text = _typed_send_text(choice)
     return f"{line} {send_text}" if send_text else line
 
@@ -930,6 +987,7 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
     """The desk choice of a status update's latest revision, with what became of the choice Peter pressed last."""
     attempt = update.choice_attempt
     choices = update.content.choices
+    checkboxes = update.content.checkboxes
     if not choices and attempt is None:
         return None
     agent = update.key.agent
@@ -946,15 +1004,25 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
     else:
         problem = ""
     return DeskChoiceView(
-        caption=f"Send {agent} one of these",
+        caption=f"Tick what you mean, then send {agent} one of these" if checkboxes else f"Send {agent} one of these",
         choices=tuple(
             ChoiceView(
                 label=choice.label,
-                delivery_line=delivery_line(update.key, choice),
+                delivery_line=_choice_line(choice) if checkboxes else delivery_line(update.key, choice),
                 send_text=_typed_send_text(choice),
                 is_chosen=choice.label == delivered_choice_label,
             )
             for choice in choices
+        ),
+        checkboxes=tuple(
+            CheckboxView(
+                label=checkbox.label,
+                # A press that's superseded was of an earlier revision's checkboxes, not these.
+                is_checked=checkbox.checked
+                if attempt is None or isinstance(attempt.outcome, Superseded)
+                else checkbox.label in attempt.ticked_labels,
+            )
+            for checkbox in checkboxes
         ),
         # One choice for each revision: a paper isn't a conversation. And once a choice's line is in
         # the pane, or may be, another press would type the whole line there again.
@@ -963,6 +1031,12 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
         and not (attempt is not None and isinstance(attempt.outcome, LineTyped)),
         problem=problem,
     )
+
+
+def _ticked_checkboxes(update: StatusUpdate) -> tuple[CheckboxView, ...]:
+    """The checkboxes of a revision on which a choice was delivered, as they were when Peter pressed it."""
+    ticked_labels = update.choice_attempt.ticked_labels if update.choice_attempt else ()
+    return tuple(CheckboxView(checkbox.label, checkbox.label in ticked_labels) for checkbox in update.content.checkboxes)
 
 
 def _problem_label(attempt: ChoiceAttempt, agent: str, offers_choices: bool) -> str:

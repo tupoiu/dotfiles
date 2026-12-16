@@ -27,6 +27,7 @@ from .cleanhtml import clean
 from .domain import (
     AgentState,
     Block,
+    Checkbox,
     Choice,
     Done,
     Failed,
@@ -52,6 +53,8 @@ MAX_FRAGMENT_BYTES = 500_000
 MAX_CHOICE_COUNT = 6
 MAX_CHOICE_LABEL_CHARS = 60
 MAX_CHOICE_SEND_CHARS = 500
+MAX_CHECKBOX_COUNT = 30
+MAX_CHECKBOX_LABEL_CHARS = 120
 
 # What a frontmatter mistake means, in place of the validator's wording.
 _PROBLEMS = {
@@ -90,6 +93,8 @@ class _Frontmatter(BaseModel):
     links: list[dict[str, str]] = Field(default_factory=list)
     # Each is a label, or a mapping with `label` and `send`. `_choices` checks them, to say what to fix.
     choices: list[Any] = Field(default_factory=list)
+    # Each is a label, or a mapping with `label` and `checked`. `_checkboxes` checks them, to say what to fix.
+    checkboxes: list[Any] = Field(default_factory=list)
     html: dict[str, str] = Field(default_factory=dict)
     attach: dict[str, str] = Field(default_factory=dict)
 
@@ -146,6 +151,7 @@ def parse(markdown: str, fragments: Mapping[str, str], attachment_urls: Mapping[
         blocks=tuple(Block(title=title, html=_render(text, html_by_placeholder)) for title, text in sections),
         links=tuple(_link(raw) for raw in front.links),
         choices=_choices(front.choices),
+        checkboxes=_checkboxes(front.checkboxes, has_choices=bool(front.choices)),
         priority=_priority(front.priority),
     )
 
@@ -154,6 +160,7 @@ def _split(markdown: str) -> tuple[_Frontmatter, str]:
     match = _FRONTMATTER_PATTERN.match(markdown.removeprefix("\ufeff").replace("\r\n", "\n"))
     if not match:
         raise StatusDocError("the file must start with YAML frontmatter between two `---` lines")
+    _refuse_dropped_text(match.group(1) or "")
     try:
         raw = yaml.safe_load(match.group(1) or "")
     except yaml.YAMLError as exc:
@@ -240,8 +247,35 @@ def _choice(raw: object, position: int) -> Choice:
     return Choice(label=_choice_text(raw, field_name, MAX_CHOICE_LABEL_CHARS))
 
 
+def _checkboxes(raw_checkboxes: list[Any], has_choices: bool) -> tuple[Checkbox, ...]:
+    if raw_checkboxes and not has_choices:
+        # What's ticked is sent with a choice, so without one it would never reach the agent.
+        raise StatusDocError("checkboxes: there are no `choices`; add at least one, because what's ticked is sent with a choice")
+    if len(raw_checkboxes) > MAX_CHECKBOX_COUNT:
+        raise StatusDocError(f"checkboxes: there are {len(raw_checkboxes)}; offer at most {MAX_CHECKBOX_COUNT}")
+    checkboxes = tuple(_checkbox(raw, position) for position, raw in enumerate(raw_checkboxes, start=1))
+    labels = [checkbox.label for checkbox in checkboxes]
+    if twice := sorted({label for label in labels if labels.count(label) > 1}):
+        raise StatusDocError(f"checkboxes: {twice[0]!r} is there twice; give each checkbox its own label")
+    return checkboxes
+
+
+def _checkbox(raw: object, position: int) -> Checkbox:
+    """One item of `checkboxes`: a label, or a mapping with `label` and, optionally, `checked`."""
+    field_name = f"checkboxes: item {position}"
+    if isinstance(raw, dict):
+        if "label" not in raw or not set(raw) <= {"label", "checked"}:
+            raise StatusDocError(f"{field_name} must be a label, or a mapping with `label` and `checked`, not {raw!r}")
+        checked = raw.get("checked", False)
+        if not isinstance(checked, bool):
+            raise StatusDocError(f"{field_name}'s `checked` must be true or false, not {checked!r}")
+        return Checkbox(label=_choice_text(raw["label"], f"{field_name}'s label", MAX_CHECKBOX_LABEL_CHARS), checked=checked)
+    return Checkbox(label=_choice_text(raw, field_name, MAX_CHECKBOX_LABEL_CHARS))
+
+
 def _choice_text(raw: object, field_name: str, max_chars: int) -> str:
-    """A choice's label or its `send` text, which is typed into the agent's pane: one line, not too long."""
+    """The label of a choice or a checkbox, or a choice's `send` text. Each is typed into the agent's
+    pane: one line, not too long."""
     if not isinstance(raw, str):
         # YAML reads a bare `Yes`, `No` or `2` as something other than text.
         raise StatusDocError(f"{field_name} is {raw!r}, which YAML doesn't read as text; put it in double quotes")
@@ -259,6 +293,40 @@ def _check_supplied(field: str, declared: Mapping[str, str], supplied: Mapping[s
     missing = [placeholder for placeholder in declared if placeholder not in supplied]
     if missing:
         raise StatusDocError(f"{field}: the post didn't include the file for {', '.join(missing)}")
+
+
+def _refuse_dropped_text(frontmatter: str) -> None:
+    """Refuse a frontmatter line whose value has a ` #455` outside quotes: YAML reads the rest of the
+    line as a comment and drops it without a word, so "Deploy the service (PR #455)" would arrive
+    as "Deploy the service (PR". A comment that's meant has a space after its `#`, and is fine."""
+    block_indent: int | None = None  # the indent of the key whose value is a `|` or `>` block we're inside
+    for number, line in enumerate(frontmatter.split("\n"), start=1):
+        text = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None:
+            if not text or indent > block_indent:
+                continue  # the block's own text, where `#` is only a character
+            block_indent = None
+        if not text or text.startswith("#"):
+            continue
+        quote = ""
+        for position, char in enumerate(line):
+            if quote:
+                if char == "\\" and quote == '"':
+                    quote = '"\\'  # the next character is escaped
+                elif quote == '"\\':
+                    quote = '"'
+                elif char == quote:
+                    quote = ""
+            elif char in "\"'":
+                quote = char
+            elif char == "#" and line[position - 1 : position] in (" ", "\t") and line[position + 1 : position + 2].strip():
+                raise StatusDocError(
+                    f"frontmatter line {number}: YAML reads ` #` as the start of a comment and would drop "
+                    f"{line[position:].strip()!r}; put the value in double quotes"
+                )
+        if re.search(r":\s*[|>][+-]?\d*\s*$", line):
+            block_indent = indent
 
 
 def _split_body(body: str) -> tuple[str, str, list[tuple[str, bool]], list[tuple[str, str]]]:

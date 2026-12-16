@@ -13,6 +13,7 @@ from desk.domain import (
     AgentNotWaiting,
     AgentState,
     AnotherSession,
+    Checkbox,
     Choice,
     ChoiceAttempt,
     ChoiceOutcome,
@@ -45,6 +46,7 @@ from desk.domain import (
 )
 from desk.papers import (
     ActionView,
+    CheckboxView,
     ChoiceView,
     CiView,
     DeskChoiceView,
@@ -63,6 +65,7 @@ from desk.papers import (
     UrgencyRule,
     build_reviews,
     build_view,
+    choice_message,
     delivery_line,
     find_paper,
     find_place,
@@ -1483,3 +1486,75 @@ def test_a_mark_says_when_it_was_made_in_the_desks_time_zone() -> None:
     assert _day_and_time(now - 3600, now, timezone.utc) == "today 08:30"
     assert _day_and_time(now - 12 * 3600, now, timezone.utc) == "yesterday 21:30"
     assert _day_and_time(now - 3 * 86400, now, timezone.utc) == "Fri 11 Dec 09:30"
+
+
+# --- checkboxes beside a desk choice ------------------------------------------------
+
+CHECKBOXES = (
+    Checkbox("Codeowners change (PR #10301, ionics)"),
+    Checkbox("Deploy kasli reset service (PR #455, it-automation)", checked=True),
+)
+TRY = Choice("Try and merge these", send_text="Merge the ticked ones if their comments ask for nothing.")
+
+
+def with_checkboxes(attempt: ChoiceAttempt | None = None) -> StatusUpdate:
+    update = offering(choices=(TRY, Choice("None of these")), attempt=attempt)
+    return replace(update, content=replace(update.content, checkboxes=CHECKBOXES))
+
+
+def test_a_choice_with_checkboxes_is_typed_as_several_lines_that_say_what_was_ticked() -> None:
+    key = StatusKey("able-crane", "merge-prs")
+    ticked = ["Deploy kasli reset service (PR #455, it-automation)"]
+    assert choice_message(key, TRY, CHECKBOXES, ticked) == (
+        "[desk] Peter responded to your status update merge-prs.\n"
+        "[ ] Codeowners change (PR #10301, ionics)\n"
+        "[x] Deploy kasli reset service (PR #455, it-automation)\n"
+        "\n"
+        'Peter chose "Try and merge these". Merge the ticked ones if their comments ask for nothing.'
+    )
+    assert choice_message(key, Choice("None of these"), CHECKBOXES, []).splitlines()[1:] == [
+        "[ ] Codeowners change (PR #10301, ionics)",
+        "[ ] Deploy kasli reset service (PR #455, it-automation)",
+        "",
+        'Peter chose "None of these".',
+    ]
+    # Without checkboxes it's the one line it always was.
+    assert choice_message(key, TRY, (), []) == delivery_line(key, TRY)
+    # Whatever a label holds, it stays on its own line, and no line is a key press.
+    unsafe = choice_message(key, TRY, (Checkbox("One\x1b[2J\n[x] two\r"),), [])
+    assert unsafe.splitlines()[1] == "[ ] One [2J [x] two"
+    assert all(line.isprintable() for line in unsafe.split("\n"))
+
+
+def test_checkboxes_are_drawn_as_the_agent_set_them_until_a_choice_is_pressed_and_then_as_they_were_ticked() -> None:
+    desk_choice = only(statuses=[with_checkboxes()]).desk_choice
+    assert desk_choice is not None
+    assert desk_choice.caption == "Tick what you mean, then send able-crane one of these"
+    assert desk_choice.checkboxes == (
+        CheckboxView("Codeowners change (PR #10301, ionics)", is_checked=False),
+        CheckboxView("Deploy kasli reset service (PR #455, it-automation)", is_checked=True),
+    )
+    # The button's tooltip is the choice's own line: the lines before it depend on what he ticks.
+    assert desk_choice.choices[0].delivery_line == (
+        'Peter chose "Try and merge these". Merge the ticked ones if their comments ask for nothing.'
+    )
+
+    codeowners_only = replace(pressed(Delivered(), label="Try and merge these"), ticked_labels=(CHECKBOXES[0].label,))
+    chosen = only(statuses=[with_checkboxes(codeowners_only)]).desk_choice
+    assert chosen is not None and not chosen.can_choose
+    assert [box.is_checked for box in chosen.checkboxes] == [True, False]
+    # A press of an earlier revision's choice says nothing of these checkboxes.
+    superseded = replace(pressed(Superseded()), ticked_labels=())
+    afresh = only(statuses=[with_checkboxes(superseded)]).desk_choice
+    assert afresh is not None and [box.is_checked for box in afresh.checkboxes] == [False, True]
+
+
+def test_an_earlier_revision_says_what_was_ticked_when_its_choice_was_delivered() -> None:
+    latest = only(statuses=[replace(status(Done()), revision=3)])
+    ticked = replace(pressed(Delivered(), label="Try and merge these"), ticked_labels=(CHECKBOXES[0].label,))
+    chosen_on = status_at_revision(latest, 3, replace(with_checkboxes(ticked), revision=2), NOW)
+    assert chosen_on.desk_choice is not None
+    assert chosen_on.desk_choice.checkboxes == (
+        CheckboxView(CHECKBOXES[0].label, is_checked=True),
+        CheckboxView(CHECKBOXES[1].label, is_checked=False),
+    )

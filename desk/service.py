@@ -10,7 +10,7 @@ import hashlib
 import mimetypes
 import secrets
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -88,7 +88,7 @@ class PrSource(Protocol):
 
 class Delivery(Protocol):
     def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
-        """Deliver one line of text to the agent session `agent_session_id` in a herdr pane, if that
+        """Deliver text (one line, or several with a line feed between them) to the agent session `agent_session_id` in a herdr pane, if that
         session is still the one in the pane and its agent is waiting for input.
 
         It never raises: whatever stops the delivery is the outcome.
@@ -419,8 +419,9 @@ class Desk:
             if self._place(view, paper_id) == "put_away":
                 self._do("take_out", view, paper_id, self._clock(), {"put_away_at": None})
 
-    def choose(self, paper_id: str, revision: int, label: str) -> None:
-        """Peter presses the choice `label` on a status update, where he saw it at `revision`.
+    def choose(self, paper_id: str, revision: int, label: str, ticked_labels: Sequence[str] | None = None) -> None:
+        """Peter presses the choice `label` on a status update, where he saw it at `revision`, with
+        the checkboxes `ticked_labels` ticked (None: as the agent set them).
 
         The choice is delivered to the agent's pane, and what became of that is kept with the
         revision for the paper to show. A choice that isn't delivered isn't an error, and while
@@ -438,6 +439,7 @@ class Desk:
             if update.choice_attempt and isinstance(update.choice_attempt.outcome, LineTyped):
                 return
             outcome: ChoiceOutcome
+            ticked: tuple[str, ...] = ()
             if revision < update.revision:
                 # The page showed him an earlier revision's choices: the agent has posted since.
                 outcome = Superseded()
@@ -449,10 +451,20 @@ class Desk:
                     raise NotAllowed(f"{paper_id} wasn't posted from a herdr pane, so a choice can't be delivered")
                 if update.agent_session_id is None:
                     raise NotAllowed(f"{paper_id} was posted without its agent's session, so a choice can't be delivered")
+                checkboxes = update.content.checkboxes
+                if ticked_labels is None:
+                    ticked_labels = [checkbox.label for checkbox in checkboxes if checkbox.checked]
+                offered_labels = {checkbox.label for checkbox in checkboxes}
+                if unknown := [ticked for ticked in ticked_labels if ticked not in offered_labels]:
+                    raise NotAllowed(f"{paper_id} has no checkbox {unknown[0]!r}")
+                # In the agent's order, each once.
+                ticked = tuple(checkbox.label for checkbox in checkboxes if checkbox.label in ticked_labels)
                 outcome = self._delivery.deliver(
-                    update.pane_id, update.agent_session_id, papers.delivery_line(update.key, choice)
+                    update.pane_id,
+                    update.agent_session_id,
+                    papers.choice_message(update.key, choice, checkboxes, ticked),
                 )
-            attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome)
+            attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome, ticked_labels=ticked)
             self._store.save_choice_attempt(update.key, update.revision, attempt)
             # Every press that got this far is in the history, though only the latest is kept with the revision.
             self._store.add_history_event(
@@ -465,6 +477,7 @@ class Desk:
                         "label": label,
                         "revision": update.revision,
                         "delivered": isinstance(outcome, Delivered),
+                        **({"ticked": list(ticked)} if update.content.checkboxes else {}),
                     },
                 )
             )

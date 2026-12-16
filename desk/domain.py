@@ -89,6 +89,14 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Checkbox:
+    """One of the checkboxes an agent puts beside its desk choice, for Peter to tick before he chooses."""
+
+    label: str  # what it says. No other checkbox of the same status update has it
+    checked: bool = False  # whether it starts ticked
+
+
+@dataclass(frozen=True)
 class StatusKey:
     """Names one status update. Posting again with the same key replaces it."""
 
@@ -113,6 +121,8 @@ class StatusContent:
     blocks: tuple[Block, ...]
     links: tuple[Link, ...]
     choices: tuple[Choice, ...] = ()  # its desk choice; empty when it offers none
+    # What Peter ticks before he presses a choice. Empty when it has none; never there without choices.
+    checkboxes: tuple[Checkbox, ...] = ()
     priority: Priority = "normal"
 
 
@@ -185,6 +195,8 @@ class ChoiceAttempt:
     label: str  # the choice he pressed
     attempted_at: float
     outcome: ChoiceOutcome
+    # The labels of the checkboxes that were ticked when he pressed it. Empty when there are none.
+    ticked_labels: tuple[str, ...] = ()
 
 
 # What Peter says of the text he marks on a status update. "explain": he asked its agent, in its

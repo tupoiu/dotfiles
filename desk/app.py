@@ -112,6 +112,8 @@ class PriorityRequest(PaperRequest):
 class ChooseRequest(PaperRequest):
     revision: int  # the revision of the status update on which Peter saw the choice
     label: str  # the choice he pressed
+    # The labels of the checkboxes that were ticked when he pressed it. None: as the agent set them.
+    ticked: list[str] | None = None
 
 
 class MarkRequest(PaperRequest):
@@ -267,7 +269,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     @app.post("/api/papers/choose")
     def api_choose(body: ChooseRequest) -> Any:
         # A choice that isn't delivered is in the view, on its paper, not an HTTP error.
-        desk.choose(body.paper_id, body.revision, body.label)
+        desk.choose(body.paper_id, body.revision, body.label, body.ticked)
         return asdict(desk.view())
 
     @app.post("/api/papers/marks")

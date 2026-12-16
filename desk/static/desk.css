@@ -603,6 +603,12 @@ td { font-variant-numeric: tabular-nums; }
 /* The one Peter chose stands out among the others, which can no longer be pressed. */
 .choices > button[aria-pressed="true"]:disabled { border-color: var(--mine); background: var(--mine); color: var(--paper); }
 .desk-choice.is-sending .choices > button { cursor: progress; }
+/* The checkboxes Peter ticks before he presses a choice: one to a line, above the buttons. */
+.choice-checkboxes { display: grid; justify-items: start; gap: 4px; }
+.choice-checkbox { display: flex; align-items: baseline; gap: 7px; cursor: pointer; overflow-wrap: anywhere; }
+.choice-checkbox input { flex: none; margin: 0; translate: 0 1px; accent-color: var(--mine); cursor: pointer; }
+.choice-checkbox:has(input:disabled), .choice-checkbox input:disabled { cursor: default; }
+.choice-checkbox:has(input:disabled) { color: var(--quiet); }
 
 /* --- writing a note --------------------------------------------------------- */
 

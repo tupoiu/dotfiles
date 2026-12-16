@@ -67,14 +67,19 @@ class HerdrDelivery:
         """Type `line` into the pane and enter it, if herdr says that the pane holds the agent session
         `agent_session_id` and that its agent is waiting for input.
 
+        `line` can be several lines, with a line feed between them. herdr types a line feed as
+        Ctrl+J, which an agent's input box takes as a new line of the same message; Enter is a
+        carriage return, and only that sends the message.
+
         `Delivered` means the agent was seen to start on the line; in a pane where herdr sees no
         agent there's nothing to see, and it means the line was typed and entered.
         """
-        # The caller makes the line (papers.delivery_line or papers.explain_request_line). It's checked again here, where it's
-        # typed: in a terminal a line end would enter the line early, and a control character
-        # could be a key press.
-        if not line or not line.isprintable():
-            return DeliveryFailed("the line to type isn't one line of printable text")
+        # The caller makes the text (papers.choice_message or papers.explain_request_line). It's
+        # checked again here, where it's typed: a carriage return would enter the text early, and
+        # a control character could be a key press. The first line is the one looked for in the pane.
+        lines = line.split("\n")
+        if not lines[0] or not lines[-1] or not all(text.isprintable() for text in lines):
+            return DeliveryFailed("the text to type isn't lines of printable text")
         try:
             pane = self._pane(pane_id)
         except _HerdrError as exc:
@@ -88,7 +93,7 @@ class HerdrDelivery:
             return NotEntered(f"{exc} while it typed the line, so part or all of it may be in the pane")
         except _HerdrError as exc:
             return _not_typed(exc)
-        self._wait_for_echo(pane_id, line)
+        self._wait_for_echo(pane_id, lines[0])
         try:
             self._press_enter(pane_id)
         except _HerdrError as exc:

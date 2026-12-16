@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from desk.domain import Choice, Done, Link, NeedsInput, NeedsKind, StatusKey, Waiting, Working
+from desk.domain import Checkbox, Choice, Done, Link, NeedsInput, NeedsKind, StatusKey, Waiting, Working
 from desk.statusdoc import StatusDocError, outline, parse
 
 EXAMPLE = Path(__file__).parent.parent / "desk" / "examples" / "status-update.md"
@@ -236,3 +236,65 @@ def test_a_choice_is_trimmed_and_may_be_as_long_as_the_limits() -> None:
 def test_choices_that_break_the_limits_are_refused_with_what_to_fix(choices: str, message: str) -> None:
     with pytest.raises(StatusDocError, match=re.escape(message)):
         parse(doc(f"state: working\n{choices}"), {}, {})
+
+
+CHECKBOXES = """checkboxes:
+  - "Codeowners change (PR #10301, ionics)"
+  - label: "Deploy kasli reset service (PR #455, it-automation)"
+    checked: true
+choices: [Try and merge these, None of these]
+"""
+
+
+def test_checkboxes_are_labels_or_a_label_that_starts_ticked() -> None:
+    content = parse(doc("state: working\n" + CHECKBOXES), {}, {})
+    assert content.checkboxes == (
+        Checkbox("Codeowners change (PR #10301, ionics)"),
+        Checkbox("Deploy kasli reset service (PR #455, it-automation)", checked=True),
+    )
+    assert parse(doc("state: working\nchoices: [Retry]"), {}, {}).checkboxes == ()
+    assert parse(doc("state: working\ncheckboxes: []"), {}, {}).checkboxes == ()
+
+
+@pytest.mark.parametrize(
+    ("front", "message"),
+    [
+        ("checkboxes: [One]", "checkboxes: there are no `choices`; add at least one"),
+        (f"choices: [Go]\ncheckboxes: [{', '.join(f'Box {n}' for n in range(31))}]", "checkboxes: there are 31; offer at most 30"),
+        (f"choices: [Go]\ncheckboxes: [{'x' * 121}]", "checkboxes: item 1 is 121 characters; keep it to 120"),
+        ("choices: [Go]\ncheckboxes: [7]", "checkboxes: item 1 is 7, which YAML doesn't read as text"),
+        ('choices: [Go]\ncheckboxes: ["One\\ntwo"]', "checkboxes: item 1 must be one line"),
+        ("choices: [Go]\ncheckboxes: [One, Two, One]", "checkboxes: 'One' is there twice; give each checkbox its own label"),
+        ("choices: [Go]\ncheckboxes:\n  - checked: true", "item 1 must be a label, or a mapping with `label` and `checked`"),
+        ("choices: [Go]\ncheckboxes:\n  - label: One\n    ticked: true", "item 1 must be a label, or a mapping with `label` and `checked`"),
+        ('choices: [Go]\ncheckboxes:\n  - label: One\n    checked: "yes"', "item 1's `checked` must be true or false, not 'yes'"),
+    ],
+)
+def test_checkboxes_that_break_the_limits_are_refused_with_what_to_fix(front: str, message: str) -> None:
+    with pytest.raises(StatusDocError, match=re.escape(message)):
+        parse(doc(f"state: working\n{front}"), {}, {})
+
+
+@pytest.mark.parametrize(
+    ("front", "dropped"),
+    [
+        ("choices: [Go]\ncheckboxes:\n  - Deploy the service (PR #455, it-automation)", "'#455, it-automation)'"),
+        ("choices:\n  - label: Merge\n    send: Merge PR #455 now", "'#455 now'"),
+        ("links:\n  - PR #455: https://github.com/acme/widgets/pull/455", "'#455: https://github.com/acme/widgets/pull/455'"),
+    ],
+)
+def test_text_that_yaml_would_drop_as_a_comment_is_refused(front: str, dropped: str) -> None:
+    with pytest.raises(StatusDocError, match=re.escape(f"would drop {dropped}; put the value in double quotes")):
+        parse(doc(f"state: working\n{front}"), {}, {})
+
+
+def test_a_hash_that_yaml_keeps_is_not_refused() -> None:
+    front = (
+        "state: waiting  # a comment that's meant\n"
+        "# a line that's only a comment\n"
+        'waiting_on: "reviewers of PR #455"\n'
+        "links:\n  - PR: https://github.com/acme/widgets/pull/455#discussion\n"
+        "choices:\n  - label: 'Merge #455'\n    send: \"Say \\\"go\\\" on PR #455\"\n"
+    )
+    content = parse(doc(front), {}, {})
+    assert content.choices == (Choice("Merge #455", send_text='Say "go" on PR #455'),)

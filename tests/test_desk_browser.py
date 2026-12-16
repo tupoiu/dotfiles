@@ -1669,6 +1669,54 @@ def desk_choice(page: sync_api.Page) -> sync_api.Locator:
     return status_tablet(page).locator(".desk-choice")
 
 
+CHECKBOXES_AND_CHOICES = (
+    "checkboxes:\n  - Codeowners change (PR 10301)\n  - label: Deploy kasli reset service (PR 455)\n    checked: true\n"
+    'choices:\n  - label: Try and merge these\n    send: "Merge the ticked ones."\n  - None of these'
+)
+
+
+def test_checkboxes_are_ticked_and_sent_with_a_choice(page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str) -> None:
+    post_choices(desk, choices=CHECKBOXES_AND_CHOICES)
+    page.goto(url)
+    expect(desk_choice(page).locator(".choice-caption")).to_have_text("Tick what you mean, then send able-crane one of these")
+    codeowners = desk_choice(page).get_by_role("checkbox", name="Codeowners change (PR 10301)")
+    kasli = desk_choice(page).get_by_role("checkbox", name="Deploy kasli reset service (PR 455)")
+    # They start as the agent set them, above the buttons.
+    expect(codeowners).not_to_be_checked()
+    expect(kasli).to_be_checked()
+    assert codeowners.bounding_box()["y"] < desk_choice(page).get_by_role("button", name="Try and merge these").bounding_box()["y"]
+
+    codeowners.check()
+    kasli.uncheck()
+    # What's ticked and not sent yet is kept when the paper is drawn again.
+    post_choices(desk, choices=CHECKBOXES_AND_CHOICES, lead="The fix is ready, and so is its test.")
+    poll(page)
+    update_button(page).click()
+    expect(status_tablet(page)).to_contain_text("and so is its test")
+    expect(codeowners).to_be_checked()
+    expect(kasli).not_to_be_checked()
+
+    desk_choice(page).get_by_role("button", name="Try and merge these").click()
+    expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Try and merge these" \u00b7 delivered \d+s ago$'))
+    assert delivery.asked == [
+        (
+            PANE_ID,
+            "[desk] Peter responded to your status update fix-auth.\n"
+            "[x] Codeowners change (PR 10301)\n"
+            "[ ] Deploy kasli reset service (PR 455)\n"
+            "\n"
+            'Peter chose "Try and merge these". Merge the ticked ones.',
+        )
+    ]
+    # Once it's sent they say what was ticked, and can't be changed.
+    for box, ticked in ((codeowners, True), (kasli, False)):
+        expect(box).to_be_disabled()
+        expect(box).to_be_checked(checked=ticked)
+    page.reload()
+    expect(codeowners).to_be_checked()
+    expect(codeowners).to_be_disabled()
+
+
 def choice(page: sync_api.Page, label: str) -> sync_api.Locator:
     return desk_choice(page).get_by_role("button", name=label, exact=True)
 

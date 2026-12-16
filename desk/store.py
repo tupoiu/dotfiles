@@ -18,6 +18,7 @@ from .domain import (
     AnotherSession,
     Attachment,
     Block,
+    Checkbox,
     Choice,
     ChoiceAttempt,
     ChoiceOutcome,
@@ -231,6 +232,10 @@ CREATE TABLE marks (
 );
 CREATE INDEX marks_by_revision ON marks (agent, task, revision);
 """,
+    # 11: the checkboxes that were ticked when Peter pressed a choice.
+    """
+ALTER TABLE choice_attempts ADD COLUMN ticked_labels TEXT NOT NULL DEFAULT '[]';  -- JSON: the labels
+""",
 )
 
 _SELECT_MARKS = """
@@ -250,7 +255,7 @@ JOIN status_revisions shown ON shown.agent = m.agent AND shown.task = m.task AND
 
 _SELECT_STATUSES = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name, r.pane_id, r.agent_session_id,
-       attempt.label, attempt.attempted_at, attempt.outcome
+       attempt.label, attempt.attempted_at, attempt.outcome, attempt.ticked_labels
 FROM status_revisions r
 LEFT JOIN choice_attempts attempt
   ON attempt.agent = r.agent AND attempt.task = r.task AND attempt.revision = r.revision
@@ -342,8 +347,9 @@ class Store:
         """Keep Peter's latest press of a choice on one revision of a status update, in place of the one before."""
         with self._db() as db:
             db.execute(
-                "INSERT OR REPLACE INTO choice_attempts (agent, task, revision, label, attempted_at, outcome)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO choice_attempts"
+                " (agent, task, revision, label, attempted_at, outcome, ticked_labels)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     key.agent,
                     key.task,
@@ -351,6 +357,7 @@ class Store:
                     attempt.label,
                     attempt.attempted_at,
                     json.dumps(_outcome_to_json(attempt.outcome)),
+                    json.dumps(attempt.ticked_labels),
                 ),
             )
 
@@ -737,6 +744,9 @@ def _content_to_json(content: StatusContent) -> dict[str, Any]:
         "links": [asdict(link) for link in content.links],
         "choices": [asdict(choice) for choice in content.choices],
         "priority": content.priority,
+        # Left out when there are none, so that an update without them is stored as it was before
+        # desk had checkboxes: posting it again is then still a post of the same content.
+        **({"checkboxes": [asdict(checkbox) for checkbox in content.checkboxes]} if content.checkboxes else {}),
     }
 
 
@@ -744,7 +754,7 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
     """A status update from a row of `_SELECT_STATUSES`."""
     (
         revision, posted_at, changed_at, state_since, content, tab_name, pane_id, agent_session_id,
-        label, attempted_at, outcome,
+        label, attempted_at, outcome, ticked_labels,
     ) = row
     raw = json.loads(content)
     return StatusUpdate(
@@ -759,6 +769,8 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
             links=tuple(Link(**link) for link in raw["links"]),
             # A status update from before desk choices has none.
             choices=tuple(Choice(**choice) for choice in raw.get("choices", [])),
+            # And one from before checkboxes has none.
+            checkboxes=tuple(Checkbox(**checkbox) for checkbox in raw.get("checkboxes", [])),
             # A status update from before priorities has none, and reads as normal.
             priority=raw.get("priority", "normal"),
         ),
@@ -772,5 +784,10 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
         # The join gives no label when Peter hasn't pressed a choice on this revision.
         choice_attempt=None
         if label is None
-        else ChoiceAttempt(label=label, attempted_at=attempted_at, outcome=_outcome_from_json(json.loads(outcome))),
+        else ChoiceAttempt(
+            label=label,
+            attempted_at=attempted_at,
+            outcome=_outcome_from_json(json.loads(outcome)),
+            ticked_labels=tuple(json.loads(ticked_labels)),
+        ),
     )

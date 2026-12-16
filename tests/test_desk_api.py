@@ -1543,6 +1543,70 @@ def desk_choice(fx: Fixture) -> dict[str, Any]:
     return fx.papers()[STATUS_PAPER_ID]["desk_choice"]
 
 
+WITH_CHECKBOXES = (
+    NEEDS_AN_ANSWER
+    + """
+checkboxes:
+  - "Codeowners change (PR #10301, ionics)"
+  - label: "Deploy kasli reset service (PR #455, it-automation)"
+    checked: true
+choices:
+  - label: Try and merge these
+    send: Merge the ticked ones if their comments ask for nothing.
+  - None of these
+"""
+)
+CODEOWNERS = "Codeowners change (PR #10301, ionics)"
+KASLI = "Deploy kasli reset service (PR #455, it-automation)"
+
+
+def choose_ticked(fx: Fixture, label: str, ticked: list[str] | None):
+    body = {"paper_id": STATUS_PAPER_ID, "revision": 1, "label": label, **({} if ticked is None else {"ticked": ticked})}
+    return fx.client.post("/api/papers/choose", json=body)
+
+
+def test_a_choice_is_sent_with_what_was_ticked_and_the_paper_keeps_it(fx: Fixture) -> None:
+    fx.put(doc(WITH_CHECKBOXES), **FROM_PANE)
+    assert desk_choice(fx)["checkboxes"] == [
+        {"label": CODEOWNERS, "is_checked": False},
+        {"label": KASLI, "is_checked": True},
+    ]
+
+    # A checkbox the update doesn't have is refused, and nothing is typed.
+    assert choose_ticked(fx, "Try and merge these", [CODEOWNERS, "Something else"]).status_code == 409
+    assert fx.delivery.asked == []
+
+    assert choose_ticked(fx, "Try and merge these", [CODEOWNERS]).status_code == 200
+    assert fx.delivery.asked == [
+        (
+            PANE_ID,
+            "[desk] Peter responded to your status update fix-auth.\n"
+            f"[x] {CODEOWNERS}\n"
+            f"[ ] {KASLI}\n"
+            "\n"
+            'Peter chose "Try and merge these". Merge the ticked ones if their comments ask for nothing.',
+        )
+    ]
+    chosen = desk_choice(fx)
+    assert [box["is_checked"] for box in chosen["checkboxes"]] == [True, False]
+    assert chosen["can_choose"] is False
+    assert at_revision(fx, STATUS_PAPER_ID, 1).json()["desk_choice"]["checkboxes"] == chosen["checkboxes"]
+    with closing(sqlite3.connect(fx.db_path)) as db:
+        (detail,) = db.execute("SELECT detail FROM history WHERE kind = 'choose'").fetchone()
+    assert json.loads(detail)["ticked"] == [CODEOWNERS]
+
+
+def test_a_choice_can_be_sent_with_nothing_ticked_and_without_saying_what_is_ticked(fx: Fixture) -> None:
+    fx.put(doc(WITH_CHECKBOXES), **FROM_PANE)
+    choose_ticked(fx, "None of these", [])
+    assert fx.delivery.asked[0][1].splitlines()[1:] == [f"[ ] {CODEOWNERS}", f"[ ] {KASLI}", "", 'Peter chose "None of these".']
+
+    # A page from before checkboxes sends no ticks: they're as the agent set them.
+    fx.put(doc(WITH_CHECKBOXES, body="# Asking again\n"), **FROM_PANE)
+    fx.client.post("/api/papers/choose", json={"paper_id": STATUS_PAPER_ID, "revision": 2, "label": "None of these"})
+    assert fx.delivery.asked[1][1].splitlines()[1:3] == [f"[ ] {CODEOWNERS}", f"[x] {KASLI}"]
+
+
 def outcome_label(fx: Fixture) -> str:
     return fx.papers()[STATUS_PAPER_ID]["volatile"]["choice_outcome_label"]
 
@@ -1862,7 +1926,7 @@ def test_an_earlier_revision_does_not_offer_its_choices_but_says_what_was_chosen
     fx.clock.now += 2 * HOUR
 
     chosen_on = at_revision(fx, STATUS_PAPER_ID, 1).json()
-    assert chosen_on["desk_choice"] == {"caption": "", "choices": [], "can_choose": False, "problem": ""}
+    assert chosen_on["desk_choice"] == {"caption": "", "choices": [], "can_choose": False, "problem": "", "checkboxes": []}
     assert chosen_on["volatile"]["choice_outcome_label"] == 'You chose "Merge now" \u00b7 delivered 2 hours ago'
     for revision in (2, 3):
         not_chosen_on = at_revision(fx, STATUS_PAPER_ID, revision).json()
