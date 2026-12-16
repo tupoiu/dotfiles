@@ -153,6 +153,12 @@ def test_the_page_loads_with_a_content_security_policy(fx: Fixture) -> None:
     assert 'id="surface"' in page.text
 
 
+def test_the_desk_names_the_page_build_that_the_page_was_made_with(fx: Fixture) -> None:
+    page_build = fx.client.get("/api/desk").headers["x-desk-page-build"]
+    assert page_build
+    assert f'data-page-build="{page_build}"' in fx.client.get("/").text
+
+
 def test_a_browser_is_told_not_to_keep_the_page(fx: Fixture) -> None:
     # A restored tab once showed yesterday's page with today's script: a button whose icon wasn't in that page.
     assert fx.client.get("/").headers["cache-control"] == "no-store"

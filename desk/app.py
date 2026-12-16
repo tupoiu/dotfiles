@@ -162,6 +162,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["asset"] = _asset_url
+    templates.env.globals["page_build"] = _page_build
 
     @app.exception_handler(StatusDocError)
     def _bad_status(request: Request, exc: StatusDocError) -> JSONResponse:
@@ -197,7 +198,8 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     @app.get("/api/desk")
     def api_desk() -> Any:
-        return asdict(desk.view())
+        # An open page compares the header with its own page build, and offers a reload when they differ.
+        return JSONResponse(asdict(desk.view()), headers={PAGE_BUILD_HEADER: _page_build()})
 
     @app.post("/api/look")
     def api_look() -> Any:
@@ -384,6 +386,26 @@ def _uploaded(placeholder: str, attachment: AttachmentPost) -> UploadedFile:
     except (binascii.Error, ValueError):
         raise StatusDocError(f"attach: {placeholder} isn't valid base64") from None
     return UploadedFile(filename=attachment.filename, data=data)
+
+
+PAGE_BUILD_HEADER = "X-Desk-Page-Build"
+
+# What a page is made of: the page, its stylesheet and its script.
+_PAGE_FILES = (HERE / "templates" / "desk.html", HERE / "static" / "desk.css", HERE / "static" / "dist" / "desk.js")
+
+
+def _page_build() -> str:
+    """Names the page's files as they are now: it changes when any of them is edited or rebuilt.
+
+    A page that was opened before then draws today's views with its old script and stylesheet.
+    """
+    stamps = []
+    for path in _PAGE_FILES:
+        try:
+            stamps.append(str(path.stat().st_mtime_ns))
+        except OSError:
+            stamps.append("")
+    return ".".join(stamps)
 
 
 def _asset_url(path: str) -> str:

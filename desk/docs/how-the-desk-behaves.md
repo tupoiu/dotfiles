@@ -7,7 +7,11 @@
   the bottom right corner says how much is held ("Show 3 updates") and how
   many of those papers need you ("1 needs you": a paper that's now in "Needs
   me", or newly flagged). Pressing it draws the desk as it is now. With
-  nothing held it reads "Up to date" and can't be pressed. Papers that only
+  nothing held it reads "Up to date" and can't be pressed. When desk's page,
+  stylesheet or script has changed since the page was opened (a merge, a
+  rebuild), it reads "Reload: desk has changed" and pressing it reloads the
+  page: until then the page draws with its old stylesheet and script, which
+  can look wrong. Papers that only
   changed their order within a section aren't counted, and move at the next
   update. Six things keep up without the button: the text that tells the time
   ("updated 40s ago", "back in 52 min", the ages on a pull request's paper

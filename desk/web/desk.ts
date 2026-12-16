@@ -1070,11 +1070,14 @@ function reviewRow(row: PrRow): HTMLElement {
     ci.setAttribute("role", "img");
     ci.setAttribute("aria-label", row.ci.tooltip);
   }
+  const nextStep = el("span", `review-next-step ${row.next_step_tone}`.trim());
+  // The space is for the cell's text ("autonomerging since 5h"); the two are drawn on separate lines.
+  nextStep.append(el("span", "", row.next_step_label), " ", el("span", "review-since"));
   node.append(
     pr,
     about,
     ci,
-    el("span", `review-next-step ${row.next_step_tone}`.trim()),
+    nextStep,
     el("span", "review-activity"),
     reviewersColumn(row.reviewer_groups),
     el("span", `review-wait ${row.next_step_tone}`.trim()),
@@ -1088,9 +1091,12 @@ function reviewRow(row: PrRow): HTMLElement {
 function updateRowTimeText(node: HTMLElement, row: PrRow): void {
   // The dot is the HUD's, between what happened and how long ago.
   const activity = row.activity_label ? `${row.activity_label} · ${row.volatile.activity_age}` : "";
-  // "autonomerging since 5h": how long is time text, and the words before it aren't.
-  const nextStepText = [row.next_step_label, row.volatile.autonomerging_since_label].filter(Boolean).join(" ");
-  const parts = [[".review-activity", activity], [".review-wait", row.volatile.wait_label], [".review-next-step", nextStepText]] as const;
+  const parts = [
+    [".review-activity", activity],
+    [".review-wait", row.volatile.wait_label],
+    // "since 5h", on its own line under "autonomerging".
+    [".review-next-step > .review-since", row.volatile.autonomerging_since_label],
+  ] as const;
   for (const [selector, text] of parts) {
     const part = node.querySelector<HTMLElement>(`:scope > ${selector}`);
     if (part && part.textContent !== text) part.textContent = text;
@@ -1789,14 +1795,32 @@ function unknownNoteIds(view: DeskView): string[] {
     .map((paper) => paper.id);
 }
 
+// True once the server's page, stylesheet or script isn't the one this page was opened with. This
+// page then draws the server's views with an old script and stylesheet, which can look wrong (a
+// column too narrow for a new label), until it's reloaded.
+let pageIsOutdated = false;
+
+/** `serversPageBuild`: the X-Desk-Page-Build header of GET /api/desk. null from a server older than it. */
+function notePageBuild(serversPageBuild: string | null): void {
+  const mine = document.documentElement.dataset.pageBuild;
+  if (mine && serversPageBuild && serversPageBuild !== mine) pageIsOutdated = true;
+}
+
 /**
  * The update button, for the page's bottom right corner. Pressing it is a look: the desk is drawn
- * as it is now. setUpdateButtonLabel() says on it how much that would change.
+ * as it is now. setUpdateButtonLabel() says on it how much that would change. Once the page is
+ * outdated, pressing it reloads the page, which looks as it loads.
  */
-const updateButton = button("", () => void look());
+const updateButton = button("", () => (pageIsOutdated ? location.reload() : void look()));
 updateButton.className = "update-desk";
 
 function setUpdateButtonLabel(held: HeldUpdates): void {
+  if (pageIsOutdated) {
+    updateButton.disabled = false;
+    updateButton.setAttribute("aria-label", "Reload: desk has changed");
+    updateButton.replaceChildren(el("span", "", "Reload: desk has changed"));
+    return;
+  }
   const label = held.count ? `Show ${held.count} update${held.count === 1 ? "" : "s"}` : "Up to date";
   const needsYouLabel = held.needsMeCount ? `${held.needsMeCount} need${held.needsMeCount === 1 ? "s" : ""} you` : "";
   // With nothing held there's nothing to press it for.
@@ -2073,7 +2097,16 @@ function withChangedMarksOf(view: DeskView, looked: DeskView): DeskView {
 async function refresh(): Promise<void> {
   if (!shown) return look(); // nothing is drawn yet, so the page's first look hasn't worked
   const startedAfter = actions;
-  const fetched = await fetchJson<DeskView>("/api/desk");
+  let fetched: DeskView | null = null;
+  try {
+    const response = await fetch("/api/desk");
+    if (response.ok) {
+      fetched = (await response.json()) as DeskView;
+      notePageBuild(response.headers.get("X-Desk-Page-Build"));
+    }
+  } catch {
+    // Unreachable: said below.
+  }
   if (!fetched) {
     showServerUnreachable();
     return;

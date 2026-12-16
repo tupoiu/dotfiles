@@ -281,6 +281,26 @@ def test_a_poll_leaves_a_new_note_that_is_not_saved_yet_as_it_is(page: sync_api.
     assert [p.title for s in desk.view().sections for p in s.papers] == ["Half a thought", "Written elsewhere"]
 
 
+def test_a_page_from_before_desk_was_rebuilt_offers_a_reload(page: sync_api.Page, url: str) -> None:
+    # It once drew "autonomerging" over the next column: an open page had the stylesheet from before that label.
+    page.goto(url)
+    expect_up_to_date(page)
+
+    def as_rebuilt(route: sync_api.Route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, headers={**response.headers, "x-desk-page-build": "rebuilt"})
+
+    page.route("**/api/desk", as_rebuilt)
+    poll(page)
+    expect_held(page, "Reload: desk has changed")
+    page.unroute("**/api/desk")
+    with page.expect_navigation():
+        update_button(page).click()
+    expect_up_to_date(page)
+    poll(page)
+    expect_up_to_date(page)
+
+
 def test_with_a_server_from_before_notes_the_page_draws_no_notes_section(page: sync_api.Page, desk: Desk, url: str) -> None:
     desk.post_status(
         "---\nagent: able-crane\ntask: fix-auth\nstate: working\n---\n# Tests in progress\n",
@@ -948,6 +968,8 @@ def test_a_row_says_how_long_an_agent_has_been_autonomerging_it(
     next_step = review_row(page, 430).locator(".review-next-step")
     expect(next_step).to_have_text(re.compile(r"^autonomerging since \d+s$"))
     expect(next_step).to_have_class(re.compile(r"\bauto\b"))
+    # It stays in its column: it isn't drawn over the last activity beside it.
+    assert next_step.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
     # How long keeps up without the update button.
     at_first = next_step.inner_text()
     poll(page)

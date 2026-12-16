@@ -1335,7 +1335,10 @@ body { padding-block-end: 44px; }
 .review-ci.pass { color: var(--screen-green); }
 .review-ci.fail { color: var(--screen-red); }
 .review-ci.run { color: var(--screen-amber); }
-.review-next-step { color: #5f7a6a; font-weight: 600; }
+/* It wraps inside its column whatever the font: it's never drawn over the last activity. */
+.review-next-step { display: grid; color: #5f7a6a; font-weight: 600; overflow-wrap: anywhere; }
+.review-since { color: var(--screen-muted); font-size: .66rem; font-weight: 500; white-space: nowrap; }
+.review-since:empty { display: none; }
 .review-next-step.ask { color: var(--screen-blue); }
 .review-next-step.warn, .review-next-step.reply { color: var(--screen-amber); }
 .review-next-step.late { color: var(--screen-red); }
@@ -1366,7 +1369,7 @@ body { padding-block-end: 44px; }
   .review-about { grid-column: 2; grid-row: 1; }
   .review-wait { grid-column: 3; grid-row: 1; }
   .review-ci, .review-next-step, .review-activity, .review-reviewers { grid-column: 2; }
-  .review-ci:empty, .review-next-step:empty, .review-activity:empty, .review-reviewers:empty { display: none; }
+  .review-ci:empty, .review-next-step:not(:has(span:not(:empty))), .review-activity:empty, .review-reviewers:empty { display: none; }
   .review-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .review-counter:nth-child(3) { border-left: 0; }
   .review-counter:nth-child(n + 3) { border-top: 1px solid var(--screen-line); }
