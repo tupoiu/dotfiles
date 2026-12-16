@@ -77,6 +77,28 @@ The smallest desk that's useful every day.
 - A separate place for whole status updates that are below Peter's pay grade.
 - The comments are recorded. The weekly/biweekly retro uses them to decide whether a rule can stop these coming in, whether to improve the format, or whether to delegate better.
 
+## Checkbox selections on a status update
+
+Asked for by Peter on 16 Dec 2026. Not built yet.
+
+- An agent can put a list of checkboxes on a status update, with its own wording for each, beside its desk choices. Each checkbox can start ticked or not.
+- Peter ticks the ones he means, then presses one of the agent's choice buttons, such as "Try and merge these", "Watch these and make a status update" or "None of these are worth merging". The agent decides what the buttons say and what each one sends.
+- The agent gets one message that lists every checkbox with whether it was ticked, then says which button Peter pressed and that button's `send` text. Peter's sketch of it:
+
+  ```
+  [desk] The user responded to status update {update num}
+  [ ] Codeowners change (PR #{}, ionics)
+  [x] Deploy kasli reset service (PR #{}, it-automation)
+
+  User selected: Try and merge the selected PRs if they don't have meaningful changes in the PR comments
+  ```
+
+- The paper keeps what he ticked, and shows it once the choice is delivered, as it shows which choice he pressed.
+- To settle when it's built:
+  - A choice is typed into the agent's pane as one line today, because a line end in a terminal enters the text early. The sketch has several lines, so either the message is worded on one line, or delivery learns to paste several lines safely.
+  - Whether a button can be pressed with nothing ticked.
+  - Whether ticks that haven't been sent yet are kept when the page is reloaded.
+
 ## Stage 6 - IonQ reskin
 
 - An alternative skin using IonQ's design system ("IonQ Modern DS"), alongside the paper-and-desk look.
