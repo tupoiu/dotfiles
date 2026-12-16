@@ -135,7 +135,7 @@ type PrRow = {
   worktree_url: string | null;
   changed_since_look: boolean;
   activity_label: string;
-  volatile: { activity_age: string; wait_label: string; next_step_since?: string };
+  volatile: { activity_age: string; wait_label: string; autonomerging_since_label: string };
   fingerprint: string;
 };
 type PrGroup = { id: string; title: string; rows: PrRow[]; note: string };
@@ -1083,13 +1083,14 @@ function reviewRow(row: PrRow): HTMLElement {
   return node;
 }
 
-/** Write the text of a row that changes as time passes: the last activity with its age, and the wait. */
+/** Write the cells of a row that have time text: the last activity with its age, the wait, and the
+ *  next step with how long an agent has been autonomerging it. */
 function updateRowTimeText(node: HTMLElement, row: PrRow): void {
   // The dot is the HUD's, between what happened and how long ago.
   const activity = row.activity_label ? `${row.activity_label} · ${row.volatile.activity_age}` : "";
   // "autonomerging since 5h": how long is time text, and the words before it aren't.
-  const nextStep = [row.next_step_label, row.volatile.next_step_since].filter(Boolean).join(" ");
-  const parts = [[".review-activity", activity], [".review-wait", row.volatile.wait_label], [".review-next-step", nextStep]] as const;
+  const nextStepText = [row.next_step_label, row.volatile.autonomerging_since_label].filter(Boolean).join(" ");
+  const parts = [[".review-activity", activity], [".review-wait", row.volatile.wait_label], [".review-next-step", nextStepText]] as const;
   for (const [selector, text] of parts) {
     const part = node.querySelector<HTMLElement>(`:scope > ${selector}`);
     if (part && part.textContent !== text) part.textContent = text;

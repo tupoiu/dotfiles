@@ -363,9 +363,9 @@ class Desk:
         that wasn't being autonomerged is left as it was."""
         self._store.stop_autonomerging(paper_ids)
 
-    def autonomerging(self) -> list[papers.AutonomergingView]:
+    def autonomerging_prs(self) -> list[papers.AutonomergingView]:
         """Every pull request that's being autonomerged, the longest first."""
-        return papers.autonomerging_list(self._store.autonomerging_since_by_paper_id(), self._clock())
+        return papers.autonomerging_list(self._store.pr_snapshot(), self._clock())
 
     # --- what Peter does to a paper -------------------------------------------
     #

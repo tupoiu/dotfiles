@@ -1,4 +1,4 @@
-"""Entry point: `python -m desk serve`, `python -m desk post FILE` and `python -m desk history`.
+"""Entry point of `python -m desk`: `serve`, `post FILE`, `history` and `autonomerge`.
 
 Where the configuration is loaded and the layers are wired together.
 """

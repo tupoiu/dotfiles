@@ -308,7 +308,7 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
 
     @app.get("/api/autonomerging")
     def api_autonomerging() -> Any:
-        return {"prs": [asdict(pr) for pr in desk.autonomerging()]}
+        return {"prs": [asdict(pr) for pr in desk.autonomerging_prs()]}
 
     @app.post("/api/autonomerging/start")
     def api_autonomerging_start(body: AutonomergeRequest) -> Any:

@@ -386,11 +386,11 @@ class PrRowVolatile:
     """The parts of a row that change as time passes."""
 
     activity_age: str  # how long ago the last activity was: "3d". "": nothing has happened on it
-    # After the next step, how long an agent has been autonomerging it: "since 5h". "": it isn't.
-    next_step_since: str
+    # Drawn after the next step: how long an agent has been autonomerging it, "since 5h". "": none is.
+    autonomerging_since_label: str
     # How long it has waited: "ignored 53d" or "ready 2h" on a review request ("draft" on one
     # that isn't ready and isn't flagged), and how long a draft of mine has been quiet: "6d".
-    # "": one of my open pull requests.
+    # "": one of my open pull requests, or a draft of mine that's ready to merge or needs my reply.
     wait_label: str
 
 
@@ -1276,7 +1276,8 @@ _CI_VIEWS = {
 }
 
 
-# How long an agent can be autonomerging a pull request before it's Peter's to chase.
+# How long an agent can be autonomerging a pull request before it's Peter's to chase: counted from
+# when the agent first said so, whatever has happened on the pull request since.
 AUTONOMERGE_CHASE_AFTER_SECONDS = 3 * 86400.0
 
 
@@ -1284,22 +1285,27 @@ AUTONOMERGE_CHASE_AFTER_SECONDS = 3 * 86400.0
 class AutonomergingView:
     """A pull request that an agent is autonomerging, as `desk autonomerge list` prints it."""
 
-    pr: str  # as GitHub writes it: "owner/repo#123"
+    pr_ref: str  # as GitHub writes it: "owner/repo#123"
     started_at: float
     since_label: str  # "since 5h"
-    is_to_chase: bool  # it has gone on for 3 days
+    is_to_chase: bool  # it has gone on for 3 days, counted from `started_at` whatever has happened since
+    # Whether it's one of Peter's own pull requests in the reviews module, so that its row says so.
+    # False: it merged or closed, it isn't his, or it's written wrongly.
+    has_row: bool
 
 
-def autonomerging_list(since_by_paper_id: Mapping[str, float], now: float) -> list[AutonomergingView]:
+def autonomerging_list(snapshot: PrSnapshot, now: float) -> list[AutonomergingView]:
     """Every pull request that's being autonomerged, the longest first."""
+    my_paper_ids = {pr.paper_id.lower() for pr in snapshot.prs if pr.mine}
     return [
         AutonomergingView(
-            pr=paper_id.removeprefix("pr:"),
+            pr_ref=paper_id.removeprefix("pr:"),
             started_at=started_at,
             since_label=f"since {_duration_short(now - started_at)}",
             is_to_chase=_is_to_chase(started_at, now),
+            has_row=paper_id.lower() in my_paper_ids,
         )
-        for paper_id, started_at in sorted(since_by_paper_id.items(), key=lambda item: item[1])
+        for paper_id, started_at in sorted(snapshot.autonomerging_since_by_paper_id.items(), key=lambda item: item[1])
     ]
 
 
@@ -1309,11 +1315,18 @@ def _is_to_chase(autonomerging_since: float | None, now: float) -> bool:
 
 def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: float | None) -> ReviewsView:
     diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
-    autonomerging_since = snapshot.autonomerging_since_by_paper_id
+    # GitHub doesn't tell "OxIonics/ionics" from "oxionics/ionics", so an agent can write either.
+    since_by_lowercase_paper_id = {
+        paper_id.lower(): since for paper_id, since in snapshot.autonomerging_since_by_paper_id.items()
+    }
 
-    def is_agents_move(pr: PullRequest) -> bool:
+    def autonomerging_since(pr: PullRequest) -> float | None:
+        """When an agent said it started autonomerging `pr`. Only my own: an agent merges what's mine."""
+        return since_by_lowercase_paper_id.get(pr.paper_id.lower()) if pr.mine else None
+
+    def is_with_agent(pr: PullRequest) -> bool:
         """An agent is autonomerging it, and not for so long that Peter should chase it."""
-        since = autonomerging_since.get(pr.paper_id)
+        since = autonomerging_since(pr)
         return since is not None and not _is_to_chase(since, now)
 
     def rows_of(prs: Sequence[PullRequest]) -> tuple[PrRowView, ...]:
@@ -1324,7 +1337,7 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
                 diffweb_url,
                 now,
                 changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
-                autonomerging_since=autonomerging_since.get(pr.paper_id),
+                autonomerging_since=autonomerging_since(pr),
             )
             for pr in prs
         )
@@ -1336,21 +1349,28 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
     # The longest ignored first: the urgent ones, then the important ones, then the rest.
     to_review = sorted((pr for pr in snapshot.prs if not pr.mine), key=lambda pr: pr.waiting_since)
     # One that an agent is autonomerging is the agent's to merge or answer, until it's to chase.
-    to_chase = quietest_last([pr for pr in mine if _is_to_chase(autonomerging_since.get(pr.paper_id), now)])
-    waiting_on_me = [pr for pr in mine if pr not in to_chase and not is_agents_move(pr)]
-    to_merge = quietest_last([pr for pr in waiting_on_me if pr.ready_to_merge])
+    not_with_agent = [pr for pr in mine if not is_with_agent(pr)]
+    to_chase = quietest_last([pr for pr in mine if _is_to_chase(autonomerging_since(pr), now)])
+    to_merge = quietest_last([pr for pr in not_with_agent if pr.ready_to_merge])
     # A draft that needs my reply is mine to move too.
-    to_reply = quietest_last([pr for pr in waiting_on_me if pr.needs_reply and not pr.ready_to_merge])
-    my_move = [*to_chase, *to_merge, *to_reply]
-    not_my_move = [pr for pr in mine if pr not in my_move]
+    to_reply = quietest_last([pr for pr in not_with_agent if pr.needs_reply and not pr.ready_to_merge])
+    # One to chase is counted as ready to merge or needing my reply too, when it is: it's listed once.
+    mine_my_move = [*to_chase, *(pr for pr in [*to_merge, *to_reply] if pr not in to_chase)]
+    mine_not_my_move = [pr for pr in mine if pr not in mine_my_move]
     groups = (
-        PrGroupView("your_move", "Your move", rows_of([*to_review, *my_move])),
-        PrGroupView("waiting_on_others", "Waiting on others", rows_of(quietest_last([pr for pr in not_my_move if not pr.draft]))),
+        PrGroupView("your_move", "Your move", rows_of([*to_review, *mine_my_move])),
+        PrGroupView("waiting_on_others", "Waiting on others", rows_of(quietest_last([pr for pr in mine_not_my_move if not pr.draft]))),
         PrGroupView(
             "drafts",
             "Drafts",
-            rows_of(quietest_last([pr for pr in not_my_move if pr.draft])),
-            note='a draft that needs your reply is in "Your move"',
+            rows_of(quietest_last([pr for pr in mine_not_my_move if pr.draft])),
+            # The exception is said only when there's one of them among these drafts.
+            note='a draft that needs your reply is in "Your move"'
+            + (
+                ", unless an agent is autonomerging it"
+                if any(pr.draft and pr.needs_reply and is_with_agent(pr) for pr in mine)
+                else ""
+            ),
         ),
     )
     failing_count = sum(pr.ci in ("FAILURE", "ERROR") for pr in snapshot.prs)
@@ -1374,7 +1394,8 @@ def _pr_row(
     changed_since_look: bool,
     autonomerging_since: float | None = None,
 ) -> PrRowView:
-    """`autonomerging_since`: when an agent said it started autonomerging it. None: none is."""
+    """`autonomerging_since`: when an agent said it started autonomerging it, which is only said of
+    my own. None: none is."""
     next_step_label: str
     next_step_tone: Literal["", "ask", "warn", "late", "go", "reply", "auto", "chase"]
     wait_label = ""
@@ -1398,9 +1419,10 @@ def _pr_row(
         next_step_label, next_step_tone = "↩ reply", "reply"
     elif pr.draft:
         next_step_label, next_step_tone = "", ""
-        wait_label = _duration_short(now - pr.updated_at)
     else:
         next_step_label, next_step_tone = "review", ""
+    if pr.mine and pr.draft and not pr.ready_to_merge and not pr.needs_reply:
+        wait_label = _duration_short(now - pr.updated_at)  # how long a draft of mine has been quiet
     decision_label, decision_tone = "", ""
     if pr.ready_to_merge:
         decision_label, decision_tone = "✓ ready to merge", "approved"
@@ -1429,7 +1451,7 @@ def _pr_row(
         changed_since_look=changed_since_look,
         volatile=PrRowVolatile(
             activity_age=_duration_short(now - pr.last_activity.happened_at) if pr.last_activity else "",
-            next_step_since=f"since {_duration_short(now - autonomerging_since)}" if autonomerging_since is not None else "",
+            autonomerging_since_label=f"since {_duration_short(now - autonomerging_since)}" if autonomerging_since is not None else "",
             wait_label=wait_label,
         ),
     )

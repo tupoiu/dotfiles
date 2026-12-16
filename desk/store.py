@@ -565,7 +565,9 @@ class Store:
     def pr_snapshot(self) -> PrSnapshot:
         with self._db() as db:
             row = db.execute("SELECT prs, fetched_at, error, first_fetched_at FROM pr_snapshot WHERE id = 1").fetchone()
-            autonomerging = dict(db.execute("SELECT paper_id, started_at FROM autonomerging"))
+            # Kept apart from the snapshot: `save_pr_snapshot` doesn't write it, `start_autonomerging`
+            # and `stop_autonomerging` do.
+            autonomerging = dict(db.execute("SELECT paper_id, started_at FROM autonomerging ORDER BY started_at, paper_id"))
         if row is None:
             return PrSnapshot(prs=(), fetched_at=None, autonomerging_since_by_paper_id=autonomerging)
         prs, fetched_at, error, first_fetched_at = row
@@ -577,22 +579,21 @@ class Store:
             autonomerging_since_by_paper_id=autonomerging,
         )
 
-    def autonomerging_since_by_paper_id(self) -> dict[str, float]:
-        """When each pull request that's being autonomerged started, oldest first."""
-        with self._db() as db:
-            return dict(db.execute("SELECT paper_id, started_at FROM autonomerging ORDER BY started_at, paper_id"))
-
     def start_autonomerging(self, paper_ids: Sequence[str], now: float) -> None:
-        """Each of these pull requests is being autonomerged from `now`. One that already is keeps its start."""
+        """Each of these pull requests is being autonomerged from `now`. One that already is keeps its
+        start, however its repo's capitals are written: GitHub doesn't tell them apart."""
         with self._db() as db:
             db.executemany(
-                "INSERT OR IGNORE INTO autonomerging (paper_id, started_at) VALUES (?, ?)",
-                [(paper_id, now) for paper_id in paper_ids],
+                "INSERT INTO autonomerging (paper_id, started_at) SELECT ?, ?"
+                " WHERE NOT EXISTS (SELECT 1 FROM autonomerging WHERE paper_id = ? COLLATE NOCASE)",
+                [(paper_id, now, paper_id) for paper_id in paper_ids],
             )
 
     def stop_autonomerging(self, paper_ids: Sequence[str]) -> None:
         with self._db() as db:
-            db.executemany("DELETE FROM autonomerging WHERE paper_id = ?", [(paper_id,) for paper_id in paper_ids])
+            db.executemany(
+                "DELETE FROM autonomerging WHERE paper_id = ? COLLATE NOCASE", [(paper_id,) for paper_id in paper_ids]
+            )
 
     def save_pr_snapshot(self, snapshot: PrSnapshot) -> None:
         with self._db() as db:

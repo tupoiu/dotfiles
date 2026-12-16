@@ -1,4 +1,4 @@
-"""`desk post` and `desk history`: the commands that talk to a running desk.
+"""`desk post`, `desk history` and `desk autonomerge`: the commands that talk to a running desk.
 
 `desk post` sends a status document. It reads the frontmatter to find the
 files the document names, and sends them with it. The server parses the rest,
@@ -127,10 +127,14 @@ def autonomerge(base_url: str, action: str, prs: list[str], send: Send, get: Get
     ask it (`action` "list"). The answer is the list to print: every one that's being autonomerged."""
     url = f"{base_url.rstrip('/')}/api/autonomerging"
     if action == "list":
+        if prs:
+            raise PostError("`list` lists every pull request that's being autonomerged: don't name any")
         status, answer = get(url)
     else:
         if not prs:
             raise PostError(f"name the pull requests to {action}, as owner/repo#123")
+        if len(prs) > 50:
+            raise PostError(f"that's {len(prs)} pull requests; {action} at most 50 at a time")
         status, answer = send(f"{url}/{action}", {"prs": prs})
     if status == 422:
         raise PostError("each pull request is written owner/repo#123, such as OxIonics/ionics#10250")
@@ -139,7 +143,13 @@ def autonomerge(base_url: str, action: str, prs: list[str], send: Send, get: Get
     if not answer["prs"]:
         return "No pull request is being autonomerged."
     lines = ["Autonomerging:"]
-    lines += [f"  {pr['pr']}  {pr['since_label']}{'  (chase)' if pr['is_to_chase'] else ''}" for pr in answer["prs"]]
+    for pr in answer["prs"]:
+        notes = [
+            *(["chase"] if pr["is_to_chase"] else []),
+            # So that a merged one, or one written wrongly, is seen and stopped.
+            *([] if pr["has_row"] else ["not one of Peter's open pull requests: is it merged, or written wrongly?"]),
+        ]
+        lines.append(f"  {pr['pr_ref']}  {pr['since_label']}{'  (' + '; '.join(notes) + ')' if notes else ''}")
     return "\n".join(lines)
 
 

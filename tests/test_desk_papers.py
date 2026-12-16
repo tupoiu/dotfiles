@@ -1572,7 +1572,7 @@ def autonomerging_view(prs: list[PullRequest], since_by_number: dict[int, float]
 
 def next_steps(desk: DeskView) -> dict[str, tuple[str, str, str]]:
     return {
-        row.number_label: (row.next_step_label, row.volatile.next_step_since, row.next_step_tone)
+        row.number_label: (row.next_step_label, row.volatile.autonomerging_since_label, row.next_step_tone)
         for group in desk.reviews.groups
         for row in group.rows
     }
@@ -1596,6 +1596,22 @@ def test_a_pull_request_an_agent_is_autonomerging_says_since_when_and_is_not_my_
     ]
 
 
+def test_only_my_own_pull_requests_are_autonomerged_and_a_quiet_draft_keeps_its_age() -> None:
+    desk = autonomerging_view([pr(1, ready_ago=3 * DAY), my_pr(2, updated_ago=6 * DAY, draft=True)], {1: HOUR, 2: HOUR})
+    review_request, draft = (row for group in desk.reviews.groups for row in group.rows)
+    # A review request is mine to review whatever an agent says of it, and it's still urgent.
+    assert (review_request.next_step_label, review_request.next_step_tone) == ("review", "late")
+    assert (review_request.volatile.autonomerging_since_label, review_request.volatile.wait_label) == ("", "ignored 3d")
+    assert [paper.id for section in desk.sections for paper in section.papers] == ["pr:acme/widgets#1"]
+    assert (draft.next_step_label, draft.volatile.autonomerging_since_label, draft.volatile.wait_label) == (
+        "autonomerging", "since 60m", "6d",
+    )
+    assert row_numbers_by_group_id(desk) == {"your_move": ["#1"], "drafts": ["#2"]}
+    replied_to = autonomerging_view([my_pr(2, draft=True, needs_reply=True)], {2: HOUR})
+    (drafts,) = replied_to.reviews.groups
+    assert drafts.note == 'a draft that needs your reply is in "Your move", unless an agent is autonomerging it'
+
+
 def test_after_three_days_of_autonomerging_a_pull_request_is_mine_to_chase() -> None:
     desk = autonomerging_view([my_pr(1), my_pr(2)], {1: 3 * DAY, 2: 3 * DAY - 60})
     assert next_steps(desk) == {
@@ -1603,6 +1619,14 @@ def test_after_three_days_of_autonomerging_a_pull_request_is_mine_to_chase() -> 
         "#2": ("autonomerging", "since 2d", "auto"),
     }
     assert row_numbers_by_group_id(desk) == {"your_move": ["#1"], "waiting_on_others": ["#2"]}
+
+    # One to chase that's ready to merge is counted as ready to merge again, and listed once.
+    ready = autonomerging_view([my_pr(1, ready_to_merge=True), my_pr(2, needs_reply=True)], {1: 4 * DAY, 2: 4 * DAY})
+    assert row_numbers_by_group_id(ready) == {"your_move": ["#1", "#2"]}
+    assert [(counter.label, counter.count) for counter in ready.reviews.counters][1:3] == [
+        ("need your reply", 1),
+        ("ready to merge", 1),
+    ]
 
 
 def test_how_long_it_has_been_autonomerging_is_time_text_and_chase_is_a_change() -> None:

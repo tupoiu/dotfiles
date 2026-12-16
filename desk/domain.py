@@ -374,7 +374,8 @@ class PullRequest:
 
 @dataclass(frozen=True)
 class PrSnapshot:
-    """The pull requests as last fetched, and whether the last fetch worked."""
+    """The pull requests as last fetched, and whether the last fetch worked. With which pull
+    requests an agent says it's autonomerging."""
 
     prs: tuple[PullRequest, ...]
     fetched_at: float | None  # None: never fetched successfully
