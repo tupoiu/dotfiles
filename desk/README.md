@@ -227,10 +227,11 @@ sources of remote images are removed. Pictures must be attached, not linked.
     GitHub again now. The rows it answers with are drawn straight away, not
     held for the update button: you asked for them. Papers are still held.
   - A row reads, left to right:
-    - The number, green for an open pull request and grey for a draft. It
-      links to GitHub.
+    - The number, as the chip a pull request's paper has: green for an open
+      pull request and grey for a draft. It links to GitHub. Beside it is
+      diffweb's icon, which links to diffweb's page for the pull request.
     - The title in full, which links to diffweb's page for the pull request.
-      Under it: diffweb's icon, which links there too; the repo; "by @jon",
+      Under it: the repo; "by @jon",
       the author, on a review request; "approved", "changes requested" or
       "✓ ready to merge"; and the worktree on this machine that's on its
       branch, which links to that worktree's diff on diffweb.

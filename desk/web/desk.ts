@@ -992,6 +992,15 @@ function reviewRow(row: PrRow): HTMLElement {
   node.classList.toggle("is-changed-since-look", row.changed_since_look);
   const number = newTabLink(`review-number ${row.is_draft ? "is-draft" : ""}`.trim(), row.number_label, row.url);
   number.title = `${row.repo} ${row.number_label}, ${row.is_draft ? "draft" : "open"} on GitHub`;
+  // As on a pull request's paper: the number's chip, then diffweb's icon, which opens diffweb's page for it.
+  const pr = el("div", "review-pr");
+  pr.append(number);
+  if (row.diffweb_url) {
+    const diffweb = newTabLink("review-diffweb", "", row.diffweb_url, "Open this PR in diffweb");
+    diffweb.setAttribute("aria-label", `${row.number_label} in diffweb`);
+    diffweb.append(icon("diffweb-icon", "entry-icon"));
+    pr.append(diffweb);
+  }
 
   const about = el("div", "review-about");
   about.append(
@@ -1000,13 +1009,6 @@ function reviewRow(row: PrRow): HTMLElement {
       : el("span", "review-title", row.title),
   );
   const under = el("div", "review-under-title");
-  if (row.diffweb_url) {
-    // The chip a pull request's paper has: diffweb's icon, which opens diffweb's page for it.
-    const chip = newTabLink("review-diffweb", "", row.diffweb_url, "Open this PR in diffweb");
-    chip.setAttribute("aria-label", `${row.number_label} in diffweb`);
-    chip.append(icon("diffweb-icon", "entry-icon"));
-    under.append(chip);
-  }
   under.append(el("span", "review-repo", row.repo));
   if (row.author_label) {
     const author = el("span", "review-author", `by ${row.author_label}`);
@@ -1031,7 +1033,7 @@ function reviewRow(row: PrRow): HTMLElement {
     ci.setAttribute("aria-label", row.ci.tooltip);
   }
   node.append(
-    number,
+    pr,
     about,
     ci,
     el("span", `review-next-step ${row.next_step_tone}`.trim(), row.next_step_label),

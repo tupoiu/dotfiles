@@ -1299,7 +1299,7 @@ body { padding-block-end: 44px; }
    reviewers stacked one to a line, and how long it has waited. */
 .review-row {
   display: grid;
-  grid-template-columns: 3.6rem minmax(0, 1fr) .9rem 4.6rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
+  grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 4.6rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
   align-items: start;
   gap: 0 12px;
   padding: 6px 12px;
@@ -1311,8 +1311,10 @@ body { padding-block-end: 44px; }
 .review-head:hover { background: none; }
 .review-head > :last-child { text-align: end; }
 
-.review-number { color: var(--screen-green); }
-.review-number.is-draft { color: #8a9d93; }
+.review-pr { display: flex; align-items: center; gap: 5px; }
+/* diffweb's PR chip, as on a pull request's paper: green and filled when it's open, grey when it's a draft. */
+.review-number { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; background: #12301f; color: var(--screen-green); font-weight: 700; white-space: nowrap; }
+.review-number.is-draft { background: none; color: #8a9d93; }
 .review-title { display: block; color: var(--screen-bright); font: 500 .86rem/1.35 var(--sans); overflow-wrap: anywhere; }
 .review-under-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; font-size: .66rem; }
 .review-diffweb:hover .entry-icon, .review-diffweb:focus-visible .entry-icon { outline: 2px solid var(--screen-blue); outline-offset: 1px; }
@@ -1351,7 +1353,7 @@ body { padding-block-end: 44px; }
 
 /* Too narrow for seven columns: the number, the title and the wait on one line, and the rest under the title. */
 @media (max-width: 900px) {
-  .review-row { grid-template-columns: 3.6rem minmax(0, 1fr) 5.4rem; gap: 3px 10px; }
+  .review-row { grid-template-columns: 6.4rem minmax(0, 1fr) 5.4rem; gap: 3px 10px; }
   .review-head { display: none; }
   .review-about { grid-column: 2; grid-row: 1; }
   .review-wait { grid-column: 3; grid-row: 1; }

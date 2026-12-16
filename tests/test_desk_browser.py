@@ -867,7 +867,7 @@ def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_t
     row = review_row(page, 418)
     expect(row.locator(".reviewer-group-label")).to_have_text(["reviewed", "waiting on"])
     expect(row.locator(".review-under-title .review-author")).to_have_text("by @jon")
-    chip = row.get_by_role("link", name="#418 in diffweb")
+    chip = row.locator(".review-pr").get_by_role("link", name="#418 in diffweb")
     expect(chip).to_have_attribute("href", f"{DIFFWEB_URL}/pr/acme/widgets/418")
     expect(chip.locator("svg")).to_be_visible()
     reviewers = row.locator(".review-reviewers .reviewer")
