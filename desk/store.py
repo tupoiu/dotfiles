@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -235,6 +235,14 @@ CREATE INDEX marks_by_revision ON marks (agent, task, revision);
     # 11: the checkboxes that were ticked when Peter pressed a choice.
     """
 ALTER TABLE choice_attempts ADD COLUMN ticked_labels TEXT NOT NULL DEFAULT '[]';  -- JSON: the labels
+""",
+    # 12: the pull requests an agent is autonomerging. A row is there from when the agent says it
+    # started until it says it stopped.
+    """
+CREATE TABLE autonomerging (
+    paper_id TEXT PRIMARY KEY,     -- the pull request's: 'pr:owner/repo#123'
+    started_at REAL NOT NULL
+);
 """,
 )
 
@@ -557,15 +565,34 @@ class Store:
     def pr_snapshot(self) -> PrSnapshot:
         with self._db() as db:
             row = db.execute("SELECT prs, fetched_at, error, first_fetched_at FROM pr_snapshot WHERE id = 1").fetchone()
+            autonomerging = dict(db.execute("SELECT paper_id, started_at FROM autonomerging"))
         if row is None:
-            return PrSnapshot(prs=(), fetched_at=None)
+            return PrSnapshot(prs=(), fetched_at=None, autonomerging_since_by_paper_id=autonomerging)
         prs, fetched_at, error, first_fetched_at = row
         return PrSnapshot(
             prs=tuple(_pull_request(pr) for pr in json.loads(prs)),
             fetched_at=fetched_at,
             error=error,
             first_fetched_at_by_paper_id=json.loads(first_fetched_at),
+            autonomerging_since_by_paper_id=autonomerging,
         )
+
+    def autonomerging_since_by_paper_id(self) -> dict[str, float]:
+        """When each pull request that's being autonomerged started, oldest first."""
+        with self._db() as db:
+            return dict(db.execute("SELECT paper_id, started_at FROM autonomerging ORDER BY started_at, paper_id"))
+
+    def start_autonomerging(self, paper_ids: Sequence[str], now: float) -> None:
+        """Each of these pull requests is being autonomerged from `now`. One that already is keeps its start."""
+        with self._db() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO autonomerging (paper_id, started_at) VALUES (?, ?)",
+                [(paper_id, now) for paper_id in paper_ids],
+            )
+
+    def stop_autonomerging(self, paper_ids: Sequence[str]) -> None:
+        with self._db() as db:
+            db.executemany("DELETE FROM autonomerging WHERE paper_id = ?", [(paper_id,) for paper_id in paper_ids])
 
     def save_pr_snapshot(self, snapshot: PrSnapshot) -> None:
         with self._db() as db:

@@ -382,6 +382,9 @@ class PrSnapshot:
     # When desk first fetched each of `prs`, so it can tell which are new since Peter last
     # looked. A pull request that desk had before it kept this has no entry.
     first_fetched_at_by_paper_id: Mapping[str, float] = field(default_factory=dict)
+    # When an agent said it started autonomerging a pull request: getting it merged without
+    # Peter. It's kept until the agent says it stopped, so it can name one that isn't in `prs`.
+    autonomerging_since_by_paper_id: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

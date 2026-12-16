@@ -45,6 +45,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     history = commands.add_parser("history", help="print what you've done on the desk: counts, by day, and the latest")
     history.add_argument("--latest", type=int, default=30, metavar="N", help="how many of the latest to list (default 30)")
     history.add_argument("--url", help=f"the desk to ask (default ${URL_ENV_VAR}, else the config's address)")
+    autonomerge = commands.add_parser(
+        "autonomerge",
+        help="say which pull requests you're getting merged without Peter, so the reviews module says so on their rows",
+    )
+    autonomerge.add_argument("action", choices=["start", "stop", "list"], help="start or stop autonomerging the pull requests, or list them all")
+    autonomerge.add_argument("prs", nargs="*", metavar="owner/repo#123", help="the pull requests to start or stop")
+    autonomerge.add_argument("--url", help=f"the desk to tell (default ${URL_ENV_VAR}, else the config's address)")
     return parser.parse_args(argv)
 
 
@@ -62,6 +69,8 @@ def main(argv: list[str] | None = None) -> None:
         )
         url = args.url or os.environ.get(URL_ENV_VAR) or config.url()
         sys.exit(_post(args.file, url, find_tab_name, pane_id, find_agent_session_id))
+    if args.command == "autonomerge":
+        sys.exit(_autonomerge(args.url or os.environ.get(URL_ENV_VAR) or config.url(), args.action, args.prs))
     if args.command == "history":
         sys.exit(_history(args.url or os.environ.get(URL_ENV_VAR) or config.url(), args.latest))
     _serve(config, herdr_path, reload=args.reload)
@@ -78,6 +87,15 @@ def _post(
         print(cli.post(file, url, cli.http_put, find_tab_name, pane_id, find_agent_session_id))
     except cli.PostError as exc:
         print(f"desk post: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _autonomerge(url: str, action: str, prs: list[str]) -> int:
+    try:
+        print(cli.autonomerge(url, action, prs, cli.http_post, cli.http_get))
+    except cli.PostError as exc:
+        print(f"desk autonomerge: {exc}", file=sys.stderr)
         return 1
     return 0
 

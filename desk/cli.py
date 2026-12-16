@@ -7,6 +7,8 @@ tab, so Peter can find the agent, and the pane's id with the id of the agent
 session that's posting, so desk can deliver a choice of his to that session.
 
 `desk history` prints what Peter has done on the desk, as the server counted it.
+
+`desk autonomerge` tells the desk which pull requests an agent is getting merged without Peter.
 """
 
 from __future__ import annotations
@@ -120,6 +122,27 @@ def history(base_url: str, latest_count: int, get: Get) -> str:
     return "\n".join(lines)
 
 
+def autonomerge(base_url: str, action: str, prs: list[str], send: Send, get: Get) -> str:
+    """Tell a desk which pull requests an agent is autonomerging (`action` "start" or "stop"), or
+    ask it (`action` "list"). The answer is the list to print: every one that's being autonomerged."""
+    url = f"{base_url.rstrip('/')}/api/autonomerging"
+    if action == "list":
+        status, answer = get(url)
+    else:
+        if not prs:
+            raise PostError(f"name the pull requests to {action}, as owner/repo#123")
+        status, answer = send(f"{url}/{action}", {"prs": prs})
+    if status == 422:
+        raise PostError("each pull request is written owner/repo#123, such as OxIonics/ionics#10250")
+    if status != 200:
+        raise PostError(str(answer.get("error") or answer.get("detail") or f"desk answered HTTP {status}"))
+    if not answer["prs"]:
+        return "No pull request is being autonomerged."
+    lines = ["Autonomerging:"]
+    lines += [f"  {pr['pr']}  {pr['since_label']}{'  (chase)' if pr['is_to_chase'] else ''}" for pr in answer["prs"]]
+    return "\n".join(lines)
+
+
 def _table(headings: tuple[str, ...], rows: list[tuple[str | int, ...]]) -> list[str]:
     """The lines of a table. Numbers are on the right of their column, and a 0 is left blank."""
     cells = [headings, *(tuple("" if cell == 0 else str(cell) for cell in row) for row in rows)]
@@ -205,6 +228,10 @@ def _herdr(herdr_path: str, *args: str) -> dict[str, Any]:
 
 def http_put(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     return _request(url, "PUT", body)
+
+
+def http_post(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    return _request(url, "POST", body)
 
 
 def http_get(url: str) -> tuple[int, dict[str, Any]]:

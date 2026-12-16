@@ -11,14 +11,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from .cleanhtml import ATTACHMENT_PREFIX
 from .domain import MarkKind, PaperPriority, StatusKey
@@ -107,6 +107,13 @@ class MinimiseRequest(PaperRequest):
 
 class PriorityRequest(PaperRequest):
     priority: PaperPriority
+
+
+class AutonomergeRequest(BaseModel):
+    # Each as GitHub writes it, "owner/repo#123". One to 50 of them.
+    prs: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$")]] = Field(
+        min_length=1, max_length=50
+    )
 
 
 class ChooseRequest(PaperRequest):
@@ -298,6 +305,20 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         # Not async, so it runs off the event loop: GitHub can take seconds to answer.
         desk.refresh_prs(force=True)
         return asdict(desk.view())
+
+    @app.get("/api/autonomerging")
+    def api_autonomerging() -> Any:
+        return {"prs": [asdict(pr) for pr in desk.autonomerging()]}
+
+    @app.post("/api/autonomerging/start")
+    def api_autonomerging_start(body: AutonomergeRequest) -> Any:
+        desk.start_autonomerging([f"pr:{pr}" for pr in body.prs])
+        return api_autonomerging()
+
+    @app.post("/api/autonomerging/stop")
+    def api_autonomerging_stop(body: AutonomergeRequest) -> Any:
+        desk.stop_autonomerging([f"pr:{pr}" for pr in body.prs])
+        return api_autonomerging()
 
     @app.post("/api/undo")
     def api_undo() -> Any:

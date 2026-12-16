@@ -1305,7 +1305,7 @@ body { padding-block-end: 44px; }
    reviewers stacked one to a line, and how long it has waited. */
 .review-row {
   display: grid;
-  grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 4.6rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
+  grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 7.4rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
   align-items: start;
   gap: 0 12px;
   padding: 6px 12px;
@@ -1340,6 +1340,8 @@ body { padding-block-end: 44px; }
 .review-next-step.warn, .review-next-step.reply { color: var(--screen-amber); }
 .review-next-step.late { color: var(--screen-red); }
 .review-next-step.go { color: var(--screen-green); }
+.review-next-step.auto { color: var(--screen-muted); font-weight: 500; }
+.review-next-step.chase { color: var(--screen-red); }
 .review-activity { color: var(--screen-muted); font-size: .68rem; overflow-wrap: anywhere; }
 .review-wait { text-align: end; font-size: .68rem; white-space: nowrap; }
 .review-wait.warn { color: var(--screen-amber); font-weight: 600; }

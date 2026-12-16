@@ -1119,7 +1119,7 @@ def test_a_review_request_is_answered_with_its_entries_from_what_is_stored(fx: F
     # Its row says the same of it.
     row = fx.review_rows()["pr:acme/widgets#412"]
     assert row["activity_label"] == "amy commented"
-    assert row["volatile"] == {"activity_age": "2h", "wait_label": "ignored 5d"}
+    assert row["volatile"] == {"activity_age": "2h", "next_step_since": "", "wait_label": "ignored 5d"}
     assert (row["author_label"], row["reviewer_groups"]) == ("@jon", [])
     # The pull requests are stored with what the entries are built from, so a desk that's started
     # again has them before its first fetch.
@@ -2316,6 +2316,52 @@ def test_the_history_lists_as_many_of_the_latest_as_it_is_asked_for(fx: Fixture)
     assert (len(history(fx, latest=3)["latest"]), history(fx, latest=3)["event_count"]) == (3, 60)
     assert history(fx, latest=0)["latest"] == []
     assert fx.client.get("/api/history", params={"latest": -1}).status_code == 422
+
+
+def test_an_agent_says_which_pull_requests_it_is_autonomerging_and_their_rows_say_so(fx: Fixture) -> None:
+    def send(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        reply = fx.client.post(url, json=body)
+        return reply.status_code, reply.json()
+
+    def get(url: str) -> tuple[int, dict[str, Any]]:
+        reply = fx.client.get(url)
+        return reply.status_code, reply.json()
+
+    def autonomerge(action: str, *prs: str) -> str:
+        return cli.autonomerge("http://testserver", action, list(prs), send, get)
+
+    fx.source.prs = [fx.pr(430, ready_ago=DAY, mine=True), fx.pr(431, ready_ago=DAY, mine=True)]
+    fx.desk.refresh_prs()
+    assert autonomerge("list") == "No pull request is being autonomerged."
+
+    assert autonomerge("start", "acme/widgets#430", "acme/other#7") == (
+        "Autonomerging:\n  acme/other#7  since 0s\n  acme/widgets#430  since 0s"  # the longest first, then by name
+    )
+    fx.clock.now += 5 * HOUR
+    # Said again, as an agent does on each check: it keeps its start. The one that's new starts now.
+    autonomerge("start", "acme/widgets#430", "acme/widgets#431")
+    rows = fx.review_rows()
+    assert (rows["pr:acme/widgets#430"]["next_step_label"], rows["pr:acme/widgets#430"]["volatile"]["next_step_since"]) == (
+        "autonomerging", "since 5h",
+    )
+    assert rows["pr:acme/widgets#431"]["volatile"]["next_step_since"] == "since 0s"
+
+    fx.clock.now += 3 * DAY
+    assert autonomerge("stop", "acme/widgets#431", "acme/never#1") == (
+        "Autonomerging:\n  acme/other#7  since 3d  (chase)\n  acme/widgets#430  since 3d  (chase)"
+    )
+    rows = fx.review_rows()
+    assert (rows["pr:acme/widgets#430"]["next_step_label"], rows["pr:acme/widgets#430"]["next_step_tone"]) == (
+        "chase: autonomerging", "chase",
+    )
+    assert rows["pr:acme/widgets#431"]["next_step_label"] == "review"
+
+    for refused in (["widgets#430"], ["acme/widgets"], ["https://github.com/acme/widgets/pull/430"], []):
+        assert fx.client.post("/api/autonomerging/start", json={"prs": refused}).status_code == 422
+    with pytest.raises(cli.PostError, match="written owner/repo#123"):
+        autonomerge("start", "430")
+    with pytest.raises(cli.PostError, match="name the pull requests to stop"):
+        autonomerge("stop")
 
 
 def test_desk_history_prints_the_counts_the_days_the_papers_and_the_latest(fx: Fixture) -> None:

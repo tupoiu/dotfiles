@@ -161,6 +161,29 @@ choices with "another session is in the pane".
 All HTML is cleaned before it's shown: scripts, styles, classes and the
 sources of remote images are removed. Pictures must be attached, not linked.
 
+## Say which pull requests you're autonomerging (for agents)
+
+When Peter has asked you to get pull requests merged without him (the
+autonomerge skill), tell desk which ones, so that their rows in the reviews
+module say "autonomerging since 5h":
+
+```bash
+/path/to/dotfiles/desk/bin/desk autonomerge start OxIonics/ionics#10250 OxIonics/it-automation#529
+/path/to/dotfiles/desk/bin/desk autonomerge stop OxIonics/ionics#10250
+/path/to/dotfiles/desk/bin/desk autonomerge list
+```
+
+- Each pull request is written `owner/repo#123`. `start` and `stop` take up
+  to 50, and each prints the whole list afterwards.
+- `start` records the time the first time it's said of a pull request, and
+  saying it again changes nothing, so you can say it on every check.
+- `stop` when you've stopped: it merged or was closed, or it needs Peter and
+  you've put that on his desk. desk doesn't stop by itself when a pull request
+  merges; the row goes with the pull request, and the entry stays in the list
+  until you stop it.
+- After 3 days the row says "chase: autonomerging since 3d" in red and moves
+  to "Your move": it's taking too long, and Peter should ask you about it.
+
 ## How the desk behaves
 
 - **Papers stay still**: the page shows the desk as it was when you last
@@ -240,8 +263,11 @@ sources of remote images are removed. Pictures must be attached, not linked.
     merge" and "CI failing". A count of 0 is grey.
   - The rows are in three groups, and a group with no rows isn't drawn:
     - "Your move": the review requests, longest waiting first; then your pull
-      requests that are ready to merge; then the ones that need your reply,
-      drafts too.
+      requests that an agent has been autonomerging for 3 days; then the
+      ones that are ready to merge; then the ones that need your reply,
+      drafts too. One that an agent is autonomerging isn't your move before
+      those 3 days, whatever it waits for: it's in "Waiting on others" or
+      "Drafts", and isn't in the counts of what's yours.
     - "Waiting on others": your other open pull requests.
     - "Drafts": your other drafts.
     - Your own are ordered by when they last changed, newest first.
@@ -262,7 +288,10 @@ sources of remote images are removed. Pictures must be attached, not linked.
       have no mark.
     - What it waits for: "review" (blue when it's yours to do, amber once
       it's IMPORTANT, red once it's URGENT, and grey when it's someone
-      else's), "merge" or "↩ reply". A quiet draft has none.
+      else's), "merge" or "↩ reply". A quiet draft has none. On one that
+      an agent says it's getting merged without you, it's "autonomerging
+      since 5h" in grey, counted from when the agent first said so, and
+      after 3 days "chase: autonomerging since 3d" in red.
     - The last activity, by anyone: "amy approved · 2h", "you committed · 5m".
       On a review request, its author is "author" there.
     - The reviewers, in a column of their own with one reviewer to a line.
@@ -589,6 +618,7 @@ The API:
 - `POST /api/papers/mute`, `/unmute`, `/minimise`, `/put-away`, `/take-out`: what Peter does to a paper. Each takes `{"paper_id": ...}`; mute adds `"duration"`, one of `"1h"`, `"2h"`, `"6h"`, `"12h"`, `"1d"`, `"2d"`, `"3d"`, `"5d"`, `"7d"`, `"14d"`, and minimise adds `"minimised": true|false`. Asking for what a paper already is (muting a muted paper, taking out one that's on the desk) changes nothing and isn't an error, because the page can be a few seconds behind. An id that no paper has is a 404. What the paper doesn't allow is a 409: minimising an urgent paper, putting away a review request, muting a paper that has no mute controls, and acting on a paper that's off the desk in a way that isn't its way back (minimising one that's muted or put away, putting away one that's muted, muting one that's put away). A duration that isn't in the list is a 422.
 - `POST /api/papers/choose`: Peter presses a choice on a status update. The body is `{"paper_id": ..., "revision": 3, "label": "Merge now"}`: the revision he saw the choice on, and the choice's label. On an update with checkboxes it also has `"ticked"`, the labels of the ones that are ticked; without it they're as the agent set them, and a label the update doesn't have is a 409. desk delivers the choice to the pane the revision was posted from and answers with the whole desk, like the paper actions. A choice that isn't delivered is not an HTTP error: the paper's `desk_choice.problem` says what went wrong. That covers a `revision` that's no longer the latest, for which nothing is typed. Once a choice has been typed into the pane on the latest revision, whether or not it was then delivered, another request for that revision changes nothing. That holds only while the revision is the latest: after the agent posts again, a request for the earlier one is answered as any request for a revision that's no longer the latest. A label the revision doesn't offer, a paper that isn't a status update, one with no pane or no agent session and one that's muted or put away are a 409; a revision the paper doesn't have yet and an id that no paper has are a 404. It isn't an action, so it's not in the action log.
 - `POST /api/reviews/refresh`: Peter presses the reviews module's refresh button. It takes no body. desk fetches the pull requests with diffweb's `mode=force`, so GitHub is asked now and not only when diffweb's answer is two minutes old, and answers with the whole desk. When the fetch fails it still answers 200: the rows stay as they were and the desk says why, as after a failed background fetch. It isn't an action, so it's not in the action log.
+- `GET /api/autonomerging`, `POST /api/autonomerging/start`, `POST /api/autonomerging/stop`: the pull requests an agent is autonomerging, which is what `desk autonomerge` calls. `start` and `stop` take `{"prs": ["owner/repo#123", ...]}`, 1 to 50 of them; one written another way is a 422. `start` keeps the time of the first time it's said of a pull request. All three answer with `{"prs": [...]}`, every one that's being autonomerged, the longest first: each has `pr`, `started_at`, `since_label` ("since 5h") and `is_to_chase`. In `GET /api/desk`, such a row's `next_step_label` is "autonomerging" (tone `auto`) or "chase: autonomerging" (tone `chase`), and its `volatile.next_step_since` is "since 5h".
 - `POST /api/undo`, `POST /api/redo`: reverse Peter's most recent action that isn't undone, or do again the one he undid most recently. Neither takes a body, and both answer with the whole desk, like the paper actions. With nothing to undo or redo they change nothing and answer the same way, because the page can be behind and a key can be pressed twice. The actions are the paper actions above that changed something; each is kept in the action log with its paper's id and title, the time, and the before and after of each of the paper's settings it changed. The log keeps the 200 most recent. A post that ends a status update's mute and opens it (the agent asks for something else, or changes state) takes that paper's actions out of the log.
 - `POST /api/notes`: write a new note. The body is `{"text": ...}`, the note's markdown. desk makes the note's id, and its paper id is `note:<note_id>`.
 - `PUT /api/notes/{note_id}`: save a note again, as its next revision. The body is the same. Saving the text it already has adds no revision. A note that's put away can't be saved until it's taken out (409), and an id that no note has is a 404.

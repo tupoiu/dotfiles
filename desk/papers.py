@@ -386,6 +386,8 @@ class PrRowVolatile:
     """The parts of a row that change as time passes."""
 
     activity_age: str  # how long ago the last activity was: "3d". "": nothing has happened on it
+    # After the next step, how long an agent has been autonomerging it: "since 5h". "": it isn't.
+    next_step_since: str
     # How long it has waited: "ignored 53d" or "ready 2h" on a review request ("draft" on one
     # that isn't ready and isn't flagged), and how long a draft of mine has been quiet: "6d".
     # "": one of my open pull requests.
@@ -406,10 +408,13 @@ class PrRowView:
     diffweb_url: str | None  # diffweb's page for it. None: desk has no diffweb to link to
     ci: CiView | None  # None: no CI, or diffweb didn't check it
     activity_label: str  # the last activity, by anyone: "claude commented". "": nothing has happened on it
-    next_step_label: str  # what it waits for: "review", "merge" or "↩ reply". "" on a quiet draft
+    # What it waits for: "review", "merge" or "↩ reply". "" on a quiet draft. On one an agent is
+    # autonomerging, "autonomerging", or "chase: autonomerging" once that has gone on for 3 days.
+    next_step_label: str
     # "ask": my review. "warn" and "late": the same, ignored long enough to be important and urgent.
     # "go": I can merge it. "reply": my reply. "": someone else's review, so nothing for me.
-    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply"]
+    # "auto": an agent is autonomerging it. "chase": it has been for 3 days, so it's mine to chase.
+    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply", "auto", "chase"]
     decision_label: str  # "approved", "changes requested" or "✓ ready to merge". "": none of them
     decision_tone: Literal["", "approved", "changes"]
     reviewer_groups: tuple[ReviewerGroupView, ...]
@@ -1271,8 +1276,45 @@ _CI_VIEWS = {
 }
 
 
+# How long an agent can be autonomerging a pull request before it's Peter's to chase.
+AUTONOMERGE_CHASE_AFTER_SECONDS = 3 * 86400.0
+
+
+@dataclass(frozen=True)
+class AutonomergingView:
+    """A pull request that an agent is autonomerging, as `desk autonomerge list` prints it."""
+
+    pr: str  # as GitHub writes it: "owner/repo#123"
+    started_at: float
+    since_label: str  # "since 5h"
+    is_to_chase: bool  # it has gone on for 3 days
+
+
+def autonomerging_list(since_by_paper_id: Mapping[str, float], now: float) -> list[AutonomergingView]:
+    """Every pull request that's being autonomerged, the longest first."""
+    return [
+        AutonomergingView(
+            pr=paper_id.removeprefix("pr:"),
+            started_at=started_at,
+            since_label=f"since {_duration_short(now - started_at)}",
+            is_to_chase=_is_to_chase(started_at, now),
+        )
+        for paper_id, started_at in sorted(since_by_paper_id.items(), key=lambda item: item[1])
+    ]
+
+
+def _is_to_chase(autonomerging_since: float | None, now: float) -> bool:
+    return autonomerging_since is not None and now - autonomerging_since >= AUTONOMERGE_CHASE_AFTER_SECONDS
+
+
 def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: float | None) -> ReviewsView:
     diffweb_url = rules.diffweb_url.rstrip("/") if rules.diffweb_url else None
+    autonomerging_since = snapshot.autonomerging_since_by_paper_id
+
+    def is_agents_move(pr: PullRequest) -> bool:
+        """An agent is autonomerging it, and not for so long that Peter should chase it."""
+        since = autonomerging_since.get(pr.paper_id)
+        return since is not None and not _is_to_chase(since, now)
 
     def rows_of(prs: Sequence[PullRequest]) -> tuple[PrRowView, ...]:
         return tuple(
@@ -1282,6 +1324,7 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
                 diffweb_url,
                 now,
                 changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
+                autonomerging_since=autonomerging_since.get(pr.paper_id),
             )
             for pr in prs
         )
@@ -1292,12 +1335,16 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
     mine = [pr for pr in snapshot.prs if pr.mine]
     # The longest ignored first: the urgent ones, then the important ones, then the rest.
     to_review = sorted((pr for pr in snapshot.prs if not pr.mine), key=lambda pr: pr.waiting_since)
-    to_merge = quietest_last([pr for pr in mine if pr.ready_to_merge])
+    # One that an agent is autonomerging is the agent's to merge or answer, until it's to chase.
+    to_chase = quietest_last([pr for pr in mine if _is_to_chase(autonomerging_since.get(pr.paper_id), now)])
+    waiting_on_me = [pr for pr in mine if pr not in to_chase and not is_agents_move(pr)]
+    to_merge = quietest_last([pr for pr in waiting_on_me if pr.ready_to_merge])
     # A draft that needs my reply is mine to move too.
-    to_reply = quietest_last([pr for pr in mine if pr.needs_reply and not pr.ready_to_merge])
-    not_my_move = [pr for pr in mine if not pr.ready_to_merge and not pr.needs_reply]
+    to_reply = quietest_last([pr for pr in waiting_on_me if pr.needs_reply and not pr.ready_to_merge])
+    my_move = [*to_chase, *to_merge, *to_reply]
+    not_my_move = [pr for pr in mine if pr not in my_move]
     groups = (
-        PrGroupView("your_move", "Your move", rows_of([*to_review, *to_merge, *to_reply])),
+        PrGroupView("your_move", "Your move", rows_of([*to_review, *my_move])),
         PrGroupView("waiting_on_others", "Waiting on others", rows_of(quietest_last([pr for pr in not_my_move if not pr.draft]))),
         PrGroupView(
             "drafts",
@@ -1320,12 +1367,22 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
 
 
 def _pr_row(
-    pr: PullRequest, rules: Rules, diffweb_url: str | None, now: float, changed_since_look: bool
+    pr: PullRequest,
+    rules: Rules,
+    diffweb_url: str | None,
+    now: float,
+    changed_since_look: bool,
+    autonomerging_since: float | None = None,
 ) -> PrRowView:
+    """`autonomerging_since`: when an agent said it started autonomerging it. None: none is."""
     next_step_label: str
-    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply"]
+    next_step_tone: Literal["", "ask", "warn", "late", "go", "reply", "auto", "chase"]
     wait_label = ""
-    if not pr.mine:
+    if autonomerging_since is not None and _is_to_chase(autonomerging_since, now):
+        next_step_label, next_step_tone = "chase: autonomerging", "chase"
+    elif autonomerging_since is not None:
+        next_step_label, next_step_tone = "autonomerging", "auto"
+    elif not pr.mine:
         flag = _review_request_flag(pr, rules, now)
         next_step_label = "review"
         next_step_tone = {"urgent": "late", "important": "warn"}.get(flag.level, "ask") if flag else "ask"
@@ -1372,6 +1429,7 @@ def _pr_row(
         changed_since_look=changed_since_look,
         volatile=PrRowVolatile(
             activity_age=_duration_short(now - pr.last_activity.happened_at) if pr.last_activity else "",
+            next_step_since=f"since {_duration_short(now - autonomerging_since)}" if autonomerging_since is not None else "",
             wait_label=wait_label,
         ),
     )

@@ -938,6 +938,23 @@ def test_the_refresh_button_asks_github_now_and_draws_the_rows_it_answers(
     expect(refresh).not_to_have_class(re.compile("is-spinning"))
 
 
+def test_a_row_says_how_long_an_agent_has_been_autonomerging_it(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [my_pr(430, "Keep the upload's progress across a retry")]
+    desk.refresh_prs()
+    desk.start_autonomerging(["pr:acme/widgets#430"])
+    page.goto(url)
+    next_step = review_row(page, 430).locator(".review-next-step")
+    expect(next_step).to_have_text(re.compile(r"^autonomerging since \d+s$"))
+    expect(next_step).to_have_class(re.compile(r"\bauto\b"))
+    # How long keeps up without the update button.
+    at_first = next_step.inner_text()
+    poll(page)
+    expect(next_step).not_to_have_text(at_first)
+    expect_up_to_date(page)
+
+
 def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:

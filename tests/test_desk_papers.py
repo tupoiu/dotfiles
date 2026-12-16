@@ -1558,3 +1558,59 @@ def test_an_earlier_revision_says_what_was_ticked_when_its_choice_was_delivered(
         CheckboxView(CHECKBOXES[0].label, is_checked=True),
         CheckboxView(CHECKBOXES[1].label, is_checked=False),
     )
+
+
+# --- pull requests an agent is autonomerging -----------------------------------------
+
+
+def autonomerging_view(prs: list[PullRequest], since_by_number: dict[int, float], now: float = NOW) -> DeskView:
+    """The desk with `prs`, where an agent has been autonomerging each of `since_by_number` for that long."""
+    since = {f"pr:acme/widgets#{number}": now - ago for number, ago in since_by_number.items()}
+    snapshot = PrSnapshot(prs=tuple(prs), fetched_at=NOW, autonomerging_since_by_paper_id=since)
+    return build_view([], [], snapshot, {}, RULES, now, looked_at=None, action_log=ActionLog())
+
+
+def next_steps(desk: DeskView) -> dict[str, tuple[str, str, str]]:
+    return {
+        row.number_label: (row.next_step_label, row.volatile.next_step_since, row.next_step_tone)
+        for group in desk.reviews.groups
+        for row in group.rows
+    }
+
+
+def test_a_pull_request_an_agent_is_autonomerging_says_since_when_and_is_not_my_move() -> None:
+    prs = [my_pr(1, ready_to_merge=True), my_pr(2, needs_reply=True), my_pr(3), my_pr(4, ready_to_merge=True)]
+    desk = autonomerging_view(prs, {1: 5 * HOUR, 2: 20 * 60, 3: 2 * DAY})
+    assert next_steps(desk) == {
+        "#1": ("autonomerging", "since 5h", "auto"),
+        "#2": ("autonomerging", "since 20m", "auto"),
+        "#3": ("autonomerging", "since 2d", "auto"),
+        "#4": ("merge", "", "go"),  # nobody is autonomerging it
+    }
+    # The agent merges and answers them, so they're not Peter's move, and not counted as his.
+    assert row_numbers_by_group_id(desk)["your_move"] == ["#4"]
+    assert set(row_numbers_by_group_id(desk)["waiting_on_others"]) == {"#1", "#2", "#3"}
+    assert [(counter.label, counter.count) for counter in desk.reviews.counters][1:3] == [
+        ("need your reply", 0),
+        ("ready to merge", 1),
+    ]
+
+
+def test_after_three_days_of_autonomerging_a_pull_request_is_mine_to_chase() -> None:
+    desk = autonomerging_view([my_pr(1), my_pr(2)], {1: 3 * DAY, 2: 3 * DAY - 60})
+    assert next_steps(desk) == {
+        "#1": ("chase: autonomerging", "since 3d", "chase"),
+        "#2": ("autonomerging", "since 2d", "auto"),
+    }
+    assert row_numbers_by_group_id(desk) == {"your_move": ["#1"], "waiting_on_others": ["#2"]}
+
+
+def test_how_long_it_has_been_autonomerging_is_time_text_and_chase_is_a_change() -> None:
+    def row_after(ago: float) -> PrRowView:
+        (group,) = autonomerging_view([my_pr(1)], {1: ago}).reviews.groups
+        return group.rows[0]
+
+    assert row_after(HOUR).fingerprint == row_after(2 * DAY).fingerprint
+    assert row_after(HOUR).fingerprint != row_after(3 * DAY).fingerprint
+    (plain,) = view(prs=[my_pr(1)]).reviews.groups
+    assert plain.rows[0].fingerprint != row_after(HOUR).fingerprint

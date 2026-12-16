@@ -348,6 +348,25 @@ class Desk:
     def note_pr_failure(self, error: str) -> None:
         self._store.save_pr_snapshot(replace(self._store.pr_snapshot(), error=error))
 
+    # --- autonomerging ----------------------------------------------------------
+    #
+    # An agent that's getting pull requests merged without Peter says which ones, so that the
+    # reviews module can say so on their rows, and say to chase one that's taking days.
+
+    def start_autonomerging(self, paper_ids: Sequence[str]) -> None:
+        """An agent says it's autonomerging these pull requests. Saying it again of one changes
+        nothing: it keeps the time it was first said, so an agent can say it on every check."""
+        self._store.start_autonomerging(paper_ids, self._clock())
+
+    def stop_autonomerging(self, paper_ids: Sequence[str]) -> None:
+        """An agent says it's no longer autonomerging these: they merged, or they need Peter. One
+        that wasn't being autonomerged is left as it was."""
+        self._store.stop_autonomerging(paper_ids)
+
+    def autonomerging(self) -> list[papers.AutonomergingView]:
+        """Every pull request that's being autonomerged, the longest first."""
+        return papers.autonomerging_list(self._store.autonomerging_since_by_paper_id(), self._clock())
+
     # --- what Peter does to a paper -------------------------------------------
     #
     # The page can be a few seconds behind, and a double click asks twice. So
