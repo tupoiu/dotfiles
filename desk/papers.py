@@ -219,7 +219,7 @@ class ChoiceView:
 
     label: str  # what the button says, and what names the choice to the API
     # What pressing it types into the agent's pane, for Peter to check. On an update with
-    # checkboxes it's the choice's own line, the last of the message (see `choice_message`).
+    # checkboxes it's the choice's own line, the last of the message (see `message_to_agent`).
     delivery_line: str
     # The end of `delivery_line` that the agent wrote: what it asked to have sent after its label. "": nothing.
     send_text: str
@@ -706,7 +706,7 @@ def status_at_revision(
             can_minimise=latest.can_minimise,
             mute_groups=(),
             can_put_away=False,
-            desk_choice=DeskChoiceView(caption="", choices=(), checkboxes=_ticked_checkboxes(update), can_choose=False, problem="")
+            desk_choice=DeskChoiceView(caption="", choices=(), checkboxes=_checkboxes_as_pressed(update), can_choose=False, problem="")
             if chosen
             else None,
             priority_label=_LOW_PRIORITY_LABEL if update.content.priority == "low" else "",
@@ -835,8 +835,8 @@ def part_html(update: StatusUpdate, block_index: int | None) -> str | None:
 
 def explain_request_line(key: StatusKey, revision: int, quote: str) -> str:
     """The line that's typed into the agent's pane when Peter asks it to explain `quote`, text he
-    marked on revision `revision` of the status update `key`. One line of printable text, like a
-    choice's (see `delivery_line`)."""
+    marked on revision `revision` of the status update `key`. One line of printable text, like
+    `delivery_line`."""
     quoted = _printable_line(quote)
     if len(quoted) > MAX_PANE_LINE_QUOTE_CHARACTERS:
         quoted = quoted[: MAX_PANE_LINE_QUOTE_CHARACTERS - 3].rstrip() + "..."
@@ -937,7 +937,7 @@ def delivery_line(key: StatusKey, choice: Choice) -> str:
     return f"{line} {send_text}" if send_text else line
 
 
-def choice_message(
+def message_to_agent(
     key: StatusKey, choice: Choice, checkboxes: Sequence[Checkbox], ticked_labels: Collection[str]
 ) -> str:
     """What's typed into the agent's pane when Peter presses `choice` on the status update `key`.
@@ -961,12 +961,12 @@ def choice_message(
                 for checkbox in checkboxes
             ),
             "",
-            _choice_line(choice),
+            _chosen_line(choice),
         ]
     )
 
 
-def _choice_line(choice: Choice) -> str:
+def _chosen_line(choice: Choice) -> str:
     """The last line of a message with checkboxes: which choice Peter pressed, and what it sends."""
     line = f'Peter chose "{_printable_line(choice.label)}".'
     send_text = _typed_send_text(choice)
@@ -1008,7 +1008,7 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
         choices=tuple(
             ChoiceView(
                 label=choice.label,
-                delivery_line=_choice_line(choice) if checkboxes else delivery_line(update.key, choice),
+                delivery_line=_chosen_line(choice) if checkboxes else delivery_line(update.key, choice),
                 send_text=_typed_send_text(choice),
                 is_chosen=choice.label == delivered_choice_label,
             )
@@ -1018,7 +1018,7 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
             CheckboxView(
                 label=checkbox.label,
                 # A press that's superseded was of an earlier revision's checkboxes, not these.
-                is_checked=checkbox.checked
+                is_checked=checkbox.starts_checked
                 if attempt is None or isinstance(attempt.outcome, Superseded)
                 else checkbox.label in attempt.ticked_labels,
             )
@@ -1033,7 +1033,7 @@ def _desk_choice(update: StatusUpdate) -> DeskChoiceView | None:
     )
 
 
-def _ticked_checkboxes(update: StatusUpdate) -> tuple[CheckboxView, ...]:
+def _checkboxes_as_pressed(update: StatusUpdate) -> tuple[CheckboxView, ...]:
     """The checkboxes of a revision on which a choice was delivered, as they were when Peter pressed it."""
     ticked_labels = update.choice_attempt.ticked_labels if update.choice_attempt else ()
     return tuple(CheckboxView(checkbox.label, checkbox.label in ticked_labels) for checkbox in update.content.checkboxes)

@@ -3,7 +3,7 @@
 The format (see examples/status-update.md):
 
 - YAML frontmatter: `agent`, `task`, `state`, `needs` (with `needs_input`),
-  and optionally `priority`, `waiting_on`, `links`, `choices`, `html` and `attach`.
+  and optionally `priority`, `waiting_on`, `links`, `choices`, `checkboxes`, `html` and `attach`.
 - The `#` heading is the headline.
 - The text between the heading and the first `##` is the lead, shown whenever
   the paper is open. A checklist in it is the TODO list.
@@ -160,7 +160,7 @@ def _split(markdown: str) -> tuple[_Frontmatter, str]:
     match = _FRONTMATTER_PATTERN.match(markdown.removeprefix("\ufeff").replace("\r\n", "\n"))
     if not match:
         raise StatusDocError("the file must start with YAML frontmatter between two `---` lines")
-    _refuse_dropped_text(match.group(1) or "")
+    _refuse_unquoted_hash(match.group(1) or "")
     try:
         raw = yaml.safe_load(match.group(1) or "")
     except yaml.YAMLError as exc:
@@ -269,7 +269,7 @@ def _checkbox(raw: object, position: int) -> Checkbox:
         checked = raw.get("checked", False)
         if not isinstance(checked, bool):
             raise StatusDocError(f"{field_name}'s `checked` must be true or false, not {checked!r}")
-        return Checkbox(label=_choice_text(raw["label"], f"{field_name}'s label", MAX_CHECKBOX_LABEL_CHARS), checked=checked)
+        return Checkbox(label=_choice_text(raw["label"], f"{field_name}'s label", MAX_CHECKBOX_LABEL_CHARS), starts_checked=checked)
     return Checkbox(label=_choice_text(raw, field_name, MAX_CHECKBOX_LABEL_CHARS))
 
 
@@ -295,38 +295,33 @@ def _check_supplied(field: str, declared: Mapping[str, str], supplied: Mapping[s
         raise StatusDocError(f"{field}: the post didn't include the file for {', '.join(missing)}")
 
 
-def _refuse_dropped_text(frontmatter: str) -> None:
-    """Refuse a frontmatter line whose value has a ` #455` outside quotes: YAML reads the rest of the
-    line as a comment and drops it without a word, so "Deploy the service (PR #455)" would arrive
-    as "Deploy the service (PR". A comment that's meant has a space after its `#`, and is fine."""
-    block_indent: int | None = None  # the indent of the key whose value is a `|` or `>` block we're inside
-    for number, line in enumerate(frontmatter.split("\n"), start=1):
-        text = line.strip()
-        indent = len(line) - len(line.lstrip())
-        if block_indent is not None:
-            if not text or indent > block_indent:
-                continue  # the block's own text, where `#` is only a character
-            block_indent = None
-        if not text or text.startswith("#"):
+def _refuse_unquoted_hash(frontmatter: str) -> None:
+    """Refuse a frontmatter value that's followed on its line by ` #455`: YAML reads that as a
+    comment and drops it without a word, so "Deploy the service (PR #455)" would arrive as "Deploy
+    the service (PR". A comment that's meant has a space after its `#`, or a line to itself, and is fine.
+
+    YAML's own scanner says where each value is, so a `#` inside quotes or a `|` block isn't one of these.
+    """
+    try:
+        values = [
+            (token.start_mark.index, token.end_mark.index)
+            for token in yaml.scan(frontmatter, Loader=yaml.SafeLoader)
+            if isinstance(token, yaml.ScalarToken)
+        ]
+    except yaml.YAMLError:
+        return  # `safe_load` says what's wrong with it
+    for found in re.finditer(r"(?<=[ \t])#\S", frontmatter):
+        at = found.start()
+        line_start = frontmatter.rfind("\n", 0, at) + 1
+        if any(start <= at < end for start, end in values) or not frontmatter[line_start:at].strip():
             continue
-        quote = ""
-        for position, char in enumerate(line):
-            if quote:
-                if char == "\\" and quote == '"':
-                    quote = '"\\'  # the next character is escaped
-                elif quote == '"\\':
-                    quote = '"'
-                elif char == quote:
-                    quote = ""
-            elif char in "\"'":
-                quote = char
-            elif char == "#" and line[position - 1 : position] in (" ", "\t") and line[position + 1 : position + 2].strip():
-                raise StatusDocError(
-                    f"frontmatter line {number}: YAML reads ` #` as the start of a comment and would drop "
-                    f"{line[position:].strip()!r}; put the value in double quotes"
-                )
-        if re.search(r":\s*[|>][+-]?\d*\s*$", line):
-            block_indent = indent
+        line_end = frontmatter.find("\n", at)
+        dropped = frontmatter[at : line_end if line_end != -1 else len(frontmatter)].strip()
+        number = frontmatter.count("\n", 0, at) + 1
+        raise StatusDocError(
+            f"frontmatter line {number}: YAML reads ` #` as the start of a comment and would drop {dropped!r}; "
+            "put the value in double quotes"
+        )
 
 
 def _split_body(body: str) -> tuple[str, str, list[tuple[str, bool]], list[tuple[str, str]]]:

@@ -426,7 +426,7 @@ def test_a_status_update_stored_before_priorities_reads_as_normal(tmp_path: Path
         PaneClosed(),
         AnotherSession(),
         DeliveryFailed(reason="herdr didn't answer within 2 seconds"),
-        NotEntered(reason="the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
+        NotEntered(reason="the text was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
         NotConfirmed(),
         Superseded(),
     ],

@@ -87,7 +87,7 @@ class PrSource(Protocol):
 
 
 class Delivery(Protocol):
-    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
+    def deliver(self, pane_id: str, agent_session_id: str, text: str) -> DeliveryOutcome:
         """Deliver text (one line, or several with a line feed between them) to the agent session `agent_session_id` in a herdr pane, if that
         session is still the one in the pane and its agent is waiting for input.
 
@@ -110,7 +110,7 @@ class Desk:
         # what the look didn't show is marked at the next one. Each thing Peter does to a paper
         # reads its prefs and the action log and then writes both, so those take turns too.
         self._writing = threading.Lock()
-        # One line typed into a pane at a time (a choice, or a mark sent to be explained), so two
+        # One delivery to a pane at a time (a choice, or a mark sent to be explained), so two
         # presses can't both type for one revision or one mark. It's a lock of its own because a
         # delivery waits on herdr, and an agent's post mustn't wait on that.
         self._choosing = threading.Lock()
@@ -439,9 +439,10 @@ class Desk:
             if update.choice_attempt and isinstance(update.choice_attempt.outcome, LineTyped):
                 return
             outcome: ChoiceOutcome
-            ticked: tuple[str, ...] = ()
+            sent_ticked_labels: tuple[str, ...] = ()
             if revision < update.revision:
-                # The page showed him an earlier revision's choices: the agent has posted since.
+                # The page showed him an earlier revision's choices, and its checkboxes: the agent
+                # has posted since. What he ticked isn't kept, because it wasn't on these.
                 outcome = Superseded()
             else:
                 choice = next((choice for choice in update.content.choices if choice.label == label), None)
@@ -453,18 +454,20 @@ class Desk:
                     raise NotAllowed(f"{paper_id} was posted without its agent's session, so a choice can't be delivered")
                 checkboxes = update.content.checkboxes
                 if ticked_labels is None:
-                    ticked_labels = [checkbox.label for checkbox in checkboxes if checkbox.checked]
+                    ticked_labels = [checkbox.label for checkbox in checkboxes if checkbox.starts_checked]
                 offered_labels = {checkbox.label for checkbox in checkboxes}
-                if unknown := [ticked for ticked in ticked_labels if ticked not in offered_labels]:
+                if unknown := [label for label in ticked_labels if label not in offered_labels]:
                     raise NotAllowed(f"{paper_id} has no checkbox {unknown[0]!r}")
                 # In the agent's order, each once.
-                ticked = tuple(checkbox.label for checkbox in checkboxes if checkbox.label in ticked_labels)
+                sent_ticked_labels = tuple(checkbox.label for checkbox in checkboxes if checkbox.label in ticked_labels)
                 outcome = self._delivery.deliver(
                     update.pane_id,
                     update.agent_session_id,
-                    papers.choice_message(update.key, choice, checkboxes, ticked),
+                    papers.message_to_agent(update.key, choice, checkboxes, sent_ticked_labels),
                 )
-            attempt = ChoiceAttempt(label=label, attempted_at=self._clock(), outcome=outcome, ticked_labels=ticked)
+            attempt = ChoiceAttempt(
+                label=label, attempted_at=self._clock(), outcome=outcome, ticked_labels=sent_ticked_labels
+            )
             self._store.save_choice_attempt(update.key, update.revision, attempt)
             # Every press that got this far is in the history, though only the latest is kept with the revision.
             self._store.add_history_event(
@@ -477,7 +480,12 @@ class Desk:
                         "label": label,
                         "revision": update.revision,
                         "delivered": isinstance(outcome, Delivered),
-                        **({"ticked": list(ticked)} if update.content.checkboxes else {}),
+                        # Not on a superseded press: nothing was sent, so it would read as nothing ticked.
+                        **(
+                            {"ticked": list(sent_ticked_labels)}
+                            if update.content.checkboxes and not isinstance(outcome, Superseded)
+                            else {}
+                        ),
                     },
                 )
             )

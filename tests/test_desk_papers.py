@@ -65,7 +65,7 @@ from desk.papers import (
     UrgencyRule,
     build_reviews,
     build_view,
-    choice_message,
+    message_to_agent,
     delivery_line,
     find_paper,
     find_place,
@@ -1297,8 +1297,8 @@ def test_a_choice_that_was_not_delivered_says_why_and_can_be_pressed_again(outco
             "Typed into able-crane's pane, but desk couldn't confirm able-crane started on it. Look at its pane.",
         ),
         (
-            NotEntered("the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
-            "Not entered: the line was typed into the pane, but Enter wasn't pressed (herdr said: no). "
+            NotEntered("the text was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
+            "Not entered: the text was typed into the pane, but Enter wasn't pressed (herdr said: no). "
             "Look at able-crane's pane.",
         ),
     ],
@@ -1347,7 +1347,7 @@ def test_the_line_that_is_typed_says_where_it_is_from_and_ends_with_the_text_to_
 @pytest.mark.parametrize(
     "unsafe",
     [
-        "Merge\nrm -rf ~",  # a newline would enter the line early
+        "Merge\nrm -rf ~",  # a line end would start another line of the message
         "Merge\r\nnow",
         "Merge\x1b[2Jnow",  # an escape sequence
         "Merge\x03now\x04",  # Ctrl+C, Ctrl+D
@@ -1492,7 +1492,7 @@ def test_a_mark_says_when_it_was_made_in_the_desks_time_zone() -> None:
 
 CHECKBOXES = (
     Checkbox("Codeowners change (PR #10301, ionics)"),
-    Checkbox("Deploy kasli reset service (PR #455, it-automation)", checked=True),
+    Checkbox("Deploy kasli reset service (PR #455, it-automation)", starts_checked=True),
 )
 TRY = Choice("Try and merge these", send_text="Merge the ticked ones if their comments ask for nothing.")
 
@@ -1505,23 +1505,23 @@ def with_checkboxes(attempt: ChoiceAttempt | None = None) -> StatusUpdate:
 def test_a_choice_with_checkboxes_is_typed_as_several_lines_that_say_what_was_ticked() -> None:
     key = StatusKey("able-crane", "merge-prs")
     ticked = ["Deploy kasli reset service (PR #455, it-automation)"]
-    assert choice_message(key, TRY, CHECKBOXES, ticked) == (
+    assert message_to_agent(key, TRY, CHECKBOXES, ticked) == (
         "[desk] Peter responded to your status update merge-prs.\n"
         "[ ] Codeowners change (PR #10301, ionics)\n"
         "[x] Deploy kasli reset service (PR #455, it-automation)\n"
         "\n"
         'Peter chose "Try and merge these". Merge the ticked ones if their comments ask for nothing.'
     )
-    assert choice_message(key, Choice("None of these"), CHECKBOXES, []).splitlines()[1:] == [
+    assert message_to_agent(key, Choice("None of these"), CHECKBOXES, []).splitlines()[1:] == [
         "[ ] Codeowners change (PR #10301, ionics)",
         "[ ] Deploy kasli reset service (PR #455, it-automation)",
         "",
         'Peter chose "None of these".',
     ]
     # Without checkboxes it's the one line it always was.
-    assert choice_message(key, TRY, (), []) == delivery_line(key, TRY)
+    assert message_to_agent(key, TRY, (), []) == delivery_line(key, TRY)
     # Whatever a label holds, it stays on its own line, and no line is a key press.
-    unsafe = choice_message(key, TRY, (Checkbox("One\x1b[2J\n[x] two\r"),), [])
+    unsafe = message_to_agent(key, TRY, (Checkbox("One\x1b[2J\n[x] two\r"),), [])
     assert unsafe.splitlines()[1] == "[ ] One [2J [x] two"
     assert all(line.isprintable() for line in unsafe.split("\n"))
 

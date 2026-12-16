@@ -1696,6 +1696,15 @@ def test_checkboxes_are_ticked_and_sent_with_a_choice(page: sync_api.Page, desk:
     expect(codeowners).to_be_checked()
     expect(kasli).not_to_be_checked()
 
+    # When the agent sets the checkboxes another way, they start afresh: his ticks were on the others.
+    other_defaults = CHECKBOXES_AND_CHOICES.replace("  - Codeowners change (PR 10301)", "  - label: Codeowners change (PR 10301)\n    checked: true")
+    post_choices(desk, choices=other_defaults)
+    poll(page)
+    update_button(page).click()
+    expect(codeowners).to_be_checked()
+    expect(kasli).to_be_checked()
+    kasli.uncheck()
+
     desk_choice(page).get_by_role("button", name="Try and merge these").click()
     expect(choice_outcome(page)).to_have_text(re.compile(r'^You chose "Try and merge these" \u00b7 delivered \d+s ago$'))
     assert delivery.asked == [

@@ -250,7 +250,7 @@ def test_checkboxes_are_labels_or_a_label_that_starts_ticked() -> None:
     content = parse(doc("state: working\n" + CHECKBOXES), {}, {})
     assert content.checkboxes == (
         Checkbox("Codeowners change (PR #10301, ionics)"),
-        Checkbox("Deploy kasli reset service (PR #455, it-automation)", checked=True),
+        Checkbox("Deploy kasli reset service (PR #455, it-automation)", starts_checked=True),
     )
     assert parse(doc("state: working\nchoices: [Retry]"), {}, {}).checkboxes == ()
     assert parse(doc("state: working\ncheckboxes: []"), {}, {}).checkboxes == ()
@@ -281,6 +281,10 @@ def test_checkboxes_that_break_the_limits_are_refused_with_what_to_fix(front: st
         ("choices: [Go]\ncheckboxes:\n  - Deploy the service (PR #455, it-automation)", "'#455, it-automation)'"),
         ("choices:\n  - label: Merge\n    send: Merge PR #455 now", "'#455 now'"),
         ("links:\n  - PR #455: https://github.com/acme/widgets/pull/455", "'#455: https://github.com/acme/widgets/pull/455'"),
+        # An apostrophe in the value doesn't open a quoted string.
+        ("choices: [Go]\ncheckboxes:\n  - Peter's change (PR #455, it)", "'#455, it)'"),
+        # The key after a block that started on the `- ` line isn't part of the block.
+        ("choices:\n  - send: >-\n      Merge them\n    label: Merge PR #455", "'#455'"),
     ],
 )
 def test_text_that_yaml_would_drop_as_a_comment_is_refused(front: str, dropped: str) -> None:
@@ -294,7 +298,9 @@ def test_a_hash_that_yaml_keeps_is_not_refused() -> None:
         "# a line that's only a comment\n"
         'waiting_on: "reviewers of PR #455"\n'
         "links:\n  - PR: https://github.com/acme/widgets/pull/455#discussion\n"
+        "checkboxes:\n  - >-\n    A block's PR #455\n  - \"A value on\n    two lines, PR #456\"\n"
         "choices:\n  - label: 'Merge #455'\n    send: \"Say \\\"go\\\" on PR #455\"\n"
     )
     content = parse(doc(front), {}, {})
     assert content.choices == (Choice("Merge #455", send_text='Say "go" on PR #455'),)
+    assert content.checkboxes == (Checkbox("A block's PR #455"), Checkbox("A value on two lines, PR #456"))

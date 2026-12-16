@@ -51,13 +51,14 @@ type MuteGroup = { label: string; options: MuteOption[]; default_option_id: stri
 type EditableNote = { note_id: string; text: string };
 type ShownRevision = { number: number; label: string; is_latest: boolean; previous_number: number | null };
 type RevisionOption = { number: number; label: string; title: string; age_label: string; is_latest: boolean };
-// One choice of a desk choice. `delivery_line` is what pressing it types into the agent's pane, and
-// `send_text` the end of that line that the agent wrote ("": nothing; missing when the server is older).
+// One choice of a desk choice. `delivery_line` is what pressing it types into the agent's pane (on an
+// update with checkboxes, only the last line of that), and `send_text` the end of that line that
+// the agent wrote ("": nothing; missing when the server is older).
 type Choice = { label: string; delivery_line: string; send_text?: string; is_chosen: boolean };
-// A status update's desk choice: the choices its agent offers Peter, and whether one can be pressed.
-// `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 // A checkbox beside a desk choice. `is_checked` is how the agent set it, or how it was when Peter pressed a choice.
 type Checkbox = { label: string; is_checked: boolean };
+// A status update's desk choice: the choices its agent offers Peter, and whether one can be pressed.
+// `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 type DeskChoice = { caption: string; choices: Choice[]; checkboxes?: Checkbox[]; can_choose: boolean; problem: string };
 type Paper = {
   id: string;
@@ -629,8 +630,9 @@ function updateRevisionCorner(tablet: HTMLElement, paper: Paper): void {
   if (latest) latest.hidden = revision.is_latest;
 }
 
-/** The checkboxes Peter has ticked on a desk choice and not sent yet, by `ticksKey`. A reload starts them afresh. */
-const unsentTicks = new Map<string, Set<string>>();
+/** What Peter has ticked on a paper's desk choice and not sent yet, by paper id: the labels, and the
+ *  checkboxes they were ticked on. A reload starts them afresh. */
+const unsentTicks = new Map<string, { checkboxesAsGiven: string; labels: Set<string> }>();
 
 /**
  * A status update's desk choice: the choices its agent offers, as a row of buttons under a caption
@@ -643,16 +645,18 @@ function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoic
   const menu = el("div", "desk-choice");
   menu.tabIndex = -1; // so that the keyboard can be put back here after a choice
   const checkboxes = deskChoice.checkboxes ?? [];
-  // What Peter has ticked and not sent yet is kept here, so that it's still ticked when the
-  // tablet is rebuilt. It's named by the paper and its checkboxes: other checkboxes start afresh.
-  const ticksKey = [paper.id, ...checkboxes.map((checkbox) => checkbox.label)].join("\n");
-  const unsent = deskChoice.can_choose ? unsentTicks.get(ticksKey) : undefined;
+  // What Peter has ticked and not sent yet is kept for the paper, so that it's still ticked when the
+  // tablet is rebuilt. It's only for these checkboxes as the server gives them: with other labels,
+  // or set another way by the agent, they start afresh. So do ones that can't be sent any more.
+  const checkboxesAsGiven = JSON.stringify(checkboxes);
+  if (!deskChoice.can_choose || unsentTicks.get(paper.id)?.checkboxesAsGiven !== checkboxesAsGiven) unsentTicks.delete(paper.id);
+  const unsent = unsentTicks.get(paper.id)?.labels;
   const boxes = checkboxes.map((checkbox) => {
     const box = el("input");
     box.type = "checkbox";
     box.checked = unsent ? unsent.has(checkbox.label) : checkbox.is_checked;
     box.disabled = !deskChoice.can_choose;
-    box.addEventListener("change", () => unsentTicks.set(ticksKey, new Set(tickedLabels())));
+    box.addEventListener("change", () => unsentTicks.set(paper.id, { checkboxesAsGiven, labels: new Set(tickedLabels()) }));
     const line = el("label", "choice-checkbox");
     line.append(box, el("span", "", checkbox.label));
     return { label: checkbox.label, box, line };
@@ -661,6 +665,7 @@ function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoic
   const buttons = deskChoice.choices.map((choice) => {
     const node = button(choice.label, () => void choose(choice));
     // What pressing it types, for Peter to check: the agent may have asked for more than the label.
+    // With checkboxes it's the choice's own line of that.
     node.title = choice.delivery_line;
     node.disabled = !deskChoice.can_choose;
     if (choice.is_chosen) node.setAttribute("aria-pressed", "true");
@@ -684,8 +689,9 @@ function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoic
     for (const node of buttons) node.disabled = !deskChoice.can_choose;
     for (const { box } of boxes) box.disabled = !deskChoice.can_choose;
     if (!view) return;
-    // The server has what was ticked now, whether or not it was delivered.
-    unsentTicks.delete(ticksKey);
+    // The server answered, so the paper is drawn as it has it: with what was ticked, or, when the
+    // agent had posted again, with the new revision's checkboxes.
+    unsentTicks.delete(paper.id);
     drawWhatPeterDid(view, [paper.id]);
     // The tablet was rebuilt if the choice changed anything: put the keyboard back on the button
     // if it can be pressed again, and on the menu if it can't.

@@ -1601,8 +1601,16 @@ def test_a_choice_can_be_sent_with_nothing_ticked_and_without_saying_what_is_tic
     choose_ticked(fx, "None of these", [])
     assert fx.delivery.asked[0][1].splitlines()[1:] == [f"[ ] {CODEOWNERS}", f"[ ] {KASLI}", "", 'Peter chose "None of these".']
 
-    # A page from before checkboxes sends no ticks: they're as the agent set them.
+    # A press of the revision before, with its ticks: nothing is typed, and the history doesn't say what was ticked.
     fx.put(doc(WITH_CHECKBOXES, body="# Asking again\n"), **FROM_PANE)
+    choose_ticked(fx, "None of these", [CODEOWNERS])
+    assert len(fx.delivery.asked) == 1
+    with closing(sqlite3.connect(fx.db_path)) as db:
+        details = [json.loads(detail) for (detail,) in db.execute("SELECT detail FROM history WHERE kind = 'choose' ORDER BY id")]
+    assert [detail.get("ticked") for detail in details] == [[], None]
+    assert [box["is_checked"] for box in desk_choice(fx)["checkboxes"]] == [False, True]  # as the agent set them
+
+    # A page from before checkboxes sends no ticks: they're as the agent set them.
     fx.client.post("/api/papers/choose", json={"paper_id": STATUS_PAPER_ID, "revision": 2, "label": "None of these"})
     assert fx.delivery.asked[1][1].splitlines()[1:3] == [f"[ ] {CODEOWNERS}", f"[x] {KASLI}"]
 
@@ -1856,13 +1864,13 @@ def test_a_choice_that_is_not_typed_is_not_an_error_and_can_be_tried_again(
             "Typed into able-crane's pane, but desk couldn't confirm able-crane started on it. Look at its pane.",
         ),
         (
-            NotEntered("the line was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
-            "Not entered: the line was typed into the pane, but Enter wasn't pressed (herdr said: no). "
+            NotEntered("the text was typed into the pane, but Enter wasn't pressed (herdr said: no)"),
+            "Not entered: the text was typed into the pane, but Enter wasn't pressed (herdr said: no). "
             "Look at able-crane's pane.",
         ),
         (
-            NotEntered("herdr didn't answer within 2 seconds while it typed the line, so part or all of it may be in the pane"),
-            "Not entered: herdr didn't answer within 2 seconds while it typed the line, "
+            NotEntered("herdr didn't answer within 2 seconds while it typed the text, so part or all of it may be in the pane"),
+            "Not entered: herdr didn't answer within 2 seconds while it typed the text, "
             "so part or all of it may be in the pane. Look at able-crane's pane.",
         ),
     ],

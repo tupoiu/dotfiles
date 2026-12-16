@@ -93,7 +93,7 @@ class Checkbox:
     """One of the checkboxes an agent puts beside its desk choice, for Peter to tick before he chooses."""
 
     label: str  # what it says. No other checkbox of the same status update has it
-    checked: bool = False  # whether it starts ticked
+    starts_checked: bool = False  # as the agent set it. What Peter ticks is kept with his choice
 
 
 @dataclass(frozen=True)
@@ -126,11 +126,11 @@ class StatusContent:
     priority: Priority = "normal"
 
 
-# --- what became of a line typed into an agent's pane ------------------------------
+# --- what became of text typed into an agent's pane ---------------------------------
 #
-# A choice Peter pressed, or his request to explain text he marked, is a line typed into the
+# A choice Peter pressed, or his request to explain text he marked, is text typed into the
 # agent's pane. Each outcome says whether it was. After one that says it was, or may have been,
-# that line isn't typed again: no other choice for that revision, and not a mark's line (`LineTyped`).
+# it isn't typed again: no other choice for that revision, and not a mark's line (`LineTyped`).
 
 
 @dataclass(frozen=True)
@@ -195,7 +195,8 @@ class ChoiceAttempt:
     label: str  # the choice he pressed
     attempted_at: float
     outcome: ChoiceOutcome
-    # The labels of the checkboxes that were ticked when he pressed it. Empty when there are none.
+    # The labels of the checkboxes that were ticked when he pressed it. Empty when none were, and
+    # on a `Superseded` press: what he ticked then was on an earlier revision's checkboxes.
     ticked_labels: tuple[str, ...] = ()
 
 
@@ -469,7 +470,8 @@ class HistoryEvent:
 
     - `mute`: `seconds`, how long the paper was muted for.
     - `undo` and `redo`: `action`, the kind of the action that was undone or redone.
-    - `choose`: the `label` he pressed, the `revision` it's kept with, and whether it was `delivered`.
+    - `choose`: the `label` he pressed, the `revision` it's kept with, whether it was `delivered`,
+      and on an update with checkboxes the labels he `ticked` (left out when the press was superseded).
     - `write_note` and `rewrite_note`: the `revision` that was saved.
 
     The events about text he marked on a status update have the `mark_id`, the `quote` (the text

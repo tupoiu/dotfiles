@@ -1,10 +1,10 @@
-"""Deliver a line of text to an agent, by typing it into the agent's herdr pane.
+"""Deliver text to an agent, by typing it into the agent's herdr pane.
 
 herdr is another system. Every command it's given has a timeout, and whatever
 goes wrong is an outcome to report, never an exception.
 
 What's typed arrives as if Peter typed it, so nothing is typed unless herdr
-reports that the pane still holds the agent session the line is for, and
+reports that the pane still holds the agent session it's for, and
 reports the pane's agent in one of the statuses the delivery was told to
 accept (see `ChoiceDelivery` in config.py for what herdr's statuses mean).
 """
@@ -26,9 +26,9 @@ from .domain import (
     PaneClosed,
 )
 
-# How long the pane's program gets to show the typed line before Enter is pressed.
+# How long the pane's program gets to show the typed text before Enter is pressed.
 _ECHO_TIMEOUT_MS = 1000
-# How much of the line's start is looked for in the pane: short, so that a narrow pane doesn't wrap it.
+# How much of the first line's start is looked for in the pane: short, so that a narrow pane doesn't wrap it.
 _ECHO_PROBE_CHARS = 24
 # How long the agent gets to start on the line after Enter is pressed. herdr's own `agent prompt --wait`
 # gives an agent the same time.
@@ -63,22 +63,22 @@ class HerdrDelivery:
         self._deliverable_agent_statuses = deliverable_agent_statuses
         self._timeout_seconds = timeout_seconds
 
-    def deliver(self, pane_id: str, agent_session_id: str, line: str) -> DeliveryOutcome:
-        """Type `line` into the pane and enter it, if herdr says that the pane holds the agent session
+    def deliver(self, pane_id: str, agent_session_id: str, text: str) -> DeliveryOutcome:
+        """Type `text` into the pane and enter it, if herdr says that the pane holds the agent session
         `agent_session_id` and that its agent is waiting for input.
 
-        `line` can be several lines, with a line feed between them. herdr types a line feed as
+        `text` is one line, or several with a line feed between them. herdr types a line feed as
         Ctrl+J, which an agent's input box takes as a new line of the same message; Enter is a
         carriage return, and only that sends the message.
 
-        `Delivered` means the agent was seen to start on the line; in a pane where herdr sees no
-        agent there's nothing to see, and it means the line was typed and entered.
+        `Delivered` means the agent was seen to start on it; in a pane where herdr sees no
+        agent there's nothing to see, and it means the text was typed and entered.
         """
-        # The caller makes the text (papers.choice_message or papers.explain_request_line). It's
+        # The caller makes the text (papers.message_to_agent or papers.explain_request_line). It's
         # checked again here, where it's typed: a carriage return would enter the text early, and
         # a control character could be a key press. The first line is the one looked for in the pane.
-        lines = line.split("\n")
-        if not lines[0] or not lines[-1] or not all(text.isprintable() for text in lines):
+        lines = text.split("\n")
+        if not lines[0] or not lines[-1] or not all(line.isprintable() for line in lines):
             return DeliveryFailed("the text to type isn't lines of printable text")
         try:
             pane = self._pane(pane_id)
@@ -88,21 +88,21 @@ class HerdrDelivery:
         if refusal:
             return refusal
         try:
-            self._run("pane", "send-text", pane_id, line)
+            self._run("pane", "send-text", pane_id, text)  # all of it in one go
         except _HerdrTimeout as exc:
-            return NotEntered(f"{exc} while it typed the line, so part or all of it may be in the pane")
+            return NotEntered(f"{exc} while it typed the text, so part or all of it may be in the pane")
         except _HerdrError as exc:
             return _not_typed(exc)
         self._wait_for_echo(pane_id, lines[0])
         try:
             self._press_enter(pane_id)
         except _HerdrError as exc:
-            return NotEntered(f"the line was typed into the pane, but Enter wasn't pressed ({exc})")
+            return NotEntered(f"the text was typed into the pane, but Enter wasn't pressed ({exc})")
         try:
             if not pane.has_agent or self._agent_started(pane_id):
                 return Delivered()
             # The agent's program can take an Enter that comes too soon after the text as part of the
-            # text. If herdr still says the agent is waiting, the line is still in its input: enter it again.
+            # text. If herdr still says the agent is waiting, the text is still in its input: enter it again.
             if self._refusal(self._pane(pane_id), agent_session_id) is None:
                 self._press_enter(pane_id)
                 if self._agent_started(pane_id):
@@ -136,15 +136,15 @@ class HerdrDelivery:
             raise _HerdrError("", "herdr answered with something desk can't read") from None
         return pane
 
-    def _wait_for_echo(self, pane_id: str, line: str) -> None:
-        """Wait until the pane shows the start of the typed line, so that its program has taken the line in.
+    def _wait_for_echo(self, pane_id: str, first_line: str) -> None:
+        """Wait until the pane shows the start of the typed text's first line, so that its program has taken the text in.
 
         If it doesn't show in time the wait is over all the same: `_agent_started` is what
-        tells whether the line was entered.
+        tells whether the text was entered.
         """
         try:
             self._run(
-                "pane", "wait-output", pane_id, "--match", line[:_ECHO_PROBE_CHARS], "--source", "visible",
+                "pane", "wait-output", pane_id, "--match", first_line[:_ECHO_PROBE_CHARS], "--source", "visible",
                 wait_ms=_ECHO_TIMEOUT_MS,
             )
         except _HerdrError:

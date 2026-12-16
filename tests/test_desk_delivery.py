@@ -275,7 +275,7 @@ def test_when_herdr_stops_answering_while_typing_the_line_may_be_in_the_pane_not
     herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")], "pane send-text": [{"hangs": True}]})
     outcome = herdr.deliver(timeout_seconds=1)  # long enough for the `pane get` before the typing to answer
     assert outcome == NotEntered(
-        "herdr didn't answer within 1 seconds while it typed the line, so part or all of it may be in the pane"
+        "herdr didn't answer within 1 seconds while it typed the text, so part or all of it may be in the pane"
     )
     assert herdr.calls() == [GET, SEND_TEXT]  # Enter isn't pressed on a line that may be half typed
 
@@ -283,7 +283,7 @@ def test_when_herdr_stops_answering_while_typing_the_line_may_be_in_the_pane_not
 def test_when_enter_cannot_be_pressed_the_line_is_typed_and_not_entered(tmp_path: Path) -> None:
     herdr = FakeHerdr(tmp_path, {"pane get": [pane("idle")], "pane send-keys": [PANE_NOT_FOUND]})
     assert herdr.deliver() == NotEntered(
-        f"the line was typed into the pane, but Enter wasn't pressed (herdr said: pane {PANE_ID} not found)"
+        f"the text was typed into the pane, but Enter wasn't pressed (herdr said: pane {PANE_ID} not found)"
     )
     assert herdr.calls() == [GET, SEND_TEXT, WAIT_FOR_ECHO, ENTER]
 

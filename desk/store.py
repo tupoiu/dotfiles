@@ -746,7 +746,11 @@ def _content_to_json(content: StatusContent) -> dict[str, Any]:
         "priority": content.priority,
         # Left out when there are none, so that an update without them is stored as it was before
         # desk had checkboxes: posting it again is then still a post of the same content.
-        **({"checkboxes": [asdict(checkbox) for checkbox in content.checkboxes]} if content.checkboxes else {}),
+        **(
+            {"checkboxes": [{"label": box.label, "checked": box.starts_checked} for box in content.checkboxes]}
+            if content.checkboxes
+            else {}
+        ),
     }
 
 
@@ -770,7 +774,7 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
             # A status update from before desk choices has none.
             choices=tuple(Choice(**choice) for choice in raw.get("choices", [])),
             # And one from before checkboxes has none.
-            checkboxes=tuple(Checkbox(**checkbox) for checkbox in raw.get("checkboxes", [])),
+            checkboxes=tuple(Checkbox(box["label"], starts_checked=box["checked"]) for box in raw.get("checkboxes", [])),
             # A status update from before priorities has none, and reads as normal.
             priority=raw.get("priority", "normal"),
         ),
