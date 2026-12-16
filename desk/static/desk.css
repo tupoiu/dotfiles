@@ -1315,6 +1315,7 @@ body { padding-block-end: 44px; }
 .review-number.is-draft { color: #8a9d93; }
 .review-title { display: block; color: var(--screen-bright); font: 500 .86rem/1.35 var(--sans); overflow-wrap: anywhere; }
 .review-under-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; font-size: .66rem; }
+.review-diffweb:hover .entry-icon, .review-diffweb:focus-visible .entry-icon { outline: 2px solid var(--screen-blue); outline-offset: 1px; }
 .review-repo { color: var(--screen-dim); }
 .review-author { color: var(--screen-muted); }
 .review-decision { font-weight: 600; }

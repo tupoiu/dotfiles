@@ -1000,6 +1000,13 @@ function reviewRow(row: PrRow): HTMLElement {
       : el("span", "review-title", row.title),
   );
   const under = el("div", "review-under-title");
+  if (row.diffweb_url) {
+    // The chip a pull request's paper has: diffweb's icon, which opens diffweb's page for it.
+    const chip = newTabLink("review-diffweb", "", row.diffweb_url, "Open this PR in diffweb");
+    chip.setAttribute("aria-label", `${row.number_label} in diffweb`);
+    chip.append(icon("diffweb-icon", "entry-icon"));
+    under.append(chip);
+  }
   under.append(el("span", "review-repo", row.repo));
   if (row.author_label) {
     const author = el("span", "review-author", `by ${row.author_label}`);

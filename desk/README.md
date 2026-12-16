@@ -230,9 +230,10 @@ sources of remote images are removed. Pictures must be attached, not linked.
     - The number, green for an open pull request and grey for a draft. It
       links to GitHub.
     - The title in full, which links to diffweb's page for the pull request.
-      Under it: the repo; "by @jon", the author, on a review request;
-      "approved", "changes requested" or "✓ ready to merge"; and the worktree on this machine that's on its branch, which
-      links to that worktree's diff on diffweb.
+      Under it: diffweb's icon, which links there too; the repo; "by @jon",
+      the author, on a review request; "approved", "changes requested" or
+      "✓ ready to merge"; and the worktree on this machine that's on its
+      branch, which links to that worktree's diff on diffweb.
     - CI, as the HUD marks it: ✓ passed, ✗ failed, ● running. diffweb checks
       CI only on your own open pull requests that aren't drafts, so the others
       have no mark.
