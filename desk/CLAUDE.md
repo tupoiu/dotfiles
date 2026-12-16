@@ -1,6 +1,7 @@
 ### desk
 
-Read [README.md](README.md) for what desk does and how it's layered, and
+Read [README.md](README.md) for what desk does and where its docs are,
+[docs/how-its-built.md](docs/how-its-built.md) for how it's layered, and
 [ROADMAP.md](ROADMAP.md) for the plan and the decisions behind it.
 
 Push logic to the backend: `papers.py` decides what's on the desk and how each

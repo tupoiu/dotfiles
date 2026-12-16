@@ -17,7 +17,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > Desk is a tool for showing status, it doesn't need to manage pushing agents. Maybe we'll need to add a line "Putting a status update on my desk isn't the same as being done, if there's stuff you can do, let me give you a kick with a desk choice" <- a desk choice is a HTML that let's me feed back to agents.
 
 - desk shows status. It doesn't start, pause or queue agents. Codex's "Pause new starts" switch is out.
-- The quoted line belongs in the guidelines for agents (the "Guidelines for writing status updates" item in the roadmap). It's in them now: "What to write" in the [README](README.md).
+- The quoted line belongs in the guidelines for agents (the "Guidelines for writing status updates" item in the roadmap). It's in them now: "What to write" in [docs/posting-a-status-update.md](docs/posting-a-status-update.md).
 - "Desk choice" is now a term: a small menu on a status update that lets Peter send something back to the agent that posted it. He described it as HTML. It's built as a list of choices that the agent names and desk draws.
 
 ## To build
@@ -33,7 +33,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - Constraint: agent HTML is cleaned before it's shown, and forms and scripts are removed. So a desk choice isn't HTML that the agent writes: the agent names its choices, and desk itself draws the buttons.
 - The route that carries the choice back to the agent is herdr. Peter hadn't confirmed herdr when it was built: the last he said was that he was heavily considering it (his words are under "Answers to Claude's questions").
 - The roadmap's "respond inline like plannotator" item (select text, write a reply) is free text going to the agent. Answered below: that's fine as long as the paper stays dense.
-- Built on 9 December 2026, with herdr as the route, behind one delivery function (`delivery.py`) so that the route can change. The agent declares its choices in the status document's frontmatter and desk draws the menu. A choice is typed into the agent's pane only while herdr reports that the pane still holds the agent session that posted and that the agent is waiting for input (idle or done), and it's one choice for each revision. See "Desk choices" in the [README](README.md).
+- Built on 9 December 2026, with herdr as the route, behind one delivery function (`delivery.py`) so that the route can change. The agent declares its choices in the status document's frontmatter and desk draws the menu. A choice is typed into the agent's pane only while herdr reports that the pane still holds the agent session that posted and that the agent is waiting for input (idle or done), and it's one choice for each revision. See "Desk choices" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 2. Papers are an append-only log, with their revisions on show
 
@@ -45,7 +45,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - A revision that isn't the latest has a dithered background.
 - Old revisions don't have to keep working: a desk choice or a link on an old revision may be dead.
 - The revision label goes in the bottom left of the paper (answered below).
-- Built on 9 December 2026, for status updates and notes. The button that goes back one works from any revision that has one before it, not only the latest. See "Revisions" in the [README](README.md).
+- Built on 9 December 2026, for status updates and notes. The button that goes back one works from any revision that has one before it, not only the latest. See "Revisions" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 3. Papers stay still while Peter reads them
 
@@ -55,7 +55,7 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 - One button, fixed in the bottom right of the page whatever the scroll position, brings the desk up to the latest state.
 - Before this was built, the page redrew a paper as soon as its agent posted. This replaced that.
 - The zoom control already sat in the bottom right, so the two are arranged together.
-- Built on 9 December 2026. The button updates the whole desk at once, and says how many papers that would change and how many of them need him. What he does to a paper himself is drawn at once, on that paper only. See "Papers stay still" in the [README](README.md).
+- Built on 9 December 2026. The button updates the whole desk at once, and says how many papers that would change and how many of them need him. What he does to a paper himself is drawn at once, on that paper only. See "Papers stay still" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 4. A new status update looks for a matching dossier
 
@@ -85,14 +85,14 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 > Since you last looked seems nice, perhaps just a different outline for the status update? like different colour maybe?
 
 - A status update that changed since Peter last looked gets a different outline, perhaps a different colour.
-- Built on 9 December 2026, with Claude's proposal as the definition. A look is the page showing him a state: it loads, or he presses the update button. A paper that changed since the look before his last one is outlined until his next look. See "Since you last looked" in the [README](README.md).
+- Built on 9 December 2026, with Claude's proposal as the definition. A look is the page showing him a state: it loads, or he presses the update button. A paper that changed since the look before his last one is outlined until his next look. See "Since you last looked" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 8. One paper Peter writes himself
 
 > One paper I write myself is a good idea, I think. Put it on the roadmap.
 
 - Added to the roadmap. Codex's version was a slip at the top of the desk for "what I'm trying to finish today", with room for a sentence and a link.
-- Built on 9 December 2026 as **notes**: papers Peter writes in markdown, in a "My notes" section across the top of the desk. He can have more than one. See "Notes" in the [README](README.md).
+- Built on 9 December 2026 as **notes**: papers Peter writes in markdown, in a "My notes" section across the top of the desk. He can have more than one. See "Notes" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 9. Slack: attach messages, or make items for the important ones
 
@@ -108,14 +108,14 @@ So the measure is his: after a week of use, does he have fewer herdr tabs open?
 
 - What Peter does on the desk (moving, stacking, putting away, muting) is recorded, so each action can be undone and redone.
 - This comes before or with drag and drop (roadmap stage 2), because a misdrop is the case it protects against.
-- Built on 9 December 2026, before drag and drop, for the actions that exist: mute, unmute, contract, expand, put away and take out. The server keeps the log, and the page has an undo and a redo button in its bottom right corner, Ctrl+Z, and a confirmation with "Undo" after each action. See "Undo and redo" in the [README](README.md).
+- Built on 9 December 2026, before drag and drop, for the actions that exist: mute, unmute, contract, expand, put away and take out. The server keeps the log, and the page has an undo and a redo button in its bottom right corner, Ctrl+Z, and a confirmation with "Undo" after each action. See "Undo and redo" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ### 11. The herdr tab's name beside the agent's name
 
 > include herdr tab names as part of the by "bold-crane" bit of the updates. We may want to decouple this later but I'm not worried too much abt it now.
 
 - Wherever a status update says which agent posted it, it also names the herdr tab the agent posted from.
-- Built on 9 December 2026. See "Agent's name" in the [README](README.md).
+- Built on 9 December 2026. See "Agent's name" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 
 ## Not doing
 

@@ -32,14 +32,14 @@ The smallest desk that's useful every day.
 
 ## Guidelines for writing status updates
 
-- Guidelines for agents on what to put in a status update, where agents will read them. They're written: "What to write" in the [README](README.md)'s section for agents.
+- Guidelines for agents on what to put in a status update, where agents will read them. They're written: "What to write" in [docs/posting-a-status-update.md](docs/posting-a-status-update.md).
 - The problem they fix: a status update can be long and say very little. An example from the first day, the lead of a `waiting` update:
 
   > You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked.
 
   It takes 24 words to say that nothing is needed and that the agent will merge on approval.
 - Written on 9 December 2026. Nothing in the CLI enforces them.
-- So that agents don't have to ask how to post: a `desk-post` skill, at `~/.claude/skills/desk-post/SKILL.md` (outside this repo), written on 10 December 2026 after three sessions asked. It gives a plain example and points at the README.
+- So that agents don't have to ask how to post: a `desk-post` skill, at `~/.claude/skills/desk-post/SKILL.md` (outside this repo), written on 10 December 2026 after three sessions asked. It gives a plain example and points at [docs/posting-a-status-update.md](docs/posting-a-status-update.md).
 - They say to make clear what has been dealt with and what hasn't, with a checklist and with "Fixed:", "Not done:" and "Needs you:" at the start of an item. Not built: colour-coding the parts of the text that are dealt with, as the "Review so far" section of proud-quail's update would need.
 
 ## Seeing a paper bigger
@@ -79,7 +79,7 @@ The smallest desk that's useful every day.
 
 ## Checkbox selections on a status update (done)
 
-Asked for by Peter on 16 Dec 2026, and built the same day. The README's "The format" and "Desk choices" say how it works.
+Asked for by Peter on 16 Dec 2026, and built the same day. "The format" in [posting-a-status-update.md](docs/posting-a-status-update.md) and "Desk choices" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md) say how it works.
 
 - An agent puts `checkboxes` on a status update beside its `choices`, each with its own wording, ticked or not to start with.
 - Peter ticks the ones he means and presses one of the agent's choice buttons. The agent gets one message of several lines: each checkbox with `[x]` or `[ ]`, then the choice and its `send` text.
@@ -117,15 +117,15 @@ Answered 11 Dec 2026.
 
 Peter's response to the memo of ideas from Claude and Codex is recorded, in his words, in [UNIMPLEMENTED-INTENT-memo-response.md](UNIMPLEMENTED-INTENT-memo-response.md). What it adds to this roadmap:
 
-- **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in the [README](README.md).
-- **Desk choices.** A status update lets Peter send a choice back to the agent, without the paper becoming a conversation. Built as a `choices` list in the status document's frontmatter, which desk draws as buttons; it isn't HTML that the agent writes. See "Desk choices" in the [README](README.md).
-- **Papers as an append-only log.** A status update or a note shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. A pull request has no revisions. Built: see "Revisions" in the [README](README.md).
-- **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state. Built: see "Papers stay still" in the [README](README.md).
-- **An action log for undo and redo**, before or with drag and drop. Built, before drag and drop, for the actions that exist: see "Undo and redo" in the [README](README.md).
+- **One paper Peter writes himself.** A slip at the top of the desk for what he's trying to finish today. Built as notes: see "Notes" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
+- **Desk choices.** A status update lets Peter send a choice back to the agent, without the paper becoming a conversation. Built as a `choices` list in the status document's frontmatter, which desk draws as buttons; it isn't HTML that the agent writes. See "Desk choices" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
+- **Papers as an append-only log.** A status update or a note shows its revision ("r2"), with a dropdown of earlier revisions and a button to go back one. A revision that isn't the latest has a dithered background. A pull request has no revisions. Built: see "Revisions" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
+- **Papers stay still while Peter reads.** One button fixed in the bottom right of the page brings the desk up to the latest state. Built: see "Papers stay still" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
+- **An action log for undo and redo**, before or with drag and drop. Built, before drag and drop, for the actions that exist: see "Undo and redo" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 - **A new status update looks for a matching dossier** when it's first posted.
 - **A different place for Peter's own PRs**, above all the ones that need nothing from him.
 - **A more lenient staleness threshold**, in place of a heartbeat.
-- **A different outline for a status update that changed since Peter last looked.** Built: see "Since you last looked" in the [README](README.md).
+- **A different outline for a status update that changed since Peter last looked.** Built: see "Since you last looked" in [how-the-desk-behaves.md](docs/how-the-desk-behaves.md).
 - **Slack**: attach messages to papers desk already has, or have an agent pick the important ones (this narrows stage 4).
 - **Trial**: Peter uses desk for a week. The measure is whether he ends up with fewer herdr tabs.
 

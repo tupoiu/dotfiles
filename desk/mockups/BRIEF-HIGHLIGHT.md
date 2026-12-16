@@ -19,7 +19,7 @@ The real page, not the older mockups in this folder:
 
 - [../static/desk.css](../static/desk.css): the stylesheet. The colours are on `:root`. A paper is a `.tablet`; an open status update's text is `.status-lead` and its `details` blocks; buttons in a paper are in `.actions`; a desk choice is `.desk-choice`; the priority list is `.priority-control`.
 - [../web/desk.ts](../web/desk.ts): how a paper is built, if you need the markup.
-- [../README.md](../README.md), "How the desk behaves": what's on a status update today (desk choices, revisions, mute, put away, the priority list).
+- [../docs/how-the-desk-behaves.md](../docs/how-the-desk-behaves.md): what's on a status update today (desk choices, revisions, mute, put away, the priority list).
 
 The look is slim e-paper tablets on pale wood: ivory paper (`--paper`), a dark bezel, Fraunces for titles, DM Sans for text, IBM Plex Mono for small labels, a dark green (`--mine`) for controls.
 
