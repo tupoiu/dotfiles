@@ -82,6 +82,7 @@ choices with "another session is in the pane".
 - **Lead**: at most two short sentences. What Peter needs to do, or that he needs to do nothing, and the one thing he most needs to know.
   - Not this (24 words): "You don't need to do anything. When it's approved with nothing asking for changes, I'll add it to the merge queue, as you asked."
   - This (8 words): "Nothing needed. I'll queue it once it's approved."
+  - "Reviewed" in a title means reviewed by a person, otherwise, write "Claude-reviewed".
 - **Detail** goes in `##` sections. Say what's dealt with and what isn't: the checklist is for that, with one item for each thing. In a section, lead each item with its state: "Fixed: ...", "Not done: ...", "Needs you: ...".
 - **`state`**:
   - `working`: you're on it now.
