@@ -96,6 +96,15 @@ Scratchpad. Add anything, however half-formed - nothing here is committed to.
   a *GitHub comments* tickbox. It is in the mockup the page was built from, but
   Peter has not said yes or no to it.
 - PR page: draw the description as markdown. It is plain text now.
+- Skeleton: YAML. Peter said "not now" on 17 December 2026 to three ways of
+  showing it, mocked up on ionics #10396 (35 of its 45 files are YAML):
+  A, settings keys as names (each key path added or removed, with its value,
+  and the comment above the key as its docstring); B, the named things a YAML
+  file defines (Kubernetes objects by kind and name, Helm `define`s, a
+  Chart.yaml, Taskfile tasks), read with line rules since Helm templates
+  aren't valid YAML; C, a last section for files with no names, which puts
+  files with the same edit in one row and says which edits change comments
+  only. A and B would go together, with the file deciding which reader runs.
 - PR page: `#123` on its own in the URL box, for a repo in `hud.repos`.
 - HUD: a per-repo or global toggle to include team review requests
   (`review-requested:@me`), for people on small teams where those are personal.
