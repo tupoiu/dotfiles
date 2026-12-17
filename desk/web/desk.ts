@@ -134,13 +134,15 @@ type PrRow = {
   worktree_name: string;
   worktree_url: string | null;
   changed_since_look: boolean;
+  is_my_move: boolean;
   activity_label: string;
   volatile: { activity_age: string; wait_label: string; autonomerging_since_label: string };
   fingerprint: string;
 };
-type PrGroup = { id: string; title: string; rows: PrRow[]; note: string };
-type ReviewCounter = { count: number; label: string; tone: string };
-type Reviews = { counters: ReviewCounter[]; groups: PrGroup[]; checked_label: string };
+// Some of a group's rows under a heading of their own: a repo's. "": the group isn't split by repo.
+type PrList = { heading: string; rows: PrRow[] };
+type PrGroup = { id: string; title: string; count: number; lists: PrList[] };
+type Reviews = { groups: PrGroup[]; checked_label: string };
 type DeskView = {
   sections: Section[];
   // The reviews module. Missing when the server is older than it.
@@ -993,7 +995,7 @@ function sectionElement(surface: HTMLElement, section: Section): HTMLElement {
 
 // --- the reviews module ----------------------------------------------------------
 //
-// Every pull request, as rows on a dark screen: the server's `reviews` says what each row reads.
+// Every pull request, as rows on a light sheet in the look of diffweb's HUD: the server's `reviews` says what each row reads.
 // It's drawn again only when something other than its time text changes, so a link in it keeps its
 // focus between polls. The time text ("checked 40s ago", a row's ages) is updated in place.
 
@@ -1006,7 +1008,7 @@ function newTabLink(className: string, text: string, url: string, tooltip = ""):
   return node;
 }
 
-/** The reviewers column of a row: under each word, its reviewers, one to a line. */
+/** The reviewers column of a row: after each word, its reviewers. */
 function reviewersColumn(groups: ReviewerGroup[]): HTMLElement {
   const column = el("div", "review-reviewers");
   for (const group of groups) {
@@ -1024,10 +1026,13 @@ function reviewersColumn(groups: ReviewerGroup[]): HTMLElement {
   return column;
 }
 
-function reviewRow(row: PrRow): HTMLElement {
+/** `underRepoHeading`: its repo is the heading above it, so the row doesn't say it again. */
+function reviewRow(row: PrRow, underRepoHeading: boolean): HTMLElement {
   const node = el("div", "review-row");
   node.dataset.reviewRow = row.id;
+  // Its left edge: blue when it's my move, amber when it's new, half of each when it's both.
   node.classList.toggle("is-changed-since-look", row.changed_since_look);
+  node.classList.toggle("is-my-move", row.is_my_move);
   const number = newTabLink(`review-number ${row.is_draft ? "is-draft" : ""}`.trim(), row.number_label, row.url);
   number.title = `${row.repo} ${row.number_label}, ${row.is_draft ? "draft" : "open"} on GitHub`;
   // As on a pull request's paper: the number's chip, then diffweb's icon, which opens diffweb's page for it.
@@ -1047,7 +1052,7 @@ function reviewRow(row: PrRow): HTMLElement {
       : el("span", "review-title", row.title),
   );
   const under = el("div", "review-under-title");
-  under.append(el("span", "review-repo", row.repo));
+  if (!underRepoHeading) under.append(el("span", "review-repo", row.repo));
   if (row.author_label) {
     const author = el("span", "review-author", `by ${row.author_label}`);
     author.title = "Author";
@@ -1135,35 +1140,38 @@ async function refreshReviews(): Promise<void> {
   }
 }
 
+/** What the colours of a row's left edge mean. */
+function reviewsEdgeKey(): HTMLElement {
+  const key = el("span", "reviews-edge-key");
+  key.append(el("span", "edge-key my-move", "your move"), el("span", "edge-key new", "new since you looked"));
+  return key;
+}
+
 function reviewsScreen(reviews: Reviews): HTMLElement {
   const screen = el("div", "reviews-screen");
   const bar = el("div", "reviews-bar");
   bar.append(
     el("span", "reviews-live"),
     el("b", "", "Pull requests"),
+    reviewsEdgeKey(),
     el("span", "reviews-checked", reviews.checked_label),
     reviewsRefreshButton,
   );
-  const counters = el("div", "review-counters");
-  for (const counter of reviews.counters) {
-    const node = el("div", "review-counter");
-    node.append(el("b", counter.count ? counter.tone : "zero", String(counter.count)), el("span", "", counter.label));
-    counters.append(node);
-  }
-  screen.append(bar, counters);
+  screen.append(bar);
   if (!reviews.groups.length) screen.append(el("p", "reviews-empty", "No pull requests."));
+  const head = el("div", "review-row review-head");
+  for (const name of ["pr", "title", "ci", "next", "last activity", "reviewers", "waiting"]) head.append(el("span", "", name));
   reviews.groups.forEach((group, groupIndex) => {
     const heading = el("h3", "review-group-title");
-    heading.append(group.title, " ", el("b", "", String(group.rows.length)));
-    if (group.note) heading.append(el("span", "review-group-note", group.note));
+    heading.append(group.title, " ", el("span", "review-group-count", String(group.count)));
     const rows = el("div", "review-rows");
     rows.dataset.reviewGroup = group.id;
-    if (groupIndex === 0) {
-      const head = el("div", "review-row review-head");
-      for (const name of ["pr", "title", "ci", "next", "last activity", "reviewers", "waiting"]) head.append(el("span", "", name));
-      rows.append(head);
+    // The columns are named once, above the module's first rows.
+    if (groupIndex === 0) rows.append(head);
+    for (const list of group.lists) {
+      if (list.heading) rows.append(el("h4", "review-repo-heading", list.heading));
+      rows.append(...list.rows.map((row) => reviewRow(row, list.heading !== "")));
     }
-    rows.append(...group.rows.map(reviewRow));
     screen.append(heading, rows);
   });
   return screen;
@@ -1194,7 +1202,7 @@ function reviewsArea(surface: HTMLElement, reviews: Reviews): HTMLElement {
   }
   const checked = area.querySelector<HTMLElement>(".reviews-checked");
   if (checked && checked.textContent !== reviews.checked_label) checked.textContent = reviews.checked_label;
-  for (const row of reviews.groups.flatMap((group) => group.rows)) {
+  for (const row of reviews.groups.flatMap((group) => group.lists.flatMap((list) => list.rows))) {
     const node = area.querySelector<HTMLElement>(`[data-review-row="${CSS.escape(row.id)}"]`);
     if (node) updateRowTimeText(node, row);
   }
@@ -1687,7 +1695,7 @@ function appearanceByPaperId(view: DeskView): Map<string, string> {
   // A pull request's row in the reviews module is part of how it appears, with the group it's in.
   // One that also has a paper is still one pull request.
   for (const group of view.reviews?.groups ?? []) {
-    for (const row of group.rows) {
+    for (const row of group.lists.flatMap((list) => list.rows)) {
       appearanceById.set(row.id, `${appearanceById.get(row.id) ?? ""} in ${group.id}: ${row.fingerprint}`);
     }
   }
@@ -1736,7 +1744,7 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
   };
   const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
     latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;
-  const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap((group) => group.rows).map((row) => [row.id, row]));
+  const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap((group) => group.lists.flatMap((list) => list.rows)).map((row) => [row.id, row]));
   const withRowTimeText = (row: PrRow): PrRow => {
     const latestRow = latestRowById.get(row.id);
     return latestRow && latestRow.fingerprint === row.fingerprint ? { ...row, volatile: latestRow.volatile } : row;
@@ -1746,7 +1754,10 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
     reviews: shown.reviews && {
         ...shown.reviews,
         checked_label: latest.reviews?.checked_label ?? shown.reviews.checked_label,
-        groups: shown.reviews.groups.map((group) => ({ ...group, rows: group.rows.map(withRowTimeText) })),
+        groups: shown.reviews.groups.map((group) => ({
+          ...group,
+          lists: group.lists.map((list) => ({ ...list, rows: list.rows.map(withRowTimeText) })),
+        })),
       },
     sections: shown.sections.map((section) => ({ ...section, papers: section.papers.map(withTimeText) })),
     muted: shown.muted.map(withLatestLabel(latest.muted)),

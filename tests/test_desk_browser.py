@@ -841,7 +841,7 @@ def review_row(page: sync_api.Page, number: int) -> sync_api.Locator:
     return page.locator(f'.review-row[data-review-row="pr:acme/widgets#{number}"]')
 
 
-def test_the_module_draws_each_pull_request_as_a_row_in_its_group_with_the_counters(
+def test_the_module_draws_each_pull_request_as_a_row_in_its_group(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
 ) -> None:
     pr_source.prs = [review_request(), reviewed_pr(), my_pr(431, "Draw the flame map legend", draft=True)]
@@ -849,18 +849,24 @@ def test_the_module_draws_each_pull_request_as_a_row_in_its_group_with_the_count
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(url)
     # A review request that isn't urgent, and my own pull requests, are rows only.
-    expect(page.locator(".review-rows[data-review-group]")).to_have_count(3)
+    expect(page.locator(".review-rows[data-review-group]")).to_have_count(2)
     expect(page.locator(".tablet")).to_have_count(0)
-    expect(page.locator(".review-group-title")).to_have_text(
-        ["Your move 1", "Waiting on others 1", re.compile(r"^Drafts 1\s*a draft that needs your reply")]
-    )
+    expect(page.locator(".review-group-title")).to_have_text(["Waiting for my review 1", "My open PRs 2"])
     assert page.locator(".review-rows").evaluate_all("groups => groups.map(group => group.dataset.reviewGroup)") == [
-        "your_move", "waiting_on_others", "drafts",
+        "to_review", "mine",
     ]
-    expect(page.locator(".review-counter")).to_have_text(["1to review", "0need your reply", "0ready to merge", "1CI failing"])
+    # My own are under their repo, so their rows don't say it again. A review request's row does.
+    expect(page.locator(".review-repo-heading")).to_have_text(["acme/widgets"])
+    expect(review_row(page, 418).locator(".review-repo")).to_have_text("widgets")
+    expect(review_row(page, 430).locator(".review-repo")).to_have_count(0)
+    expect(page.locator(".review-counter")).to_have_count(0)
+    # The left edge: a review request is my move, and my own that waits on others isn't.
+    expect(review_row(page, 418)).to_have_class(re.compile(r"\bis-my-move\b"))
+    expect(review_row(page, 430)).not_to_have_class(re.compile(r"\bis-my-move\b"))
+    expect(page.locator(".reviews-edge-key")).to_have_text("your movenew since you looked")
     expect(page.locator(".reviews-checked")).to_have_text(re.compile(r"^checked \d+s ago$"))
 
-    to_review = page.locator('.review-rows[data-review-group="your_move"]').locator(review_row(page, 418))
+    to_review = page.locator('.review-rows[data-review-group="to_review"]').locator(review_row(page, 418))
     expect(to_review.locator(".review-number")).to_have_attribute("href", "https://github.com/acme/widgets/pull/418")
     expect(to_review.get_by_role("link", name=LONG_TITLE)).to_have_attribute("href", f"{DIFFWEB_URL}/pr/acme/widgets/418")
     expect(to_review.get_by_role("link", name="widgets.retry-upload")).to_have_attribute("href", f"{DIFFWEB_URL}/w/ab12")
@@ -868,15 +874,15 @@ def test_the_module_draws_each_pull_request_as_a_row_in_its_group_with_the_count
     expect(to_review.locator(".review-activity")).to_have_text("amy approved · 2h")
     expect(to_review.locator(".review-wait")).to_have_text("ready 3h")
 
-    waiting = page.locator('.review-rows[data-review-group="waiting_on_others"]').locator(review_row(page, 430))
+    waiting = page.locator('.review-rows[data-review-group="mine"]').locator(review_row(page, 430))
     expect(waiting.locator(".review-decision.changes")).to_have_text("changes requested")
     expect(waiting.get_by_role("img", name="CI failed")).to_have_text("✗")
-    expect(page.locator('.review-rows[data-review-group="drafts"]').locator(review_row(page, 431))).to_be_visible()
+    expect(page.locator('.review-rows[data-review-group="mine"]').locator(review_row(page, 431))).to_be_visible()
     expect(review_row(page, 431).locator(".review-number")).to_have_class(re.compile("is-draft"))
 
 
 @pytest.mark.parametrize("width", [390, 1440])
-def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_them(
+def test_a_rows_reviewers_follow_the_word_that_covers_them_and_each_word_starts_a_line(
     page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str, width: int
 ) -> None:
     me_asked = (RequestedReviewer("team", "acme/waveform-science"), RequestedReviewer("user", "peter", is_me=True))
@@ -895,7 +901,7 @@ def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_t
     expect(row.locator(".reviewer.approved")).to_have_attribute("title", "amy approved")
     expect(row.locator(".reviewer.team")).to_have_text("acme/waveform-science")
 
-    # Every line of the column, the words and the reviewers: each is under the one before it, from the same left edge.
+    # As on the HUD: each word starts a line at the column's left edge, and its reviewers follow it.
     boxes = row.locator(".review-reviewers").evaluate(
         """(column) => [...column.querySelectorAll('.reviewer-group-label, .reviewer')].map((line) => {
             const box = line.getBoundingClientRect();
@@ -905,12 +911,12 @@ def test_a_rows_reviewers_are_stacked_one_to_a_line_under_the_word_that_covers_t
     assert [box["text"] for box in boxes] == [
         "reviewed", "✓@amy", "✗@bob-the-reviewer", "waiting on", "acme/waveform-science", "you",
     ]
-    for above, below in zip(boxes, boxes[1:]):
-        assert below["top"] >= above["bottom"], (above, below)
-        assert below["left"] == above["left"], (above, below)
+    reviewed, waiting_on = boxes[0], boxes[3]
+    assert waiting_on["top"] >= max(box["bottom"] for box in boxes[:3])
+    assert waiting_on["left"] == reviewed["left"]
     # And none is wider than the column.
     column_right = row.locator(".review-reviewers").evaluate("column => column.getBoundingClientRect().right")
-    assert all(box["right"] <= column_right + 0.5 for box in boxes)
+    assert all(box["right"] <= column_right + 0.5 for box in boxes), (column_right, boxes)
 
 
 def test_an_urgent_review_request_is_a_tablet_in_needs_me_and_a_row_and_muting_it_leaves_the_row(
@@ -922,7 +928,7 @@ def test_an_urgent_review_request_is_a_tablet_in_needs_me_and_a_row_and_muting_i
     paper = page.locator('[data-section="needs_me"] .tablet', has_text=LONG_TITLE)
     expect(paper.locator(".priority.urgent")).to_have_text("URGENT")
     expect(page.locator(".tablet")).to_have_count(1)  # my own pull request has no paper
-    row = page.locator('.review-rows[data-review-group="your_move"]').locator(review_row(page, 418))
+    row = page.locator('.review-rows[data-review-group="to_review"]').locator(review_row(page, 418))
     expect(row.locator(".review-title")).to_have_text(LONG_TITLE)
     expect(row.locator(".review-next-step.late")).to_have_text("review")
     expect(row.locator(".review-wait.late")).to_have_text("ignored 3d")
@@ -1011,7 +1017,7 @@ def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
     expect(other_row.locator(".reviewer")).to_have_count(0)
     expect(other_row.locator(".review-decision")).to_have_count(0)
     expect(review_row(page, 440)).to_have_count(0)
-    expect(page.locator(".review-counter").first).to_have_text("1to review")
+    expect(page.locator(".review-group-title").first).to_have_text("Waiting for my review 1")
     # The row that didn't change still keeps up with the time.
     expect(row.locator(".review-wait")).to_have_text("ready 7h")
 
@@ -1019,7 +1025,7 @@ def test_a_rows_age_keeps_up_without_an_update_and_a_changed_row_is_held(
     expect(other_row.locator(".reviewer")).to_have_text(["✓@amy"])
     expect(other_row.locator(".review-decision.approved")).to_have_text("approved")
     expect(review_row(page, 440).locator(".review-title")).to_have_text("Say why an upload failed")
-    expect(page.locator(".review-counter").first).to_have_text("2to review")
+    expect(page.locator(".review-group-title").first).to_have_text("Waiting for my review 2")
     expect_up_to_date(page)
 
 

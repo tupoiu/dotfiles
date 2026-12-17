@@ -55,7 +55,7 @@ from desk.papers import (
     Entry,
     Flag,
     PaperView,
-    ReviewCounterView,
+    PrListView,
     ReviewerGroupView,
     ReviewerView,
     PrRowView,
@@ -685,39 +685,61 @@ def row_numbers_by_group_id(desk: DeskView) -> dict[str, list[str]]:
     return {group.id: [row.number_label for row in group.rows] for group in desk.reviews.groups}
 
 
+def my_move_numbers(desk: DeskView) -> list[str]:
+    """The rows with the blue edge, in the module's order."""
+    return [row.number_label for group in desk.reviews.groups for row in group.rows if row.is_my_move]
+
+
 def only_row(pull_request: PullRequest, rules: Rules = RULES, now: float = NOW) -> PrRowView:
     (group,) = view(prs=[pull_request], rules=rules, now=now).reviews.groups
     (row,) = group.rows
     return row
 
 
-def test_each_kind_of_pull_request_is_a_row_in_its_group() -> None:
+def test_the_groups_are_the_huds_sections_and_a_row_says_whether_it_is_my_move() -> None:
     desk = view(
         prs=[
-            my_pr(5, draft=True),  # a quiet draft
-            my_pr(4),  # open, with nothing for me to do
-            my_pr(3, draft=True, needs_reply=True, updated_ago=2 * HOUR),
-            my_pr(2, needs_reply=True, updated_ago=HOUR),
-            my_pr(1, ready_to_merge=True),
+            my_pr(5, draft=True, updated_ago=5 * HOUR),  # a quiet draft
+            my_pr(4, updated_ago=4 * HOUR),  # open, with nothing for me to do
+            my_pr(3, draft=True, needs_reply=True, updated_ago=3 * HOUR),
+            my_pr(2, needs_reply=True, updated_ago=2 * HOUR),
+            my_pr(1, ready_to_merge=True, updated_ago=HOUR),
             pr(412),  # a review request
         ]
     )
-    assert [(group.id, group.title, group.note) for group in desk.reviews.groups] == [
-        ("your_move", "Your move", ""),
-        ("waiting_on_others", "Waiting on others", ""),
-        ("drafts", "Drafts", 'a draft that needs your reply is in "Your move"'),
+    assert [(group.id, group.title, group.count) for group in desk.reviews.groups] == [
+        ("to_review", "Waiting for my review", 1),
+        ("mine", "My open PRs", 5),
     ]
-    assert row_numbers_by_group_id(desk) == {
-        # What I review, then what I merge, then what I reply to: a draft that needs my reply too.
-        "your_move": ["#412", "#1", "#2", "#3"],
-        "waiting_on_others": ["#4"],
-        "drafts": ["#5"],
-    }
+    # Drafts are among my open ones, as on the HUD.
+    assert row_numbers_by_group_id(desk) == {"to_review": ["#412"], "mine": ["#1", "#2", "#3", "#4", "#5"]}
+    # What I review, what I merge and what I reply to: a draft that needs my reply too.
+    assert my_move_numbers(desk) == ["#412", "#1", "#2", "#3"]
+
+
+def test_my_open_pull_requests_are_listed_by_repo_and_review_requests_are_not() -> None:
+    desk = view(
+        prs=[
+            replace(pr(10), repo="acme/gadgets"),
+            pr(11, ready_ago=DAY),
+            replace(my_pr(20, updated_ago=HOUR), repo="acme/widgets"),
+            replace(my_pr(21, updated_ago=2 * HOUR), repo="acme/gadgets"),
+            replace(my_pr(22, updated_ago=3 * HOUR), repo="acme/widgets"),
+        ]
+    )
+    to_review, mine = desk.reviews.groups
+    assert [(pr_list.heading, [row.number_label for row in pr_list.rows]) for pr_list in to_review.lists] == [
+        ("", ["#11", "#10"]),
+    ]
+    assert [(pr_list.heading, [row.number_label for row in pr_list.rows]) for pr_list in mine.lists] == [
+        ("acme/gadgets", ["#21"]),
+        ("acme/widgets", ["#20", "#22"]),
+    ]
 
 
 def test_a_pull_request_that_is_ready_to_merge_and_needs_a_reply_is_one_row_to_merge() -> None:
     desk = view(prs=[my_pr(ready_to_merge=True, needs_reply=True)])
-    assert row_numbers_by_group_id(desk) == {"your_move": ["#412"]}
+    assert row_numbers_by_group_id(desk) == {"mine": ["#412"]}
     assert only_row(my_pr(ready_to_merge=True, needs_reply=True)).next_step_label == "merge"
 
 
@@ -729,47 +751,22 @@ def test_review_requests_are_longest_ignored_first_and_my_own_are_last_changed_f
             pr(12, ready_ago=DAY + HOUR),
             my_pr(20, ready_to_merge=True, updated_ago=2 * DAY),
             my_pr(21, ready_to_merge=True, updated_ago=HOUR),
-            my_pr(30, needs_reply=True, updated_ago=3 * HOUR),
-            my_pr(31, needs_reply=True, updated_ago=HOUR),
             my_pr(40, updated_ago=5 * DAY),
-            my_pr(41, updated_ago=HOUR),
+            my_pr(41, updated_ago=2 * HOUR),
             my_pr(50, draft=True, updated_ago=6 * DAY),
-            my_pr(51, draft=True, updated_ago=2 * HOUR),
         ]
     )
     assert row_numbers_by_group_id(desk) == {
-        "your_move": ["#11", "#12", "#10", "#21", "#20", "#31", "#30"],
-        "waiting_on_others": ["#41", "#40"],
-        "drafts": ["#51", "#50"],
+        "to_review": ["#11", "#12", "#10"],
+        # Whether it's my move doesn't order them.
+        "mine": ["#21", "#41", "#20", "#40", "#50"],
     }
 
 
 def test_a_group_with_no_rows_is_left_out() -> None:
     assert view().reviews.groups == ()
-    assert list(row_numbers_by_group_id(view(prs=[my_pr()]))) == ["waiting_on_others"]
-    assert list(row_numbers_by_group_id(view(prs=[pr(), my_pr(5, draft=True)]))) == ["your_move", "drafts"]
-
-
-def test_the_counters_are_what_is_mine_to_do_and_the_ci_that_fails() -> None:
-    desk = view(
-        prs=[
-            pr(10),
-            pr(11, ready_ago=3 * DAY),
-            # Counted as ready to merge only, though it needs a reply too.
-            my_pr(20, ready_to_merge=True, needs_reply=True, ci="SUCCESS"),
-            my_pr(30, needs_reply=True, ci="ERROR"),
-            my_pr(31, needs_reply=True, draft=True),
-            my_pr(40, ci="FAILURE"),
-            my_pr(41, ci="PENDING"),
-        ]
-    )
-    assert desk.reviews.counters == (
-        ReviewCounterView(2, "to review", "ask"),
-        ReviewCounterView(2, "need your reply", "reply"),
-        ReviewCounterView(1, "ready to merge", "go"),
-        ReviewCounterView(2, "CI failing", "fail"),
-    )
-    assert [counter.count for counter in view().reviews.counters] == [0, 0, 0, 0]
+    assert list(row_numbers_by_group_id(view(prs=[my_pr()]))) == ["mine"]
+    assert list(row_numbers_by_group_id(view(prs=[pr()]))) == ["to_review"]
 
 
 def test_a_row_says_which_pull_request_it_is() -> None:
@@ -981,7 +978,7 @@ def test_an_urgent_review_request_is_a_paper_in_needs_me_and_a_row_and_the_other
     assert mute_ids(paper) == MUTE_IDS
     assert desk.tab_title == "(1) Desk"
     # Every pull request is a row, the urgent one too.
-    assert row_numbers_by_group_id(desk) == {"your_move": ["#412", "#418", "#420", "#430"]}
+    assert row_numbers_by_group_id(desk) == {"to_review": ["#412", "#418", "#420"], "mine": ["#430"]}
     (urgent_row,) = [row for group in desk.reviews.groups for row in group.rows if row.id == paper.id]
     assert (urgent_row.next_step_tone, urgent_row.volatile.wait_label) == ("late", "ignored 2d")
     # The important one, the new one and my own have no paper, so nothing can be done to them.
@@ -999,8 +996,8 @@ def test_muting_an_urgent_review_request_takes_its_paper_off_the_desk_and_leaves
     assert papers_in(muted, "needs_me") == ()
     assert ([paper.id for paper in muted.muted], find_place(muted, PR_ID)) == ([PR_ID], "muted")
     assert muted.tab_title == "Desk"
-    # The module reads the same: the row, and the count of what's to review.
-    assert row_numbers_by_group_id(muted) == {"your_move": ["#412", "#418"]}
+    # The module reads the same.
+    assert row_numbers_by_group_id(muted) == {"to_review": ["#412", "#418"]}
     assert muted.reviews == on_desk.reviews
 
 
@@ -1011,7 +1008,7 @@ def test_prefs_left_from_when_every_pull_request_was_a_paper_do_nothing_to_one_t
     }
     desk = view(prs=[pr(418), my_pr(430)], prefs=prefs)
     assert (desk.muted, desk.put_away) == ((), ())
-    assert row_numbers_by_group_id(desk) == {"your_move": ["#418"], "waiting_on_others": ["#430"]}
+    assert row_numbers_by_group_id(desk) == {"to_review": ["#418"], "mine": ["#430"]}
 
 
 # --- what changed since Peter's last look -------------------------------------
@@ -1587,14 +1584,8 @@ def test_a_pull_request_an_agent_is_autonomerging_says_since_when_and_is_not_my_
         "#3": ("autonomerging", "since 2d", "auto"),
         "#4": ("merge", "", "go"),  # nobody is autonomerging it
     }
-    # The agent merges and answers them, so they're not Peter's move, and not counted as his.
-    assert row_numbers_by_group_id(desk)["your_move"] == ["#4"]
-    assert set(row_numbers_by_group_id(desk)["waiting_on_others"]) == {"#1", "#2", "#3"}
-    assert [(counter.label, counter.count) for counter in desk.reviews.counters][1:3] == [
-        ("need your reply", 0),
-        ("ready to merge", 1),
-    ]
-
+    # The agent merges and answers them, so they're not Peter's move.
+    assert my_move_numbers(desk) == ["#4"]
 
 def test_only_my_own_pull_requests_are_autonomerged_and_a_quiet_draft_keeps_its_age() -> None:
     desk = autonomerging_view([pr(1, ready_ago=3 * DAY), my_pr(2, updated_ago=6 * DAY, draft=True)], {1: HOUR, 2: HOUR})
@@ -1606,11 +1597,9 @@ def test_only_my_own_pull_requests_are_autonomerged_and_a_quiet_draft_keeps_its_
     assert (draft.next_step_label, draft.volatile.autonomerging_since_label, draft.volatile.wait_label) == (
         "autonomerging", "since 60m", "6d",
     )
-    assert row_numbers_by_group_id(desk) == {"your_move": ["#1"], "drafts": ["#2"]}
-    replied_to = autonomerging_view([my_pr(2, draft=True, needs_reply=True)], {2: HOUR})
-    (drafts,) = replied_to.reviews.groups
-    assert drafts.note == 'a draft that needs your reply is in "Your move", unless an agent is autonomerging it'
-
+    assert my_move_numbers(desk) == ["#1"]
+    # A draft that needs my reply is the agent's to answer too.
+    assert my_move_numbers(autonomerging_view([my_pr(2, draft=True, needs_reply=True)], {2: HOUR})) == []
 
 def test_after_three_days_of_autonomerging_a_pull_request_is_mine_to_chase() -> None:
     desk = autonomerging_view([my_pr(1), my_pr(2)], {1: 3 * DAY, 2: 3 * DAY - 60})
@@ -1618,16 +1607,7 @@ def test_after_three_days_of_autonomerging_a_pull_request_is_mine_to_chase() -> 
         "#1": ("chase: autonomerging", "since 3d", "chase"),
         "#2": ("autonomerging", "since 2d", "auto"),
     }
-    assert row_numbers_by_group_id(desk) == {"your_move": ["#1"], "waiting_on_others": ["#2"]}
-
-    # One to chase that's ready to merge is counted as ready to merge again, and listed once.
-    ready = autonomerging_view([my_pr(1, ready_to_merge=True), my_pr(2, needs_reply=True)], {1: 4 * DAY, 2: 4 * DAY})
-    assert row_numbers_by_group_id(ready) == {"your_move": ["#1", "#2"]}
-    assert [(counter.label, counter.count) for counter in ready.reviews.counters][1:3] == [
-        ("need your reply", 1),
-        ("ready to merge", 1),
-    ]
-
+    assert my_move_numbers(desk) == ["#1"]
 
 def test_how_long_it_has_been_autonomerging_is_time_text_and_chase_is_a_change() -> None:
     def row_after(ago: float) -> PrRowView:

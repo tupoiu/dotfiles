@@ -115,7 +115,7 @@ class Fixture:
     def review_rows(self) -> dict[str, dict[str, Any]]:
         """The rows of the reviews module, by the pull request's paper id."""
         view = self.client.get("/api/desk").json()
-        return {row["id"]: row for group in view["reviews"]["groups"] for row in group["rows"]}
+        return {row["id"]: row for group in view["reviews"]["groups"] for pr_list in group["lists"] for row in pr_list["rows"]}
 
     def write_note(self, text: str) -> str:
         """Write a note through the API. The answer is its paper id."""
@@ -335,7 +335,7 @@ def test_the_refresh_button_asks_github_now_and_answers_with_the_desk(fx: Fixtur
     answer = fx.client.post("/api/reviews/refresh")
     assert answer.status_code == 200
     assert fx.source.forced == [False, True]
-    rows = [row["number_label"] for group in answer.json()["reviews"]["groups"] for row in group["rows"]]
+    rows = [row["number_label"] for group in answer.json()["reviews"]["groups"] for pr_list in group["lists"] for row in pr_list["rows"]]
     assert rows == ["#418", "#430"]
 
     # When GitHub can't be asked, the rows stay and the desk says why.
@@ -1089,7 +1089,7 @@ def test_a_row_is_marked_when_desk_first_fetched_its_pull_request_after_the_last
     def look_at_rows() -> dict[str, bool]:
         """Look at the desk. The answer is which rows of the reviews module are marked."""
         view = fx.client.post("/api/look").json()
-        return {row["id"]: row["changed_since_look"] for group in view["reviews"]["groups"] for row in group["rows"]}
+        return {row["id"]: row["changed_since_look"] for group in view["reviews"]["groups"] for pr_list in group["lists"] for row in pr_list["rows"]}
 
     old, new, mine = "pr:acme/widgets#412", "pr:acme/widgets#418", "pr:acme/widgets#430"
     fx.source.prs = [fx.pr(412, ready_ago=HOUR)]

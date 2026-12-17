@@ -21,5 +21,5 @@ module say "autonomerging since 5h":
   you've put that on his desk. desk doesn't stop by itself when a pull request
   merges; the row goes with the pull request, and the entry stays in the list
   until you stop it.
-- After 3 days the row says "chase: autonomerging since 3d" in red and moves
-  to "Your move": it's taking too long, and Peter should ask you about it.
+- After 3 days the row says "chase: autonomerging since 3d" in red and gets the blue
+  left edge of a row that's Peter's move: it's taking too long, and Peter should ask you about it.

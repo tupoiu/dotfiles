@@ -74,24 +74,23 @@
   said, so a post that changes it is a change like any other: the paper is
   outlined, and it comes back if it was put away. A paper that goes from low
   priority to normal moves to the section its state gives it, open.
-- **The reviews module**: "Reviews" is a dark screen in the look of diffweb's
+- **The reviews module**: "Reviews" is a light sheet in the look of diffweb's
   HUD, with every pull request as a row: the ones that wait for your review,
   and your own open ones. Nothing in it can be muted, contracted or put away.
-  - Across the top are four counts: "to review", "need your reply", "ready to
-    merge" and "CI failing". A count of 0 is grey.
-  - The rows are in three groups, and a group with no rows isn't drawn:
-    - "Your move": the review requests, longest waiting first; then your pull
-      requests that an agent has been autonomerging for 3 days; then the
-      ones that are ready to merge; then the ones that need your reply,
-      drafts too. One that an agent is autonomerging isn't your move before
-      those 3 days, whatever it waits for: it's in "Waiting on others" or
-      "Drafts", and isn't in the counts of what's yours. After them it's
-      counted again, if it's ready to merge or needs your reply. Only your
-      own pull requests can be autonomerged: a review request's row doesn't
-      change.
-    - "Waiting on others": your other open pull requests.
-    - "Drafts": your other drafts.
-    - Your own are ordered by when they last changed, newest first.
+  - The rows are in the HUD's sections, each with its count beside its
+    heading, and a section with no rows isn't drawn:
+    - "Waiting for my review": the review requests, longest waiting first.
+    - "My open PRs": your own, drafts too, under a heading for each repo, and
+      in each repo ordered by when they last changed, newest first.
+  - A row's left edge is blue when it's your move: every review request, and
+    your own pull requests that are ready to merge, that need your reply
+    (drafts too), or that an agent has been autonomerging for 3 days. One that
+    an agent is autonomerging isn't your move before those 3 days, whatever
+    it waits for. Only your own pull requests can be autonomerged: a review
+    request's row doesn't change.
+  - The left edge is amber on a row that's new since the look before your
+    last one. A row that's both has the top half of its edge blue and the
+    bottom half amber. The module's top bar says what the two colours mean.
   - The button in its top right corner, the one diffweb's HUD has, asks
     GitHub again now. The rows it answers with are drawn straight away, not
     held for the update button: you asked for them. Papers are still held.
@@ -100,7 +99,8 @@
       pull request and grey for a draft. It links to GitHub. Beside it is
       diffweb's icon, which links to diffweb's page for the pull request.
     - The title in full, which links to diffweb's page for the pull request.
-      Under it: the repo; "by @jon",
+      Under it: the repo, on a review request (your own are under their
+      repo's heading); "by @jon",
       the author, on a review request; "approved", "changes requested" or
       "✓ ready to merge"; and the worktree on this machine that's on its
       branch, which links to that worktree's diff on diffweb.
@@ -115,11 +115,10 @@
       after 3 days "chase: autonomerging since 3d" in red.
     - The last activity, by anyone: "amy approved · 2h", "you committed · 5m".
       On a review request, its author is "author" there.
-    - The reviewers, in a column of their own with one reviewer to a line.
-      Under "reviewed" is
+    - The reviewers, as the HUD draws them. After "reviewed" is
       everyone who reviewed it, marked ✓ approved, ✗ changes requested,
-      ○ commented, or struck through when the review was dismissed. Under
-      "waiting on" is everyone still asked, people and teams. You are "you".
+      ○ commented, or struck through when the review was dismissed. After
+      "waiting on", on a line of its own, is everyone still asked, people and teams. You are "you".
     - How long it has waited: "ignored 3d" on a review request that's
       flagged, counted from when your review was last asked for; "ready 3h"
       on one that isn't, counted from when it became ready for review; and on
@@ -128,8 +127,7 @@
     reply when someone other than you spoke last and it wasn't an approval;
     bots don't count.
   - A change to a row (other than its ages) is held until you press the
-    update button, like a change to a paper, and counts in "Show 3 updates". A row that's new
-    since the look before your last one has an amber left edge.
+    update button, like a change to a paper, and counts in "Show 3 updates".
   - "checked 40s ago" is how long since desk last got the pull requests from
     diffweb.
 - **Pull requests in "Needs me"**: a review request that's URGENT is also a

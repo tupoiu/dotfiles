@@ -422,35 +422,39 @@ class PrRowView:
     worktree_url: str | None  # diffweb's page for that worktree's diff
     # It's new in the module since Peter's last look.
     changed_since_look: bool
+    # It waits for me: my review, my merge, my reply, or my chasing the agent that's autonomerging it.
+    is_my_move: bool
     volatile: PrRowVolatile
     # Changes exactly when something other than `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
 
 @dataclass(frozen=True)
-class PrGroupView:
-    """The rows under one heading of the reviews module."""
+class PrListView:
+    """Some of a group's rows, under a smaller heading of their own."""
 
-    id: Literal["your_move", "waiting_on_others", "drafts"]
-    title: str
+    heading: str  # the repo of every row in it: "acme/widgets". "": the group's rows aren't split by repo
     rows: tuple[PrRowView, ...]
-    note: str = ""  # beside the heading. "": none
 
 
 @dataclass(frozen=True)
-class ReviewCounterView:
-    """One of the counts across the top of the reviews module."""
+class PrGroupView:
+    """The rows under one heading of the reviews module, which are the HUD's sections."""
 
-    count: int
-    label: str  # "to review"
-    tone: Literal["ask", "reply", "go", "fail"]  # the colour of a count that isn't 0
+    id: Literal["to_review", "mine"]
+    title: str
+    count: int  # how many rows it has, across its lists
+    lists: tuple[PrListView, ...]
+
+    @property
+    def rows(self) -> tuple[PrRowView, ...]:
+        return tuple(row for pr_list in self.lists for row in pr_list.rows)
 
 
 @dataclass(frozen=True)
 class ReviewsView:
     """The reviews module: every pull request that waits for my review, and every open one of mine."""
 
-    counters: tuple[ReviewCounterView, ...]
     groups: tuple[PrGroupView, ...]  # a group with no rows is left out
     checked_label: str  # "checked 40s ago". "": the pull requests were never fetched
 
@@ -1329,6 +1333,16 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
         since = autonomerging_since(pr)
         return since is not None and not _is_to_chase(since, now)
 
+    mine = [pr for pr in snapshot.prs if pr.mine]
+    # One that an agent is autonomerging is the agent's to merge or answer, until it's to chase.
+    # A draft that needs my reply is mine to move too.
+    mine_my_move = [
+        pr
+        for pr in mine
+        if _is_to_chase(autonomerging_since(pr), now)
+        or (not is_with_agent(pr) and (pr.ready_to_merge or pr.needs_reply))
+    ]
+
     def rows_of(prs: Sequence[PullRequest]) -> tuple[PrRowView, ...]:
         return tuple(
             _pr_row(
@@ -1337,51 +1351,29 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
                 diffweb_url,
                 now,
                 changed_since_look=_is_since_look(snapshot.first_fetched_at_by_paper_id.get(pr.paper_id), looked_at),
+                is_my_move=not pr.mine or pr in mine_my_move,
                 autonomerging_since=autonomerging_since(pr),
             )
             for pr in prs
         )
 
-    def quietest_last(prs: Sequence[PullRequest]) -> list[PullRequest]:
-        return sorted(prs, key=lambda pr: -pr.updated_at)
-
-    mine = [pr for pr in snapshot.prs if pr.mine]
     # The longest ignored first: the urgent ones, then the important ones, then the rest.
     to_review = sorted((pr for pr in snapshot.prs if not pr.mine), key=lambda pr: pr.waiting_since)
-    # One that an agent is autonomerging is the agent's to merge or answer, until it's to chase.
-    not_with_agent = [pr for pr in mine if not is_with_agent(pr)]
-    to_chase = quietest_last([pr for pr in mine if _is_to_chase(autonomerging_since(pr), now)])
-    to_merge = quietest_last([pr for pr in not_with_agent if pr.ready_to_merge])
-    # A draft that needs my reply is mine to move too.
-    to_reply = quietest_last([pr for pr in not_with_agent if pr.needs_reply and not pr.ready_to_merge])
-    # One to chase is counted as ready to merge or needing my reply too, when it is: it's listed once.
-    mine_my_move = [*to_chase, *(pr for pr in [*to_merge, *to_reply] if pr not in to_chase)]
-    mine_not_my_move = [pr for pr in mine if pr not in mine_my_move]
+    # As the HUD lists them: by repo, and in each the one that changed last first.
+    mine_by_repo: dict[str, list[PullRequest]] = {}
+    for pr in sorted(mine, key=lambda pr: (pr.repo.lower(), -pr.updated_at)):
+        mine_by_repo.setdefault(pr.repo, []).append(pr)
     groups = (
-        PrGroupView("your_move", "Your move", rows_of([*to_review, *mine_my_move])),
-        PrGroupView("waiting_on_others", "Waiting on others", rows_of(quietest_last([pr for pr in mine_not_my_move if not pr.draft]))),
+        PrGroupView("to_review", "Waiting for my review", len(to_review), (PrListView("", rows_of(to_review)),)),
         PrGroupView(
-            "drafts",
-            "Drafts",
-            rows_of(quietest_last([pr for pr in mine_not_my_move if pr.draft])),
-            # The exception is said only when there's one of them among these drafts.
-            note='a draft that needs your reply is in "Your move"'
-            + (
-                ", unless an agent is autonomerging it"
-                if any(pr.draft and pr.needs_reply and is_with_agent(pr) for pr in mine)
-                else ""
-            ),
+            "mine",
+            "My open PRs",
+            len(mine),
+            tuple(PrListView(repo, rows_of(prs)) for repo, prs in mine_by_repo.items()),
         ),
     )
-    failing_count = sum(pr.ci in ("FAILURE", "ERROR") for pr in snapshot.prs)
     return ReviewsView(
-        counters=(
-            ReviewCounterView(len(to_review), "to review", "ask"),
-            ReviewCounterView(len(to_reply), "need your reply", "reply"),
-            ReviewCounterView(len(to_merge), "ready to merge", "go"),
-            ReviewCounterView(failing_count, "CI failing", "fail"),
-        ),
-        groups=tuple(group for group in groups if group.rows),
+        groups=tuple(group for group in groups if group.count),
         checked_label=f"checked {_duration_short(now - snapshot.fetched_at)} ago" if snapshot.fetched_at is not None else "",
     )
 
@@ -1392,6 +1384,7 @@ def _pr_row(
     diffweb_url: str | None,
     now: float,
     changed_since_look: bool,
+    is_my_move: bool,
     autonomerging_since: float | None = None,
 ) -> PrRowView:
     """`autonomerging_since`: when an agent said it started autonomerging it, which is only said of
@@ -1449,6 +1442,7 @@ def _pr_row(
         worktree_name=pr.worktree.name if pr.worktree else "",
         worktree_url=_diffweb_worktree_url(diffweb_url, pr.worktree) if diffweb_url and pr.worktree else None,
         changed_since_look=changed_since_look,
+        is_my_move=is_my_move,
         volatile=PrRowVolatile(
             activity_age=_duration_short(now - pr.last_activity.happened_at) if pr.last_activity else "",
             autonomerging_since_label=f"since {_duration_short(now - autonomerging_since)}" if autonomerging_since is not None else "",

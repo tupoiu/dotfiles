@@ -1218,28 +1218,30 @@ body { padding-block-end: 44px; }
 
 /* --- the reviews module ------------------------------------------------------ */
 
-/* A dark screen set into the desk, in the look of diffweb's HUD: every pull request as a row.
-   (The third reviews mockup: desk/mockups/reviews-mix.html.) */
+/* A light sheet set into the desk, in the look of diffweb's HUD: every pull request as a row. */
 .reviews-screen {
-  --screen: #0e1713;
-  --screen-line: #22332a;
-  --screen-row-line: #16231c;
-  --screen-row-border: #2e4438; /* between two rows: lighter than the screen's other lines, so each row is told apart */
-  --screen-text: #cfe3d4;
-  --screen-bright: #e6f1e8;
-  --screen-muted: #8fb39c;
-  --screen-dim: #6f9580;
-  --screen-green: #63e08d;
-  --screen-amber: #f0b952;
-  --screen-red: #ff7a6b;
-  --screen-blue: #7fcfe6;
+  --screen: #ffffff;
+  --screen-line: #d0d7de;
+  --screen-row-line: #f6f8fa;
+  --screen-row-border: #e4e8ec; /* between two rows */
+  --screen-text: #1f2328;
+  --screen-bright: #1f2328;
+  --screen-muted: #57606a;
+  --screen-dim: #6e7781;
+  --screen-green: #1a7f37;
+  --screen-amber: #9a6700;
+  --screen-red: #cf222e;
+  --screen-blue: #0969da;
+  --sans: "DM Sans", system-ui, sans-serif; /* titles and headings; the rest is mono */
+  --edge-my-move: #218bff;
+  --edge-new: #d4a72c;
   overflow: hidden;
   max-width: 1180px;
   padding-block-end: 6px;
-  border: 2px solid #1b1f1b;
-  border-radius: 8px;
+  border: 1px solid #b9ad97;
+  border-radius: 4px;
   background: var(--screen);
-  box-shadow: 0 3px #0c0f0c, 0 8px 13px -3px #3c302c80, inset 0 0 0 1px #2a3a31;
+  box-shadow: 0 2px 5px #49341e26;
   color: var(--screen-text);
   font: 500 .72rem/1.35 var(--mono);
 }
@@ -1274,54 +1276,50 @@ body { padding-block-end: 44px; }
 .reviews-refresh.is-spinning { animation: reviews-refresh-spin .8s linear infinite; }
 @keyframes reviews-refresh-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .reviews-refresh.is-spinning { animation: none; opacity: .5; } }
-.reviews-live { width: 7px; height: 7px; border-radius: 50%; background: var(--screen-green); box-shadow: 0 0 6px var(--screen-green); }
-
-.review-counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--screen-line); }
-.review-counter { display: flex; align-items: baseline; gap: 9px; padding: 8px 12px 7px; }
-.review-counter + .review-counter { border-left: 1px solid var(--screen-line); }
-.review-counter b { font: 600 1.3rem/1 var(--mono); }
-.review-counter b.zero { color: #4d6156; }
-.review-counter b.ask { color: var(--screen-blue); }
-.review-counter b.reply { color: var(--screen-amber); }
-.review-counter b.go { color: var(--screen-green); }
-.review-counter b.fail { color: var(--screen-red); }
-.review-counter span { color: var(--screen-muted); font-size: .65rem; letter-spacing: .1em; text-transform: uppercase; }
+.reviews-live { width: 7px; height: 7px; border-radius: 50%; background: var(--screen-green); }
+/* What the colours of a row's left edge mean. */
+.reviews-edge-key { display: flex; gap: 12px; margin-inline-start: 6px; letter-spacing: .03em; text-transform: none; }
+.edge-key { padding-inline-start: 7px; border-inline-start: 3px solid; }
+.edge-key.my-move { border-color: var(--edge-my-move); }
+.edge-key.new { border-color: var(--edge-new); }
 
 .review-group-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  margin: 13px 12px 3px;
-  color: #6fa884;
-  font: 600 .68rem/1.4 var(--mono);
-  letter-spacing: .13em;
-  text-transform: uppercase;
+  margin: 14px 12px 4px;
+  color: var(--screen-text);
+  font: 700 .86rem/1.4 var(--sans);
 }
-.review-group-title b { color: var(--screen-text); }
-.review-group-note { margin-inline-start: auto; color: var(--screen-dim); font-weight: 500; letter-spacing: .03em; text-transform: none; }
+.review-group-count { padding: 0 7px; border: 1px solid var(--screen-line); border-radius: 999px; color: var(--screen-muted); font: 500 .66rem/1.5 var(--mono); }
+.review-repo-heading { margin: 8px 12px 2px; color: var(--screen-muted); font: 500 .68rem/1.4 var(--mono); }
 .reviews-empty { margin: 0; padding: 12px; color: var(--screen-muted); }
 
 /* A pull request: its number, what it is, CI, what it waits for, the last activity, its
    reviewers stacked one to a line, and how long it has waited. */
 .review-row {
   display: grid;
-  grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 7.4rem minmax(0, 11.5rem) minmax(0, 14rem) 5.4rem;
+  grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 7.4rem minmax(0, 10rem) minmax(0, 18rem) 5.4rem;
   align-items: start;
   gap: 0 12px;
   padding: 6px 12px;
   border-top: 1px solid var(--screen-row-border);
 }
-.review-row:hover { background: #16261e; }
-.review-row.is-changed-since-look { box-shadow: inset 3px 0 var(--screen-amber); }
+.review-row:hover { background-color: var(--screen-row-line); }
+/* Its left edge: blue when it's my move, amber when it's new since my last look, half of each when it's both. */
+.review-row.is-my-move, .review-row.is-changed-since-look { background: linear-gradient(var(--edge-top), var(--edge-top) 50%, var(--edge-bottom) 50%) left / 3px 100% no-repeat; }
+.review-row.is-my-move { --edge-top: var(--edge-my-move); --edge-bottom: var(--edge-my-move); }
+.review-row.is-changed-since-look { --edge-top: var(--edge-new); --edge-bottom: var(--edge-new); }
+.review-row.is-my-move.is-changed-since-look { --edge-top: var(--edge-my-move); --edge-bottom: var(--edge-new); }
 .review-head { padding-block: 0 2px; border-top: 0; color: var(--screen-dim); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; }
 .review-head:hover { background: none; }
 .review-head > :last-child { text-align: end; }
 
 .review-pr { display: flex; align-items: center; gap: 5px; }
 /* diffweb's PR chip, as on a pull request's paper: green and filled when it's open, grey when it's a draft. */
-.review-number { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; background: #12301f; color: var(--screen-green); font-weight: 700; white-space: nowrap; }
-.review-number.is-draft { background: none; color: #8a9d93; }
-.review-title { display: block; color: var(--screen-bright); font: 500 .86rem/1.35 var(--sans); overflow-wrap: anywhere; }
+.review-number { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; background: #dafbe1; color: var(--screen-green); font-weight: 700; white-space: nowrap; }
+.review-number.is-draft { background: none; color: var(--screen-dim); }
+.review-title { display: block; color: var(--screen-bright); font: 500 .8rem/1.35 var(--sans); overflow-wrap: anywhere; }
 .review-under-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-block-start: 2px; font-size: .66rem; }
 .review-diffweb:hover .entry-icon, .review-diffweb:focus-visible .entry-icon { outline: 2px solid var(--screen-blue); outline-offset: 1px; }
 .review-repo { color: var(--screen-dim); }
@@ -1329,14 +1327,14 @@ body { padding-block-end: 44px; }
 .review-decision { font-weight: 600; }
 .review-decision.approved { color: var(--screen-green); }
 .review-decision.changes { color: var(--screen-red); }
-.review-worktree { max-width: 100%; padding: 0 6px; border-radius: 999px; background: #13283a; color: #8ec5f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reviews-screen a.review-worktree { color: #8ec5f0; }
+.review-worktree { max-width: 100%; padding: 0 6px; border-radius: 999px; background: #ddf4ff; color: var(--screen-blue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reviews-screen a.review-worktree { color: var(--screen-blue); }
 
 .review-ci.pass { color: var(--screen-green); }
 .review-ci.fail { color: var(--screen-red); }
 .review-ci.run { color: var(--screen-amber); }
 /* It wraps inside its column whatever the font: it's never drawn over the last activity. */
-.review-next-step { display: grid; color: #5f7a6a; font-weight: 600; overflow-wrap: anywhere; }
+.review-next-step { display: grid; color: var(--screen-dim); font-weight: 600; overflow-wrap: anywhere; }
 .review-since { color: var(--screen-muted); font-size: .66rem; font-weight: 500; white-space: nowrap; }
 .review-since:empty { display: none; }
 .review-next-step.ask { color: var(--screen-blue); }
@@ -1350,15 +1348,15 @@ body { padding-block-end: 44px; }
 .review-wait.warn { color: var(--screen-amber); font-weight: 600; }
 .review-wait.late { color: var(--screen-red); font-weight: 600; }
 
-/* The reviewers column: under each word, its reviewers, one to a line. */
-.review-reviewers { display: grid; gap: 5px; font-size: .66rem; }
-.reviewer-group { display: grid; justify-items: start; gap: 2px; }
+/* The reviewers column: after each word, its reviewers, as the HUD draws them. */
+.review-reviewers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: .66rem; }
+.reviewer-group { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; }
 .reviewer-group-label { color: var(--screen-dim); }
-.reviewer { max-width: 100%; padding: 0 5px; border: 1px solid #2c4236; border-radius: 3px; color: var(--screen-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reviewer { max-width: 100%; padding: 0 5px; border: 1px solid var(--screen-line); border-radius: 3px; color: var(--screen-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reviewer-mark { margin-inline-end: 4px; }
-.reviewer.approved { border-color: #2f6b45; color: var(--screen-green); }
-.reviewer.changes { border-color: #7a3a33; color: var(--screen-red); }
-.reviewer.commented { border-color: #2f5d6b; color: var(--screen-blue); }
+.reviewer.approved { border-color: #4ac26b; color: var(--screen-green); }
+.reviewer.changes { border-color: #ff8182; color: var(--screen-red); }
+.reviewer.commented { border-color: #54aeff; color: var(--screen-blue); }
 .reviewer.dismissed { color: var(--screen-dim); text-decoration: line-through; }
 .reviewer.team { background: var(--screen-row-line); color: var(--screen-text); }
 
@@ -1370,7 +1368,4 @@ body { padding-block-end: 44px; }
   .review-wait { grid-column: 3; grid-row: 1; }
   .review-ci, .review-next-step, .review-activity, .review-reviewers { grid-column: 2; }
   .review-ci:empty, .review-next-step:not(:has(span:not(:empty))), .review-activity:empty, .review-reviewers:empty { display: none; }
-  .review-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .review-counter:nth-child(3) { border-left: 0; }
-  .review-counter:nth-child(n + 3) { border-top: 1px solid var(--screen-line); }
 }
