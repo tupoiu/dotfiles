@@ -863,7 +863,7 @@ def test_the_module_draws_each_pull_request_as_a_row_in_its_group(
     # The left edge: a review request is my move, and my own that waits on others isn't.
     expect(review_row(page, 418)).to_have_class(re.compile(r"\bis-my-move\b"))
     expect(review_row(page, 430)).not_to_have_class(re.compile(r"\bis-my-move\b"))
-    expect(page.locator(".reviews-edge-key")).to_have_text("your movenew since you looked")
+    expect(page.locator(".reviews-edge-legend")).to_have_text("your movenew since you looked")
     expect(page.locator(".reviews-checked")).to_have_text(re.compile(r"^checked \d+s ago$"))
 
     to_review = page.locator('.review-rows[data-review-group="to_review"]').locator(review_row(page, 418))
@@ -879,6 +879,43 @@ def test_the_module_draws_each_pull_request_as_a_row_in_its_group(
     expect(waiting.get_by_role("img", name="CI failed")).to_have_text("✗")
     expect(page.locator('.review-rows[data-review-group="mine"]').locator(review_row(page, 431))).to_be_visible()
     expect(review_row(page, 431).locator(".review-number")).to_have_class(re.compile("is-draft"))
+
+
+def test_with_a_server_from_before_sublists_the_page_draws_each_groups_rows(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request(), reviewed_pr()]
+    desk.refresh_prs()
+
+    def as_before_sublists(route: sync_api.Route) -> None:
+        view = route.fetch().json()
+        for group in view["reviews"]["groups"]:
+            del group["sublists"], group["count"]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(view))
+
+    page.route("**/api/desk", as_before_sublists)
+    without_looks(page)
+    page.goto(url)
+    expect(page.locator(".review-group-title")).to_have_text(["Waiting for my review 1", "My open PRs 1"])
+    expect(review_row(page, 418)).to_be_visible()
+    expect(review_row(page, 430)).to_be_visible()
+    expect(page.locator(".review-repo-heading")).to_have_count(0)
+    poll(page)
+    expect(review_row(page, 430)).to_be_visible()
+
+
+def test_a_row_with_a_coloured_edge_still_has_the_hover_background(
+    page: sync_api.Page, desk: Desk, pr_source: FakePrSource, url: str
+) -> None:
+    pr_source.prs = [review_request()]
+    desk.refresh_prs()
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(url)
+    row = review_row(page, 418)
+    expect(row).to_have_class(re.compile(r"\bis-my-move\b"))
+    expect(row).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    row.hover()
+    expect(row).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
 
 
 @pytest.mark.parametrize("width", [390, 1440])

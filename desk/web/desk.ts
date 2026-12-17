@@ -111,7 +111,7 @@ type OffDeskPaper = { id: string; title: string; label: string };
 type Section = { id: string; title: string; papers: Paper[] };
 // An action from the action log, as the undo or the redo button offers it.
 type ActionView = { paper_id: string; label: string; done_label: string };
-// One line of a row's reviewers column, and the reviewers that one word ("by", "reviewed", "waiting on") covers.
+// One reviewer in a row's reviewers column, and the reviewers that one word ("reviewed", "waiting on") covers.
 type Reviewer = { label: string; mark: string; tone: string; tooltip: string };
 type ReviewerGroup = { label: string; reviewers: Reviewer[] };
 type Ci = { mark: string; tone: string; tooltip: string };
@@ -140,8 +140,17 @@ type PrRow = {
   fingerprint: string;
 };
 // Some of a group's rows under a heading of their own: a repo's. "": the group isn't split by repo.
-type PrList = { heading: string; rows: PrRow[] };
-type PrGroup = { id: string; title: string; count: number; lists: PrList[] };
+type PrSublist = { heading: string; rows: PrRow[] };
+// `rows` is every row of `sublists`. A server from before sublists sends only `rows`, with no `count`.
+type PrGroup = { id: string; title: string; count?: number; sublists?: PrSublist[]; rows?: PrRow[] };
+
+function sublistsOf(group: PrGroup): PrSublist[] {
+  return group.sublists ?? [{ heading: "", rows: group.rows ?? [] }];
+}
+
+function rowsOf(group: PrGroup): PrRow[] {
+  return sublistsOf(group).flatMap((sublist) => sublist.rows);
+}
 type Reviews = { groups: PrGroup[]; checked_label: string };
 type DeskView = {
   sections: Section[];
@@ -1012,16 +1021,16 @@ function newTabLink(className: string, text: string, url: string, tooltip = ""):
 function reviewersColumn(groups: ReviewerGroup[]): HTMLElement {
   const column = el("div", "review-reviewers");
   for (const group of groups) {
-    const stack = el("div", "reviewer-group");
-    stack.append(el("span", "reviewer-group-label", group.label));
+    const groupNode = el("div", "reviewer-group");
+    groupNode.append(el("span", "reviewer-group-label", group.label));
     for (const reviewer of group.reviewers) {
-      const line = el("span", `reviewer ${reviewer.tone}`.trim());
-      if (reviewer.mark) line.append(el("span", "reviewer-mark", reviewer.mark));
-      line.append(reviewer.label);
-      line.title = reviewer.tooltip;
-      stack.append(line);
+      const chip = el("span", `reviewer ${reviewer.tone}`.trim());
+      if (reviewer.mark) chip.append(el("span", "reviewer-mark", reviewer.mark));
+      chip.append(reviewer.label);
+      chip.title = reviewer.tooltip;
+      groupNode.append(chip);
     }
-    column.append(stack);
+    column.append(groupNode);
   }
   return column;
 }
@@ -1141,10 +1150,10 @@ async function refreshReviews(): Promise<void> {
 }
 
 /** What the colours of a row's left edge mean. */
-function reviewsEdgeKey(): HTMLElement {
-  const key = el("span", "reviews-edge-key");
-  key.append(el("span", "edge-key my-move", "your move"), el("span", "edge-key new", "new since you looked"));
-  return key;
+function reviewsEdgeLegend(): HTMLElement {
+  const legend = el("span", "reviews-edge-legend");
+  legend.append(el("span", "edge-legend-entry my-move", "your move"), el("span", "edge-legend-entry new", "new since you looked"));
+  return legend;
 }
 
 function reviewsScreen(reviews: Reviews): HTMLElement {
@@ -1153,7 +1162,7 @@ function reviewsScreen(reviews: Reviews): HTMLElement {
   bar.append(
     el("span", "reviews-live"),
     el("b", "", "Pull requests"),
-    reviewsEdgeKey(),
+    reviewsEdgeLegend(),
     el("span", "reviews-checked", reviews.checked_label),
     reviewsRefreshButton,
   );
@@ -1163,14 +1172,14 @@ function reviewsScreen(reviews: Reviews): HTMLElement {
   for (const name of ["pr", "title", "ci", "next", "last activity", "reviewers", "waiting"]) head.append(el("span", "", name));
   reviews.groups.forEach((group, groupIndex) => {
     const heading = el("h3", "review-group-title");
-    heading.append(group.title, " ", el("span", "review-group-count", String(group.count)));
+    heading.append(group.title, " ", el("span", "review-group-count", String(group.count ?? rowsOf(group).length)));
     const rows = el("div", "review-rows");
     rows.dataset.reviewGroup = group.id;
     // The columns are named once, above the module's first rows.
     if (groupIndex === 0) rows.append(head);
-    for (const list of group.lists) {
-      if (list.heading) rows.append(el("h4", "review-repo-heading", list.heading));
-      rows.append(...list.rows.map((row) => reviewRow(row, list.heading !== "")));
+    for (const sublist of sublistsOf(group)) {
+      if (sublist.heading) rows.append(el("h4", "review-repo-heading", sublist.heading));
+      rows.append(...sublist.rows.map((row) => reviewRow(row, sublist.heading !== "")));
     }
     screen.append(heading, rows);
   });
@@ -1202,7 +1211,7 @@ function reviewsArea(surface: HTMLElement, reviews: Reviews): HTMLElement {
   }
   const checked = area.querySelector<HTMLElement>(".reviews-checked");
   if (checked && checked.textContent !== reviews.checked_label) checked.textContent = reviews.checked_label;
-  for (const row of reviews.groups.flatMap((group) => group.lists.flatMap((list) => list.rows))) {
+  for (const row of reviews.groups.flatMap(rowsOf)) {
     const node = area.querySelector<HTMLElement>(`[data-review-row="${CSS.escape(row.id)}"]`);
     if (node) updateRowTimeText(node, row);
   }
@@ -1695,7 +1704,7 @@ function appearanceByPaperId(view: DeskView): Map<string, string> {
   // A pull request's row in the reviews module is part of how it appears, with the group it's in.
   // One that also has a paper is still one pull request.
   for (const group of view.reviews?.groups ?? []) {
-    for (const row of group.lists.flatMap((list) => list.rows)) {
+    for (const row of rowsOf(group)) {
       appearanceById.set(row.id, `${appearanceById.get(row.id) ?? ""} in ${group.id}: ${row.fingerprint}`);
     }
   }
@@ -1744,7 +1753,7 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
   };
   const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
     latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;
-  const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap((group) => group.lists.flatMap((list) => list.rows)).map((row) => [row.id, row]));
+  const latestRowById = new Map((latest.reviews?.groups ?? []).flatMap(rowsOf).map((row) => [row.id, row]));
   const withRowTimeText = (row: PrRow): PrRow => {
     const latestRow = latestRowById.get(row.id);
     return latestRow && latestRow.fingerprint === row.fingerprint ? { ...row, volatile: latestRow.volatile } : row;
@@ -1756,7 +1765,8 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
         checked_label: latest.reviews?.checked_label ?? shown.reviews.checked_label,
         groups: shown.reviews.groups.map((group) => ({
           ...group,
-          lists: group.lists.map((list) => ({ ...list, rows: list.rows.map(withRowTimeText) })),
+          sublists: sublistsOf(group).map((sublist) => ({ ...sublist, rows: sublist.rows.map(withRowTimeText) })),
+          rows: undefined,
         })),
       },
     sections: shown.sections.map((section) => ({ ...section, papers: section.papers.map(withTimeText) })),
@@ -1814,7 +1824,10 @@ let pageIsOutdated = false;
 /** `serversPageBuild`: the X-Desk-Page-Build header of GET /api/desk. null from a server older than it. */
 function notePageBuild(serversPageBuild: string | null): void {
   const mine = document.documentElement.dataset.pageBuild;
-  if (mine && serversPageBuild && serversPageBuild !== mine) pageIsOutdated = true;
+  if (!mine || !serversPageBuild || serversPageBuild === mine) return;
+  pageIsOutdated = true;
+  // Said now, not at the next draw: an old page may not be able to draw what the server sends today.
+  offerReload();
 }
 
 /**
@@ -1825,13 +1838,14 @@ function notePageBuild(serversPageBuild: string | null): void {
 const updateButton = button("", () => (pageIsOutdated ? location.reload() : void look()));
 updateButton.className = "update-desk";
 
+function offerReload(): void {
+  updateButton.disabled = false;
+  updateButton.setAttribute("aria-label", "Reload: desk has changed");
+  updateButton.replaceChildren(el("span", "", "Reload: desk has changed"));
+}
+
 function setUpdateButtonLabel(held: HeldUpdates): void {
-  if (pageIsOutdated) {
-    updateButton.disabled = false;
-    updateButton.setAttribute("aria-label", "Reload: desk has changed");
-    updateButton.replaceChildren(el("span", "", "Reload: desk has changed"));
-    return;
-  }
+  if (pageIsOutdated) return offerReload();
   const label = held.count ? `Show ${held.count} update${held.count === 1 ? "" : "s"}` : "Up to date";
   const needsYouLabel = held.needsMeCount ? `${held.needsMeCount} need${held.needsMeCount === 1 ? "s" : ""} you` : "";
   // With nothing held there's nothing to press it for.

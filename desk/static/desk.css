@@ -1278,10 +1278,10 @@ body { padding-block-end: 44px; }
 @media (prefers-reduced-motion: reduce) { .reviews-refresh.is-spinning { animation: none; opacity: .5; } }
 .reviews-live { width: 7px; height: 7px; border-radius: 50%; background: var(--screen-green); }
 /* What the colours of a row's left edge mean. */
-.reviews-edge-key { display: flex; gap: 12px; margin-inline-start: 6px; letter-spacing: .03em; text-transform: none; }
-.edge-key { padding-inline-start: 7px; border-inline-start: 3px solid; }
-.edge-key.my-move { border-color: var(--edge-my-move); }
-.edge-key.new { border-color: var(--edge-new); }
+.reviews-edge-legend { display: flex; gap: 12px; margin-inline-start: 6px; letter-spacing: .03em; text-transform: none; }
+.edge-legend-entry { padding-inline-start: 7px; border-inline-start: 3px solid; }
+.edge-legend-entry.my-move { border-color: var(--edge-my-move); }
+.edge-legend-entry.new { border-color: var(--edge-new); }
 
 .review-group-title {
   display: flex;
@@ -1296,7 +1296,7 @@ body { padding-block-end: 44px; }
 .reviews-empty { margin: 0; padding: 12px; color: var(--screen-muted); }
 
 /* A pull request: its number, what it is, CI, what it waits for, the last activity, its
-   reviewers stacked one to a line, and how long it has waited. */
+   reviewers, and how long it has waited. */
 .review-row {
   display: grid;
   grid-template-columns: 6.4rem minmax(0, 1fr) .9rem 7.4rem minmax(0, 10rem) minmax(0, 18rem) 5.4rem;
@@ -1307,10 +1307,16 @@ body { padding-block-end: 44px; }
 }
 .review-row:hover { background-color: var(--screen-row-line); }
 /* Its left edge: blue when it's my move, amber when it's new since my last look, half of each when it's both. */
-.review-row.is-my-move, .review-row.is-changed-since-look { background: linear-gradient(var(--edge-top), var(--edge-top) 50%, var(--edge-bottom) 50%) left / 3px 100% no-repeat; }
-.review-row.is-my-move { --edge-top: var(--edge-my-move); --edge-bottom: var(--edge-my-move); }
-.review-row.is-changed-since-look { --edge-top: var(--edge-new); --edge-bottom: var(--edge-new); }
-.review-row.is-my-move.is-changed-since-look { --edge-top: var(--edge-my-move); --edge-bottom: var(--edge-new); }
+.review-row.is-my-move, .review-row.is-changed-since-look {
+  /* Not the `background` shorthand: that would take the hover's background colour away. */
+  background-image: linear-gradient(var(--edge-top-half), var(--edge-top-half) 50%, var(--edge-bottom-half) 50%);
+  background-position: left;
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+}
+.review-row.is-my-move { --edge-top-half: var(--edge-my-move); --edge-bottom-half: var(--edge-my-move); }
+.review-row.is-changed-since-look { --edge-top-half: var(--edge-new); --edge-bottom-half: var(--edge-new); }
+.review-row.is-my-move.is-changed-since-look { --edge-top-half: var(--edge-my-move); --edge-bottom-half: var(--edge-new); }
 .review-head { padding-block: 0 2px; border-top: 0; color: var(--screen-dim); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; }
 .review-head:hover { background: none; }
 .review-head > :last-child { text-align: end; }
@@ -1361,7 +1367,7 @@ body { padding-block-end: 44px; }
 .reviewer.team { background: var(--screen-row-line); color: var(--screen-text); }
 
 /* Too narrow for seven columns: the number, the title and the wait on one line, and the rest under the title. */
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .review-row { grid-template-columns: 6.4rem minmax(0, 1fr) 5.4rem; gap: 3px 10px; }
   .review-head { display: none; }
   .review-about { grid-column: 2; grid-row: 1; }

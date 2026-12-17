@@ -366,7 +366,7 @@ class ReviewerView:
 
 @dataclass(frozen=True)
 class ReviewerGroupView:
-    """The reviewers that one word covers, stacked under it: "by", "reviewed" or "waiting on"."""
+    """The reviewers that one word covers, drawn after it: "reviewed" or "waiting on"."""
 
     label: str
     reviewers: tuple[ReviewerView, ...]
@@ -430,7 +430,7 @@ class PrRowView:
 
 
 @dataclass(frozen=True)
-class PrListView:
+class PrSublistView:
     """Some of a group's rows, under a smaller heading of their own."""
 
     heading: str  # the repo of every row in it: "acme/widgets". "": the group's rows aren't split by repo
@@ -443,12 +443,14 @@ class PrGroupView:
 
     id: Literal["to_review", "mine"]
     title: str
-    count: int  # how many rows it has, across its lists
-    lists: tuple[PrListView, ...]
+    count: int  # how many rows it has, across its sublists
+    sublists: tuple[PrSublistView, ...]
+    # Every row of `sublists`, in order. A page opened before there were sublists reads it: without it
+    # that page stops at each poll, before it can offer its reload.
+    rows: tuple[PrRowView, ...] = ()
 
-    @property
-    def rows(self) -> tuple[PrRowView, ...]:
-        return tuple(row for pr_list in self.lists for row in pr_list.rows)
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rows", tuple(row for sublist in self.sublists for row in sublist.rows))
 
 
 @dataclass(frozen=True)
@@ -1259,9 +1261,8 @@ def _activity_label(activity: PrActivity, pr: PullRequest) -> str:
 
 # --- the reviews module -------------------------------------------------------
 #
-# The pull requests in the groups of the third reviews mockup (desk/mockups/reviews-mix.html):
-# what's mine to do next, what waits on someone else, and my drafts. Each row says what diffweb's
-# HUD says of the pull request, with its reviewers stacked in a column of their own.
+# The pull requests in the HUD's sections: the ones that wait for my review, and my own open ones
+# by repo. Each row says what diffweb's HUD says of the pull request, and whether it's my move.
 
 # How a review is marked, by GitHub's state of it: the HUD's marks and its tooltip verbs.
 _REVIEW_MARKS: dict[str, tuple[str, Literal["approved", "changes", "commented", "dismissed"], str]] = {
@@ -1364,12 +1365,12 @@ def build_reviews(snapshot: PrSnapshot, rules: Rules, now: float, looked_at: flo
     for pr in sorted(mine, key=lambda pr: (pr.repo.lower(), -pr.updated_at)):
         mine_by_repo.setdefault(pr.repo, []).append(pr)
     groups = (
-        PrGroupView("to_review", "Waiting for my review", len(to_review), (PrListView("", rows_of(to_review)),)),
+        PrGroupView("to_review", "Waiting for my review", len(to_review), (PrSublistView("", rows_of(to_review)),)),
         PrGroupView(
             "mine",
             "My open PRs",
             len(mine),
-            tuple(PrListView(repo, rows_of(prs)) for repo, prs in mine_by_repo.items()),
+            tuple(PrSublistView(repo, rows_of(prs)) for repo, prs in mine_by_repo.items()),
         ),
     )
     return ReviewsView(

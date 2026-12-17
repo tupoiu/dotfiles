@@ -55,7 +55,7 @@ from desk.papers import (
     Entry,
     Flag,
     PaperView,
-    PrListView,
+    PrSublistView,
     ReviewerGroupView,
     ReviewerView,
     PrRowView,
@@ -711,6 +711,8 @@ def test_the_groups_are_the_huds_sections_and_a_row_says_whether_it_is_my_move()
         ("to_review", "Waiting for my review", 1),
         ("mine", "My open PRs", 5),
     ]
+    # Every row of a group's sublists is in its `rows` too, for a page from before sublists.
+    assert all(group.rows == tuple(row for sublist in group.sublists for row in sublist.rows) for group in desk.reviews.groups)
     # Drafts are among my open ones, as on the HUD.
     assert row_numbers_by_group_id(desk) == {"to_review": ["#412"], "mine": ["#1", "#2", "#3", "#4", "#5"]}
     # What I review, what I merge and what I reply to: a draft that needs my reply too.
@@ -728,10 +730,10 @@ def test_my_open_pull_requests_are_listed_by_repo_and_review_requests_are_not() 
         ]
     )
     to_review, mine = desk.reviews.groups
-    assert [(pr_list.heading, [row.number_label for row in pr_list.rows]) for pr_list in to_review.lists] == [
+    assert [(sublist.heading, [row.number_label for row in sublist.rows]) for sublist in to_review.sublists] == [
         ("", ["#11", "#10"]),
     ]
-    assert [(pr_list.heading, [row.number_label for row in pr_list.rows]) for pr_list in mine.lists] == [
+    assert [(sublist.heading, [row.number_label for row in sublist.rows]) for sublist in mine.sublists] == [
         ("acme/gadgets", ["#21"]),
         ("acme/widgets", ["#20", "#22"]),
     ]
