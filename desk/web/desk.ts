@@ -63,7 +63,7 @@ type Checkbox = { label: string; is_checked: boolean };
 // `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 type DeskChoice = { caption: string; choices: Choice[]; checkboxes?: Checkbox[]; can_choose: boolean; problem: string };
 // The kick button of a status update: it asks the agent whether the update is still how things are.
-type Kick = { label: string; tooltip: string; can_kick: boolean; problem: string };
+type KickControl = { label: string; tooltip: string; can_kick: boolean; last_kick_problem: string };
 type Paper = {
   id: string;
   kind: "pr" | "status" | "note";
@@ -99,7 +99,7 @@ type Paper = {
   // Missing when the server is older than desk choices, and null on a paper that has none.
   desk_choice?: DeskChoice | null;
   // Missing when the server is older than kicks, and null on a paper that can't be kicked.
-  kick?: Kick | null;
+  kick_control?: KickControl | null;
   // Missing when the server is older than revisions, and null on a pull request.
   revision?: ShownRevision | null;
   // Missing when the server is older than looks.
@@ -204,7 +204,7 @@ const pinnedRevisionByPaperId = new Map<string, number>();
 const drawnRevisions = new WeakMap<HTMLElement, ShownRevision>();
 let firstRender = true;
 // Goes up with everything Peter does on this page that's sent to the server or changes which view a
-// paper shows: an action, a look, a note save, a revision choice, a desk choice, a mark, an undo or a redo.
+// paper shows: an action, a look, a note save, a revision choice, a desk choice, a kick, a mark, an undo or a redo.
 // A poll or a look that started before one of those can then tell that its answer is older.
 let actions = 0;
 // What went wrong with the last action, kept on screen for a while.
@@ -284,27 +284,48 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
   return node;
 }
 
-/** The kick button, and beside it when Peter last kicked and what went wrong, if anything did. */
-function kickControl(paper: Paper, kick: Kick): HTMLElement[] {
-  const kickButton = button(kick.label, async () => {
-    // A delivery can take a few seconds, and a second press mustn't start another.
-    kickButton.disabled = true;
+/**
+ * The kick button, and beside it when Peter last kicked and what went wrong, if anything did.
+ * updateKickControl() says whether it can be pressed, because that changes without the paper
+ * saying anything else.
+ */
+function kickControl(tablet: HTMLElement, paper: Paper): HTMLElement[] {
+  const kickButton = button("Kick", async () => {
+    // A delivery can take a few seconds, and a second press mustn't start another. Not `disabled`
+    // while it waits: that would take the keyboard focus off it.
+    if (kickButton.classList.contains("is-sending")) return;
     kickButton.classList.add("is-sending");
-    const view = await send("POST", "/api/papers/kick", { paper_id: paper.id });
+    const view = await send("POST", "/api/papers/kick", {
+      paper_id: paper.id,
+      // The revision the paper shows now, as for a choice.
+      revision: drawnRevisions.get(tablet)?.number,
+    });
     kickButton.classList.remove("is-sending");
-    kickButton.disabled = !kick.can_kick;
     if (!view) return;
     drawWhatPeterDid(view, [paper.id]);
-    // The tablet was rebuilt if the kick changed anything: put the keyboard back on its kick button.
-    built.get(paper.id)?.el.querySelector<HTMLElement>(".kick")?.focus();
+    // A kick that was delivered can't be pressed again, so the keyboard goes to what it says.
+    const drawn = built.get(paper.id)?.el;
+    const drawnButton = drawn?.querySelector<HTMLButtonElement>(".kick-button");
+    (drawnButton && !drawnButton.disabled ? drawnButton : drawn?.querySelector<HTMLElement>(".kick-status"))?.focus();
   });
-  kickButton.className = "kick";
+  kickButton.className = "kick-button";
+  const kickStatus = el("span", "kick-status");
+  kickStatus.tabIndex = -1;
+  kickStatus.append(el("span", "kick-outcome"), el("span", "kick-problem"));
+  return [kickButton, kickStatus];
+}
+
+/** Write what `paper` says of its kick button now: whether it can be pressed, and what went wrong with the last kick. */
+function updateKickControl(tablet: HTMLElement, paper: Paper): void {
+  const kickButton = tablet.querySelector<HTMLButtonElement>(".kick-button");
+  const kick = paper.kick_control;
+  if (!kickButton || !kick) return;
+  kickButton.textContent = kick.label;
   kickButton.disabled = !kick.can_kick;
   kickButton.title = kick.tooltip;
   kickButton.setAttribute("aria-label", `${kick.label} ${paper.agent_label}: ${paper.title}`);
-  const said = el("span", "kick-said");
-  said.append(el("span", "kick-outcome"), el("span", "kick-problem", kick.problem));
-  return [kickButton, said];
+  const problem = tablet.querySelector<HTMLElement>(".kick-problem");
+  if (problem && problem.textContent !== kick.last_kick_problem) problem.textContent = kick.last_kick_problem;
 }
 
 /**
@@ -905,7 +926,7 @@ function buildPaper(paper: Paper): HTMLElement {
     body.append(links);
   }
   const note = paper.editable_note;
-  const kick = paper.kick;
+  const kick = paper.kick_control;
   if (paper.mute_groups.length || paper.can_put_away || note || kick) {
     const actions = el("div", "actions");
     if (note) {
@@ -919,7 +940,7 @@ function buildPaper(paper: Paper): HTMLElement {
       if (control) actions.append(control);
     }
     if (paper.can_put_away) actions.append(button("Put away", () => act("put-away", { paper_id: paper.id })));
-    if (kick) actions.append(...kickControl(paper, kick));
+    if (kick) actions.append(...kickControl(tablet, paper));
     body.append(actions);
   }
   const footer = el("footer", "status-footer");
@@ -1272,6 +1293,7 @@ function render(view: DeskView): void {
         built.set(paper.id, entry);
       }
       updateVolatile(entry.el, paper.volatile);
+      updateKickControl(entry.el, paper);
       updateRevisionCorner(entry.el, paper);
       updateChangedMark(entry.el, paper);
       return entry.el;
@@ -1773,8 +1795,8 @@ function countHeldUpdates(shown: DeskView, latest: DeskView): HeldUpdates {
 }
 
 /**
- * `shown` with the text that changes as time passes as `latest` has it: a paper's `volatile` and
- * its revision, and the label of a muted or put-away paper. A paper with a held change keeps its
+ * `shown` with the text that changes as time passes as `latest` has it: a paper's `volatile`, its
+ * revision and its kick button, and the label of a muted or put-away paper. A paper with a held change keeps its
  * own, because `latest`'s is about what the paper says now.
  */
 function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
@@ -1782,7 +1804,7 @@ function withLatestTimeText(shown: DeskView, latest: DeskView): DeskView {
   const withTimeText = (paper: Paper): Paper => {
     const latestPaper = latestPaperById.get(paper.id);
     if (!latestPaper || latestPaper.fingerprint !== paper.fingerprint) return paper;
-    return { ...paper, volatile: latestPaper.volatile, revision: latestPaper.revision };
+    return { ...paper, volatile: latestPaper.volatile, revision: latestPaper.revision, kick_control: latestPaper.kick_control };
   };
   const withLatestLabel = (latestPapers: OffDeskPaper[]) => (paper: OffDeskPaper) =>
     latestPapers.find((latestPaper) => latestPaper.id === paper.id) ?? paper;

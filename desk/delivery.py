@@ -74,7 +74,7 @@ class HerdrDelivery:
         `Delivered` means the agent was seen to start on it; in a pane where herdr sees no
         agent there's nothing to see, and it means the text was typed and entered.
         """
-        # The caller makes the text (papers.message_to_agent or papers.explain_request_line). It's
+        # The caller makes the text (papers.message_to_agent, papers.kick_line or papers.explain_request_line). It's
         # checked again here, where it's typed: a carriage return would enter the text early, and
         # a control character could be a key press. The first line is the one looked for in the pane.
         lines = text.split("\n")

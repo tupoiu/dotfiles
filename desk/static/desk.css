@@ -580,11 +580,11 @@ td { font-variant-numeric: tabular-nums; }
   cursor: default;
 }
 
-/* The kick button is desk's own control, like the mutes, but what it does goes to the agent. A
-   disabled one keeps the focus it's given after a kick. */
-.actions > .kick.is-sending { cursor: progress; }
-.kick-said { display: grid; align-content: center; color: var(--quiet); font: 500 .74rem/1.35 var(--mono); }
-.kick-said:not(:has(span:not(:empty))) { display: none; }
+/* The kick button is desk's own control, like the mutes, but what it does goes to the agent. */
+.actions > .kick-button.is-sending { cursor: progress; }
+.kick-status { display: grid; align-content: center; color: var(--quiet); font: 500 .74rem/1.35 var(--mono); }
+.kick-status:not(:has(span:not(:empty))) { display: none; }
+.kick-status:focus-visible { outline: 2px solid var(--mine); outline-offset: 2px; }
 .kick-problem { color: #813029; font-weight: 600; }
 
 /* --- a desk choice ---------------------------------------------------------- */

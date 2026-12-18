@@ -1894,6 +1894,7 @@ def test_the_kick_button_is_beside_put_away_and_says_what_became_of_the_kick(
     expect(actions.locator(".kick-outcome")).to_have_text(re.compile(r"^Kicked \d+s ago$"))
     expect(actions.locator(".kick-problem")).to_be_hidden()
     expect(kick).to_be_disabled()
+    expect(actions.locator(".kick-status")).to_be_focused()  # the button can't hold the keyboard now
     assert [line for _, line in delivery.asked][1].startswith("[desk] Peter kicked your status update fix-auth:")
     # The choices are still his to press: a kick isn't a choice.
     expect(choice(page, "Merge now")).to_be_enabled()

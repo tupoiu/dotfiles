@@ -170,7 +170,7 @@
   The small button above the label goes back one revision. An earlier
   revision has a dithered background, its label reads "r2 of 5", and "Latest"
   beside the label goes back to the latest. It says when it was posted or
-  written, and it's never stale or flagged. It has no "Mute", "Put away" or
+  written, and it's never stale or flagged. It has no "Mute", "Put away", "Kick" or
   "Edit": those act on the paper as it is now. Its links and pictures are as
   they were. The paper stays on the revision you chose while the page
   refreshes and when you press the update button, and the count ("of 5")
@@ -294,8 +294,9 @@
   to check how things are now, do what it can without you, and post the
   update again. Beside the button the paper says "Kicked 2 minutes ago", or
   why the kick wasn't delivered ("able-crane is busy"), and then you can try
-  again. Once a kick is typed, the button can't be pressed until the agent
-  posts again. Like a choice, it's delivered only while the session that
+  again. Once a kick is delivered, the button can't be pressed until the agent
+  posts again. If the agent posted while your page still showed the revision
+  before, nothing is typed, and the paper is drawn as it is now. Like a choice, it's delivered only while the session that
   posted is still the one in the pane, it isn't in the action log, and it
   can't be undone. A status update posted outside herdr can't be kicked.
 - **Corner button**: expands or contracts a paper to one line. A contracted
@@ -318,7 +319,7 @@
   - The server keeps the log, so it's the same in every window and it's still
     there after a reload or a restart.
   - Only those are actions. Saving a note, choosing a revision, pressing
-    a choice, marking text, zooming and looking aren't, and neither is what an agent's post does to a paper
+    a choice, kicking, marking text, zooming and looking aren't, and neither is what an agent's post does to a paper
     (ending a mute, opening a contracted paper). Asking for what a paper
     already is isn't one either.
   - When an agent asks for something else or changes state, what you did to
@@ -340,7 +341,7 @@
   (`--latest N` for more).
   - What's kept: each look (the page loading, or the update button), each
     action, each undo and redo, each press of a desk choice with what was ticked and
-    whether it was delivered, each save of a note, and the text you mark: each "Explain
+    whether it was delivered, each kick with whether it was delivered, each save of a note, and the text you mark: each "Explain
     in chat" sent (and each "Try again") with whether it was delivered, each
     "Below my pay grade", each comment on a mark and each mark removed, with
     the text it marks and the revision it's on. Each has its time and its

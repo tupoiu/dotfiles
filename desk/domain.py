@@ -128,9 +128,10 @@ class StatusContent:
 
 # --- what became of text typed into an agent's pane ---------------------------------
 #
-# A choice Peter pressed, or his request to explain text he marked, is text typed into the
-# agent's pane. Each outcome says whether it was. After one that says it was, or may have been,
-# it isn't typed again: no other choice for that revision, and not a mark's line (`LineTyped`).
+# A choice Peter pressed, his kick of a status update, or his request to explain text he marked, is
+# text typed into the agent's pane. Each outcome says whether it was. After one that says it was,
+# or may have been, it isn't typed again: no other choice for that revision, and not a mark's line
+# (`LineTyped`). A kick isn't typed again once it was delivered.
 
 
 @dataclass(frozen=True)
@@ -254,7 +255,7 @@ class StatusUpdate:
     changed_at: float
     # When the update entered its current kind of state (working, waiting, ...).
     state_since: float
-    # The herdr pane it was posted from, where a choice, or a request to explain marked text, is
+    # The herdr pane it was posted from, where a choice, a kick, or a request to explain marked text, is
     # delivered. None: it wasn't posted from one. Like `tab_name`, it's not part of `content`.
     pane_id: str | None = None
     # herdr's id for the agent session that posted it, so that a line is only typed while that
@@ -488,6 +489,7 @@ class HistoryEvent:
     - `undo` and `redo`: `action`, the kind of the action that was undone or redone.
     - `choose`: the `label` he pressed, the `revision` it's kept with, whether it was `delivered`,
       and on an update with checkboxes the labels he `ticked` (left out when the press was superseded).
+    - `kick`: the `revision` that was kicked, and whether the kick was `delivered`.
     - `write_note` and `rewrite_note`: the `revision` that was saved.
 
     The events about text he marked on a status update have the `mark_id`, the `quote` (the text

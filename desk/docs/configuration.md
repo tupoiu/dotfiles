@@ -19,8 +19,8 @@ is how long each of diffweb's three answers gets. It's longer than diffweb
 gives GitHub, because one answer can wait on more than one GitHub request.
 
 `choice_delivery.deliverable_agent_statuses` is one of the two safety rules for
-desk choices and "Explain in chat" (the other, which has no setting, is that the pane still holds
-the agent session that posted). A choice, or a request to explain, is typed into an agent's pane only
+desk choices, kicks and "Explain in chat" (the other, which has no setting, is that the pane still holds
+the agent session that posted). A choice, a kick, or a request to explain, is typed into an agent's pane only
 while herdr reports one of these statuses for the pane, and what's typed
 arrives as if you typed it. herdr's
 statuses: `idle` and `done` both mean the agent is ready for input (`done`:

@@ -111,7 +111,7 @@ class Desk:
         # what the look didn't show is marked at the next one. Each thing Peter does to a paper
         # reads its prefs and the action log and then writes both, so those take turns too.
         self._writing = threading.Lock()
-        # One delivery to a pane at a time (a choice, or a mark sent to be explained), so two
+        # One delivery to a pane at a time (a choice, a kick, or a mark sent to be explained), so two
         # presses can't both type for one revision or one mark. It's a lock of its own because a
         # delivery waits on herdr, and an agent's post mustn't wait on that.
         self._choosing = threading.Lock()
@@ -510,23 +510,28 @@ class Desk:
                 )
             )
 
-    def kick(self, paper_id: str) -> None:
-        """Peter kicks a status update: its agent is asked, in its pane, whether the status update
-        is still how things are, and to post it again.
+    def kick(self, paper_id: str, revision: int) -> None:
+        """Peter kicks a status update, where he saw it at `revision`: its agent is asked, in its
+        pane, whether the status update is still how things are, and to post it again.
 
         Like a choice, it's typed into the pane of the latest revision, what became of it is kept
-        with that revision, and it isn't an action. Once its line is in the pane, or may be, it
-        isn't typed again for that revision: kicking again changes nothing.
+        with that revision, and it isn't an action. Once a kick of a revision is delivered it
+        isn't typed again: kicking again changes nothing. Nor is anything typed when the agent has
+        posted since the revision he saw: that post is what the kick would have asked for.
         """
         with self._choosing:
             self._paper_on_desk(self.view(), paper_id)
             update = self._status_or_note(paper_id)
             if not isinstance(update, StatusUpdate):
                 raise NotAllowed(f"{paper_id} isn't a status update, so it can't be kicked")
-            if update.kick_attempt and isinstance(update.kick_attempt.outcome, LineTyped):
+            if revision > update.revision:
+                raise UnknownRevision(f"{paper_id} has no revision {revision}")
+            if revision < update.revision:
+                return
+            if update.kick_attempt and isinstance(update.kick_attempt.outcome, Delivered):
                 return
             if update.pane_id is None or update.agent_session_id is None:
-                raise NotAllowed(papers.kick_view(update).tooltip)
+                raise NotAllowed(papers.kick_control_view(update).tooltip)
             outcome = self._delivery.deliver(update.pane_id, update.agent_session_id, papers.kick_line(update.key))
             attempt = KickAttempt(attempted_at=self._clock(), outcome=outcome)
             self._store.save_kick_attempt(update.key, update.revision, attempt)

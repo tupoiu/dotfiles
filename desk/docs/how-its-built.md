@@ -6,7 +6,7 @@ The backend holds the logic; the page draws what it's given.
 | --- | --- | --- |
 | API | `app.py`, `cli.py`, `__main__.py`, `config.py` | HTTP routes, `desk post`, `desk history` and `desk autonomerge`, loading config and wiring |
 | Business logic | `service.py`, `papers.py`, `history.py`, `marking.py`, `statusdoc.py`, `notedoc.py` | What a post or a saved note does, where each paper sits and how it reads, how the history is counted, where marked text is and drawing it into the HTML, parsing status documents and notes |
-| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests from diffweb's HUD API; a choice, or a request to explain marked text, typed into its agent's pane through herdr |
+| Storage and sources | `store.py`, `prsource.py`, `delivery.py` | One SQLite file; pull requests from diffweb's HUD API; a choice, a kick, or a request to explain marked text, typed into its agent's pane through herdr |
 | Shared | `domain.py`, `markdownhtml.py`, `cleanhtml.py` | The things on the desk, as every layer talks about them; the markdown renderer and the HTML cleaner |
 | Page | `web/desk.ts`, `static/desk.css`, `templates/desk.html` | Draws the desk at each look (`POST /api/look`), holds what `GET /api/desk` answers every 5 seconds until the update button is pressed, and sends actions |
 

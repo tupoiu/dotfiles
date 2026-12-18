@@ -251,7 +251,7 @@ class DeskChoiceView:
 
 
 @dataclass(frozen=True)
-class KickView:
+class KickControlView:
     """The kick button of a status update's paper: it asks the agent whether the status update is
     still how things are. `Volatile.kick_outcome_label` says when Peter kicked it last."""
 
@@ -259,7 +259,7 @@ class KickView:
     tooltip: str  # what pressing it sends, or why it can't be pressed
     can_kick: bool  # False: the button is drawn disabled
     # What went wrong with the last kick, and what Peter can do about it. "": nothing did.
-    problem: str
+    last_kick_problem: str
 
 
 @dataclass(frozen=True)
@@ -341,8 +341,9 @@ class PaperView:
     # None: text on the paper can't be marked, as on a pull request or a note.
     mark_control: MarkControlView | None = None
     # None: the paper can't be kicked, as a pull request, a note or an earlier revision can't.
-    kick: KickView | None = None
-    # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
+    kick_control: KickControlView | None = None
+    # Changes exactly when something other than `revision`, `changed_since_look`, `volatile` and
+    # `kick_control` changes.
     fingerprint: str = ""
 
 
@@ -680,7 +681,7 @@ def _status_paper(
         mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) and not is_low_priority else (),
         can_put_away=True,
         desk_choice=_desk_choice(update),
-        kick=kick_view(update),
+        kick_control=kick_control_view(update),
         priority_label=_LOW_PRIORITY_LABEL if is_low_priority else "",
         priority_options=tuple(
             PriorityOption(id, label, short_label, selected=id == priority)
@@ -776,7 +777,7 @@ def _status_view(
     priority_label: str,
     priority_options: tuple[PriorityOption, ...],
     volatile: Volatile,
-    kick: KickView | None = None,
+    kick_control: KickControlView | None = None,
     revision: ShownRevision,
     changed_since_look: bool,
     marks: Sequence[Mark],
@@ -840,7 +841,7 @@ def _status_view(
         volatile=volatile,
         priority_label=priority_label,
         priority_options=priority_options,
-        kick=kick,
+        kick_control=kick_control,
         marks=tuple(_mark_view(mark, update.key.agent, mark_control) for mark in marks),
         mark_control=mark_control,
     )
@@ -1116,31 +1117,30 @@ def kick_line(key: StatusKey) -> str:
     )
 
 
-def kick_view(update: StatusUpdate) -> KickView:
+def kick_control_view(update: StatusUpdate) -> KickControlView:
     """The kick button of `update`, the latest revision of a status update."""
     agent = update.key.agent
     attempt = update.kick_attempt
-    problem = ""
+    last_kick_problem = ""
     if update.pane_id is None:
         tooltip = f"{agent} posted this outside herdr, so there's no pane to kick it in."
     elif update.agent_session_id is None:
         tooltip = f"desk doesn't know which session of {agent} posted this, so it can't kick it."
-    elif attempt is not None and isinstance(attempt.outcome, LineTyped):
-        # Once the line is in the pane, or may be, another press would type it there again.
+    elif attempt is not None and isinstance(attempt.outcome, Delivered):
         tooltip = f"You kicked {agent} about this already. It can be kicked again once it posts again."
-        if not isinstance(attempt.outcome, Delivered):
-            problem = _delivery_problem(attempt.outcome, agent)
     else:
         tooltip = f"Ask {agent} whether this is still how things are, and to post it again"
         if attempt is not None:
-            problem = _delivery_problem(attempt.outcome, agent)
-    return KickView(
+            # After a kick that was typed and may not have been entered, this says what to look
+            # for in the pane. He can still kick again: a kick is for an agent that doesn't answer.
+            last_kick_problem = _delivery_problem(attempt.outcome, agent)
+    return KickControlView(
         label="Kick",
         tooltip=tooltip,
         can_kick=update.pane_id is not None
         and update.agent_session_id is not None
-        and not (attempt is not None and isinstance(attempt.outcome, LineTyped)),
-        problem=problem,
+        and not (attempt is not None and isinstance(attempt.outcome, Delivered)),
+        last_kick_problem=last_kick_problem,
     )
 
 
@@ -1771,6 +1771,9 @@ def _revision_options(revisions: Sequence[tuple[int, str, float]], now: float) -
 def _with_fingerprint(paper: PaperView) -> PaperView:
     stable = asdict(paper)
     del stable["revision"], stable["changed_since_look"], stable["volatile"], stable["fingerprint"]
+    # Nor the kick button: a kick, or a post of the same content that can be kicked again, changes
+    # nothing the paper says, so the page updates the button where it is.
+    del stable["kick_control"]
     digest = hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
     return replace(paper, fingerprint=digest)
 

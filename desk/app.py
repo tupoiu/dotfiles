@@ -123,6 +123,10 @@ class ChooseRequest(PaperRequest):
     ticked: list[str] | None = None
 
 
+class KickRequest(PaperRequest):
+    revision: int  # the revision of the status update that Peter saw when he kicked it
+
+
 class MarkRequest(PaperRequest):
     revision: int  # the revision of the status update on which Peter selected the text
     kind: MarkKind
@@ -282,9 +286,9 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         return asdict(desk.view())
 
     @app.post("/api/papers/kick")
-    def api_kick(body: PaperRequest) -> Any:
+    def api_kick(body: KickRequest) -> Any:
         # A kick that isn't delivered is in the view, on its paper, not an HTTP error.
-        desk.kick(body.paper_id)
+        desk.kick(body.paper_id, body.revision)
         return asdict(desk.view())
 
     @app.post("/api/papers/marks")
