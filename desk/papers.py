@@ -258,6 +258,7 @@ class KickControlView:
     label: str  # "Kick"
     tooltip: str  # what pressing it sends, or why it can't be pressed
     can_kick: bool  # False: the button is drawn disabled
+    is_delivered: bool  # a kick of this revision was delivered, so it can't be kicked again
     # What went wrong with the last kick, and what Peter can do about it. "": nothing did.
     last_kick_problem: str
 
@@ -1122,6 +1123,7 @@ def kick_control_view(update: StatusUpdate) -> KickControlView:
     agent = update.key.agent
     attempt = update.kick_attempt
     last_kick_problem = ""
+    is_delivered = attempt is not None and isinstance(attempt.outcome, Delivered)
     if update.pane_id is None:
         tooltip = f"{agent} posted this outside herdr, so there's no pane to kick it in."
     elif update.agent_session_id is None:
@@ -1137,9 +1139,8 @@ def kick_control_view(update: StatusUpdate) -> KickControlView:
     return KickControlView(
         label="Kick",
         tooltip=tooltip,
-        can_kick=update.pane_id is not None
-        and update.agent_session_id is not None
-        and not (attempt is not None and isinstance(attempt.outcome, Delivered)),
+        can_kick=update.pane_id is not None and update.agent_session_id is not None and not is_delivered,
+        is_delivered=is_delivered,
         last_kick_problem=last_kick_problem,
     )
 

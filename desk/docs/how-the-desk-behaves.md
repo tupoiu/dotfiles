@@ -299,6 +299,10 @@
   before, nothing is typed, and the paper is drawn as it is now. Like a choice, it's delivered only while the session that
   posted is still the one in the pane, it isn't in the action log, and it
   can't be undone. A status update posted outside herdr can't be kicked.
+- **The agent icon**: every button whose press is typed into an agent's pane
+  (a desk choice, "Kick", "Explain in chat" and its "Try again") has a small
+  square with two dots in its top left corner. It's an outline, and it's
+  filled on a choice or a kick that was delivered.
 - **Corner button**: expands or contracts a paper to one line. A contracted
   status update opens again when its agent asks for something else or changes
   state. A low-priority one doesn't: it stays contracted, or open if you

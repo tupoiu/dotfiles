@@ -1883,8 +1883,18 @@ def test_the_kick_button_is_beside_put_away_and_says_what_became_of_the_kick(
     expect(actions.locator("button").last).to_have_text("Kick")  # after the mutes and "Put away"
     expect(kick).to_have_attribute("title", "Ask able-crane whether this is still how things are, and to post it again")
 
+    # Every button that types into the agent's pane has the agent icon in its corner, an outline
+    # until its press is delivered. "Put away" doesn't go to the agent, so it has none.
+    expect(kick.locator("svg.to-agent-icon")).to_have_count(1)
+    expect(choice(page, "Merge now").locator("svg.to-agent-icon")).to_have_count(1)
+    expect(actions.get_by_role("button", name="Put away").locator("svg")).to_have_count(0)
+    expect(kick).not_to_have_class(re.compile(r"\bis-delivered\b"))
+    icon_box, kick_box = kick.locator("svg.to-agent-icon").bounding_box(), kick.bounding_box()
+    assert icon_box and kick_box
+    assert icon_box["x"] - kick_box["x"] < 5 and icon_box["y"] - kick_box["y"] < 5  # its top left corner
     kick.click()
     expect(actions.locator(".kick-problem")).to_have_text(BUSY)
+    expect(kick).not_to_have_class(re.compile(r"\bis-delivered\b"))
     expect(actions.locator(".kick-outcome")).to_have_text(re.compile(r"^Tried to kick \d+s ago$"))
     expect(kick).to_be_enabled()
     expect(kick).to_be_focused()
@@ -1895,6 +1905,7 @@ def test_the_kick_button_is_beside_put_away_and_says_what_became_of_the_kick(
     expect(actions.locator(".kick-problem")).to_be_hidden()
     expect(kick).to_be_disabled()
     expect(actions.locator(".kick-status")).to_be_focused()  # the button can't hold the keyboard now
+    expect(kick).to_have_class(re.compile(r"\bis-delivered\b"))  # its icon is filled
     assert [line for _, line in delivery.asked][1].startswith("[desk] Peter kicked your status update fix-auth:")
     # The choices are still his to press: a kick isn't a choice.
     expect(choice(page, "Merge now")).to_be_enabled()

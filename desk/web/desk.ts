@@ -63,7 +63,8 @@ type Checkbox = { label: string; is_checked: boolean };
 // `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 type DeskChoice = { caption: string; choices: Choice[]; checkboxes?: Checkbox[]; can_choose: boolean; problem: string };
 // The kick button of a status update: it asks the agent whether the update is still how things are.
-type KickControl = { label: string; tooltip: string; can_kick: boolean; last_kick_problem: string };
+// `is_delivered`: a kick of the revision shown was delivered.
+type KickControl = { label: string; tooltip: string; can_kick: boolean; is_delivered: boolean; last_kick_problem: string };
 type Paper = {
   id: string;
   kind: "pr" | "status" | "note";
@@ -285,12 +286,23 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
 }
 
 /**
+ * Mark `node` as a button whose press is typed into an agent's pane: the icon in its top left
+ * corner. It's an outline, and filled once the press was delivered (`.is-delivered`, or a choice's
+ * `aria-pressed`).
+ */
+function markAsSentToAgent<Button extends HTMLButtonElement>(node: Button): Button {
+  node.classList.add("to-agent");
+  node.append(icon("to-agent-icon", "to-agent-icon"));
+  return node;
+}
+
+/**
  * The kick button, and beside it when Peter last kicked and what went wrong, if anything did.
  * updateKickControl() says whether it can be pressed, because that changes without the paper
  * saying anything else.
  */
 function kickControl(tablet: HTMLElement, paper: Paper): HTMLElement[] {
-  const kickButton = button("Kick", async () => {
+  const kickButton = button("", async () => {
     // A delivery can take a few seconds, and a second press mustn't start another. Not `disabled`
     // while it waits: that would take the keyboard focus off it.
     if (kickButton.classList.contains("is-sending")) return;
@@ -309,6 +321,8 @@ function kickControl(tablet: HTMLElement, paper: Paper): HTMLElement[] {
     (drawnButton && !drawnButton.disabled ? drawnButton : drawn?.querySelector<HTMLElement>(".kick-status"))?.focus();
   });
   kickButton.className = "kick-button";
+  kickButton.append(el("span", "kick-label"));
+  markAsSentToAgent(kickButton);
   const kickStatus = el("span", "kick-status");
   kickStatus.tabIndex = -1;
   kickStatus.append(el("span", "kick-outcome"), el("span", "kick-problem"));
@@ -320,8 +334,10 @@ function updateKickControl(tablet: HTMLElement, paper: Paper): void {
   const kickButton = tablet.querySelector<HTMLButtonElement>(".kick-button");
   const kick = paper.kick_control;
   if (!kickButton || !kick) return;
-  kickButton.textContent = kick.label;
+  const label = kickButton.querySelector(".kick-label");
+  if (label && label.textContent !== kick.label) label.textContent = kick.label;
   kickButton.disabled = !kick.can_kick;
+  kickButton.classList.toggle("is-delivered", kick.is_delivered);
   kickButton.title = kick.tooltip;
   kickButton.setAttribute("aria-label", `${kick.label} ${paper.agent_label}: ${paper.title}`);
   const problem = tablet.querySelector<HTMLElement>(".kick-problem");
@@ -730,7 +746,7 @@ function deskChoiceMenu(tablet: HTMLElement, paper: Paper, deskChoice: DeskChoic
     node.title = choice.delivery_line;
     node.disabled = !deskChoice.can_choose;
     if (choice.is_chosen) node.setAttribute("aria-pressed", "true");
-    return node;
+    return markAsSentToAgent(node);
   });
 
   async function choose(choice: Choice): Promise<void> {
@@ -1510,7 +1526,7 @@ function showToolbar(selection: MarkableSelection): void {
     return;
   }
   const control = selection.paper.mark_control;
-  const explain = floatButton("chat-icon", "Explain in chat", () => void markSelection(selection, "explain"));
+  const explain = markAsSentToAgent(floatButton("chat-icon", "Explain in chat", () => void markSelection(selection, "explain")));
   if (control?.explain_problem) {
     explain.disabled = true;
     explain.title = control.explain_problem;
@@ -1581,7 +1597,7 @@ async function askToExplain(paperId: string, markId: number): Promise<void> {
     floatTimer = window.setTimeout(hideFloat, SENT_RECEIPT_MS);
     return;
   }
-  const retry = mark.can_retry ? [button("Try again", () => void askToExplain(paperId, markId))] : [];
+  const retry = mark.can_retry ? [markAsSentToAgent(button("Try again", () => void askToExplain(paperId, markId)))] : [];
   showFloat("receipt", "is-receipt is-failed", [...receipt("failed", mark.status), ...retry], anchor, "");
   retry[0]?.focus({ preventScroll: true });
 }
@@ -1628,7 +1644,7 @@ function showMarkDetail(paperId: string, markId: number, byKeyboard: boolean): v
   if (mark.status) parts.push(el("span", `float-status ${mark.status_tone}`, mark.status));
   const row = el("span", "float-row");
   row.append(button(mark.comment ? "Edit comment" : "Add comment", () => showCommentField(paperId, markId)));
-  if (mark.can_retry) row.append(button("Try again", () => void askToExplain(paperId, markId)));
+  if (mark.can_retry) row.append(markAsSentToAgent(button("Try again", () => void askToExplain(paperId, markId))));
   row.append(button(mark.remove_label, () => void removeMark(paperId, markId)));
   parts.push(row);
   showFloat("detail", "is-mark-detail", parts, { paperId, markId }, label);

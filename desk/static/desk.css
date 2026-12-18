@@ -580,6 +580,17 @@ td { font-variant-numeric: tabular-nums; }
   cursor: default;
 }
 
+/* A button whose press is typed into an agent's pane has the agent icon in its top left corner,
+   over its padding, so it's no wider for it. The icon is an outline, and filled, with its dots in
+   the button's own colour, once the press was delivered. */
+.to-agent { position: relative; }
+.to-agent-icon { position: absolute; inset-block-start: 2px; inset-inline-start: 2px; width: 10px; height: 10px; opacity: .8; }
+.to-agent.is-delivered, .to-agent[aria-pressed="true"] { --to-agent-icon-fill: currentColor; }
+.to-agent.is-delivered { --to-agent-icon-dots: #f1ecdf; }
+.to-agent[aria-pressed="true"] { --to-agent-icon-dots: var(--mine); }
+/* Clear of the rounded corner of the control over selected text. */
+.float > .to-agent > .to-agent-icon { inset-block-start: 4px; inset-inline-start: 5px; }
+
 /* The kick button is desk's own control, like the mutes, but what it does goes to the agent. */
 .actions > .kick-button.is-sending { cursor: progress; }
 .kick-status { display: grid; align-content: center; color: var(--quiet); font: 500 .74rem/1.35 var(--mono); }
