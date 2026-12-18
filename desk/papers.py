@@ -25,6 +25,7 @@ from .domain import (
     Checkbox,
     Choice,
     ChoiceAttempt,
+    KickAttempt,
     Delivered,
     DeliveryFailed,
     DeliveryOutcome,
@@ -143,6 +144,9 @@ class Volatile:
     # The choice Peter pressed last on this revision, and how long ago: 'You chose "Merge now" ·
     # delivered 12s ago', or 'Tried "Merge now" 12s ago' when it wasn't delivered. "": he pressed none.
     choice_outcome_label: str = ""
+    # Peter's last kick of this revision, and how long ago: "Kicked 12s ago", or "Tried to kick 12s
+    # ago" when it wasn't delivered. "": he hasn't kicked it.
+    kick_outcome_label: str = ""
     # The age that follows the text of each entry that has one, by the entry's id: {"ready_for": "3h"}.
     entry_age_by_id: Mapping[str, str] = field(default_factory=dict)
     # What each of the paper's marks is, and when it was made, by the mark's id:
@@ -247,6 +251,18 @@ class DeskChoiceView:
 
 
 @dataclass(frozen=True)
+class KickView:
+    """The kick button of a status update's paper: it asks the agent whether the status update is
+    still how things are. `Volatile.kick_outcome_label` says when Peter kicked it last."""
+
+    label: str  # "Kick"
+    tooltip: str  # what pressing it sends, or why it can't be pressed
+    can_kick: bool  # False: the button is drawn disabled
+    # What went wrong with the last kick, and what Peter can do about it. "": nothing did.
+    problem: str
+
+
+@dataclass(frozen=True)
 class MarkView:
     """Text that Peter marked on the revision a paper shows. It's drawn in the paper's HTML, as
     `<mark>` elements with this `id` in `data-mark-id`; this is what pressing it shows.
@@ -324,6 +340,8 @@ class PaperView:
     marks: tuple[MarkView, ...] = ()
     # None: text on the paper can't be marked, as on a pull request or a note.
     mark_control: MarkControlView | None = None
+    # None: the paper can't be kicked, as a pull request, a note or an earlier revision can't.
+    kick: KickView | None = None
     # Changes exactly when something other than `revision`, `changed_since_look` and `volatile` changes.
     fingerprint: str = ""
 
@@ -662,6 +680,7 @@ def _status_paper(
         mute_groups=_MUTE_GROUPS if isinstance(state, NeedsInput) and not is_low_priority else (),
         can_put_away=True,
         desk_choice=_desk_choice(update),
+        kick=kick_view(update),
         priority_label=_LOW_PRIORITY_LABEL if is_low_priority else "",
         priority_options=tuple(
             PriorityOption(id, label, short_label, selected=id == priority)
@@ -673,6 +692,7 @@ def _status_paper(
             freshness=freshness,
             freshness_tone=freshness_tone,
             choice_outcome_label=_choice_outcome_label(update.choice_attempt, now),
+            kick_outcome_label=_kick_outcome_label(update.kick_attempt, now),
             mark_label_by_id=_mark_labels(marks, now, rules.timezone),
         ),
         revision=_shown_revision(update.revision, latest_number=update.revision),
@@ -756,6 +776,7 @@ def _status_view(
     priority_label: str,
     priority_options: tuple[PriorityOption, ...],
     volatile: Volatile,
+    kick: KickView | None = None,
     revision: ShownRevision,
     changed_since_look: bool,
     marks: Sequence[Mark],
@@ -819,6 +840,7 @@ def _status_view(
         volatile=volatile,
         priority_label=priority_label,
         priority_options=priority_options,
+        kick=kick,
         marks=tuple(_mark_view(mark, update.key.agent, mark_control) for mark in marks),
         mark_control=mark_control,
     )
@@ -1083,6 +1105,51 @@ def _delivery_problem(outcome: DeliveryOutcome, agent: str) -> str:
         case NotConfirmed():
             return f"Typed into {agent}'s pane, but desk couldn't confirm {agent} started on it. Look at its pane."
     raise AssertionError(f"a delivered line has no problem to report: {outcome}")
+
+
+def kick_line(key: StatusKey) -> str:
+    """The line that's typed into the agent's pane when Peter kicks the status update `key`. One
+    line of printable text, like `delivery_line`."""
+    return (
+        f"[desk] Peter kicked your status update {key.task}: he thinks it may be out of date. "
+        "Check how things are now, do what you can do without him, and post the status update again as it is now."
+    )
+
+
+def kick_view(update: StatusUpdate) -> KickView:
+    """The kick button of `update`, the latest revision of a status update."""
+    agent = update.key.agent
+    attempt = update.kick_attempt
+    problem = ""
+    if update.pane_id is None:
+        tooltip = f"{agent} posted this outside herdr, so there's no pane to kick it in."
+    elif update.agent_session_id is None:
+        tooltip = f"desk doesn't know which session of {agent} posted this, so it can't kick it."
+    elif attempt is not None and isinstance(attempt.outcome, LineTyped):
+        # Once the line is in the pane, or may be, another press would type it there again.
+        tooltip = f"You kicked {agent} about this already. It can be kicked again once it posts again."
+        if not isinstance(attempt.outcome, Delivered):
+            problem = _delivery_problem(attempt.outcome, agent)
+    else:
+        tooltip = f"Ask {agent} whether this is still how things are, and to post it again"
+        if attempt is not None:
+            problem = _delivery_problem(attempt.outcome, agent)
+    return KickView(
+        label="Kick",
+        tooltip=tooltip,
+        can_kick=update.pane_id is not None
+        and update.agent_session_id is not None
+        and not (attempt is not None and isinstance(attempt.outcome, LineTyped)),
+        problem=problem,
+    )
+
+
+def _kick_outcome_label(attempt: KickAttempt | None, now: float) -> str:
+    """When Peter last kicked a revision. "": he hasn't."""
+    if attempt is None:
+        return ""
+    ago = f"{_duration_words(now - attempt.attempted_at)} ago"
+    return f"Kicked {ago}" if isinstance(attempt.outcome, Delivered) else f"Tried to kick {ago}"
 
 
 def _choice_outcome_label(attempt: ChoiceAttempt | None, now: float) -> str:

@@ -21,6 +21,7 @@ from .domain import (
     Checkbox,
     Choice,
     ChoiceAttempt,
+    KickAttempt,
     ChoiceOutcome,
     Delivered,
     DeliveryFailed,
@@ -244,6 +245,17 @@ CREATE TABLE autonomerging (
     started_at REAL NOT NULL
 );
 """,
+    # 13: what became of Peter's latest kick of each revision of a status update.
+    """
+CREATE TABLE kick_attempts (
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    attempted_at REAL NOT NULL,
+    outcome TEXT NOT NULL,         -- JSON: that it was delivered, or why it wasn't
+    PRIMARY KEY (agent, task, revision)
+);
+""",
 )
 
 _SELECT_MARKS = """
@@ -263,10 +275,13 @@ JOIN status_revisions shown ON shown.agent = m.agent AND shown.task = m.task AND
 
 _SELECT_STATUSES = """
 SELECT r.revision, r.posted_at, r.changed_at, r.state_since, r.content, r.tab_name, r.pane_id, r.agent_session_id,
-       attempt.label, attempt.attempted_at, attempt.outcome, attempt.ticked_labels
+       attempt.label, attempt.attempted_at, attempt.outcome, attempt.ticked_labels,
+       kick.attempted_at, kick.outcome
 FROM status_revisions r
 LEFT JOIN choice_attempts attempt
   ON attempt.agent = r.agent AND attempt.task = r.task AND attempt.revision = r.revision
+LEFT JOIN kick_attempts kick
+  ON kick.agent = r.agent AND kick.task = r.task AND kick.revision = r.revision
 """
 _LATEST = (
     _SELECT_STATUSES
@@ -349,6 +364,14 @@ class Store:
                     update.pane_id,
                     update.agent_session_id,
                 ),
+            )
+
+    def save_kick_attempt(self, key: StatusKey, revision: int, attempt: KickAttempt) -> None:
+        """Keep Peter's latest kick of one revision of a status update, in place of the one before."""
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO kick_attempts (agent, task, revision, attempted_at, outcome) VALUES (?, ?, ?, ?, ?)",
+                (key.agent, key.task, revision, attempt.attempted_at, json.dumps(_outcome_to_json(attempt.outcome))),
             )
 
     def save_choice_attempt(self, key: StatusKey, revision: int, attempt: ChoiceAttempt) -> None:
@@ -738,6 +761,12 @@ def _outcome_to_json(outcome: ChoiceOutcome) -> dict[str, Any]:
             return {"kind": "superseded"}
 
 
+def _delivery_outcome_from_json(raw: dict[str, Any]) -> DeliveryOutcome:
+    outcome = _outcome_from_json(raw)
+    assert not isinstance(outcome, Superseded)  # only a choice is superseded
+    return outcome
+
+
 def _outcome_from_json(raw: dict[str, Any]) -> ChoiceOutcome:
     match raw["kind"]:
         case "delivered":
@@ -787,6 +816,7 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
     (
         revision, posted_at, changed_at, state_since, content, tab_name, pane_id, agent_session_id,
         label, attempted_at, outcome, ticked_labels,
+        kicked_at, kick_outcome,
     ) = row
     raw = json.loads(content)
     return StatusUpdate(
@@ -822,4 +852,5 @@ def _status(row: tuple[Any, ...]) -> StatusUpdate:
             outcome=_outcome_from_json(json.loads(outcome)),
             ticked_labels=tuple(json.loads(ticked_labels)),
         ),
+        kick_attempt=None if kicked_at is None else KickAttempt(kicked_at, _delivery_outcome_from_json(json.loads(kick_outcome))),
     )

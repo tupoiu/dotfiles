@@ -148,7 +148,7 @@ def test_a_new_database_ends_at_the_latest_version(tmp_path: Path) -> None:
     assert user_version(path) == len(store_module._MIGRATIONS) >= 4
     assert table_names(path) == {
         "status_revisions", "attachments", "paper_prefs", "pr_snapshot", "note_revisions", "last_look", "action_log",
-        "choice_attempts", "history", "marks", "autonomerging",
+        "choice_attempts", "history", "marks", "autonomerging", "kick_attempts",
         "sqlite_sequence",  # SQLite's own, for the marks' AUTOINCREMENT: a removed mark's id isn't given again
     }
     assert store.latest_statuses() == [] and store.latest_notes() == []

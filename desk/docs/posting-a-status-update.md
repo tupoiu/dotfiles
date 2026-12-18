@@ -21,8 +21,11 @@ nothing for you to do, and a post never fails over any of it:
 - The name of the pane's tab, which the paper shows beside your agent name
   ("- calm-heron · tooling"), so Peter can find you.
 - The pane's id (`$HERDR_PANE_ID`), which is where desk delivers a choice
-  Peter presses, and his "Explain in chat" requests about text he marks.
-- The id of your agent session. desk delivers either only while herdr says
+  Peter presses, his "Explain in chat" requests about text he marks, and his
+  kicks: `[desk] Peter kicked your status update fix-auth: he thinks it may
+  be out of date. ...`. When you get one, check how things are now, carry on
+  with what you can do, and post the update again.
+- The id of your agent session. desk delivers any of them only while herdr says
   that session is still the one in the pane.
 
 The session's id is `$CLAUDE_CODE_SESSION_ID` when Claude Code has set it, and
@@ -30,7 +33,7 @@ otherwise herdr's id for the agent session in the pane. The tab's name comes
 from herdr. `desk post` runs up to three herdr commands, and each gets 2
 seconds to answer. Outside herdr, or if herdr fails or is too slow, the update
 is posted without what herdr didn't say. An update with no pane or no session
-shows its choices, and they can't be pressed; nor can "Explain in chat".
+shows its choices, and they can't be pressed; nor can "Explain in chat" or "Kick".
 
 herdr keeps one session for each pane: the last that reported from it. If you
 run another `claude` under your own session (`claude -p`, say), herdr names

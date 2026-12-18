@@ -1872,6 +1872,33 @@ def test_pressing_a_choice_delivers_it_and_the_paper_says_what_was_chosen(
     assert len(delivery.asked) == 1
 
 
+def test_the_kick_button_is_beside_put_away_and_says_what_became_of_the_kick(
+    page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
+) -> None:
+    post_choices(desk)
+    delivery.outcome = AgentNotWaiting("working")
+    page.goto(url)
+    actions = page.locator(".tablet .actions")
+    kick = actions.get_by_role("button", name=re.compile("^Kick "))
+    expect(actions.locator("button").last).to_have_text("Kick")  # after the mutes and "Put away"
+    expect(kick).to_have_attribute("title", "Ask able-crane whether this is still how things are, and to post it again")
+
+    kick.click()
+    expect(actions.locator(".kick-problem")).to_have_text(BUSY)
+    expect(actions.locator(".kick-outcome")).to_have_text(re.compile(r"^Tried to kick \d+s ago$"))
+    expect(kick).to_be_enabled()
+    expect(kick).to_be_focused()
+
+    delivery.outcome = Delivered()
+    kick.click()
+    expect(actions.locator(".kick-outcome")).to_have_text(re.compile(r"^Kicked \d+s ago$"))
+    expect(actions.locator(".kick-problem")).to_be_hidden()
+    expect(kick).to_be_disabled()
+    assert [line for _, line in delivery.asked][1].startswith("[desk] Peter kicked your status update fix-auth:")
+    # The choices are still his to press: a kick isn't a choice.
+    expect(choice(page, "Merge now")).to_be_enabled()
+
+
 def test_a_choice_that_is_not_delivered_says_why_and_can_be_pressed_again(
     page: sync_api.Page, desk: Desk, delivery: FakeDelivery, url: str
 ) -> None:

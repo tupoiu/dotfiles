@@ -23,6 +23,7 @@ from .domain import (
     AgentState,
     Attachment,
     ChoiceAttempt,
+    KickAttempt,
     ChoiceOutcome,
     Delivered,
     DeliveryOutcome,
@@ -506,6 +507,36 @@ class Desk:
                             else {}
                         ),
                     },
+                )
+            )
+
+    def kick(self, paper_id: str) -> None:
+        """Peter kicks a status update: its agent is asked, in its pane, whether the status update
+        is still how things are, and to post it again.
+
+        Like a choice, it's typed into the pane of the latest revision, what became of it is kept
+        with that revision, and it isn't an action. Once its line is in the pane, or may be, it
+        isn't typed again for that revision: kicking again changes nothing.
+        """
+        with self._choosing:
+            self._paper_on_desk(self.view(), paper_id)
+            update = self._status_or_note(paper_id)
+            if not isinstance(update, StatusUpdate):
+                raise NotAllowed(f"{paper_id} isn't a status update, so it can't be kicked")
+            if update.kick_attempt and isinstance(update.kick_attempt.outcome, LineTyped):
+                return
+            if update.pane_id is None or update.agent_session_id is None:
+                raise NotAllowed(papers.kick_view(update).tooltip)
+            outcome = self._delivery.deliver(update.pane_id, update.agent_session_id, papers.kick_line(update.key))
+            attempt = KickAttempt(attempted_at=self._clock(), outcome=outcome)
+            self._store.save_kick_attempt(update.key, update.revision, attempt)
+            self._store.add_history_event(
+                HistoryEvent(
+                    kind="kick",
+                    at=attempt.attempted_at,
+                    paper_id=paper_id,
+                    paper_title=update.content.headline,
+                    detail={"revision": update.revision, "delivered": isinstance(outcome, Delivered)},
                 )
             )
 

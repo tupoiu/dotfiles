@@ -14,6 +14,8 @@ type Volatile = {
   freshness_tone: "live" | "stale" | "idle";
   // Which choice Peter pressed last, and how long ago. Missing when the server is older than desk choices.
   choice_outcome_label?: string;
+  // "Kicked 12s ago". "": Peter hasn't kicked this revision. Missing from a server older than kicks.
+  kick_outcome_label?: string;
   // The age that follows each entry that has one, by the entry's id. Missing when the server is older than entries.
   entry_age_by_id?: Record<string, string>;
   // What each of the paper's marks is, and when it was made, by the mark's id. Missing when the server is older than marks.
@@ -60,6 +62,8 @@ type Checkbox = { label: string; is_checked: boolean };
 // A status update's desk choice: the choices its agent offers Peter, and whether one can be pressed.
 // `problem` says why none can be, or what went wrong with the last one pressed ("": neither).
 type DeskChoice = { caption: string; choices: Choice[]; checkboxes?: Checkbox[]; can_choose: boolean; problem: string };
+// The kick button of a status update: it asks the agent whether the update is still how things are.
+type Kick = { label: string; tooltip: string; can_kick: boolean; problem: string };
 type Paper = {
   id: string;
   kind: "pr" | "status" | "note";
@@ -94,6 +98,8 @@ type Paper = {
   editable_note?: EditableNote | null;
   // Missing when the server is older than desk choices, and null on a paper that has none.
   desk_choice?: DeskChoice | null;
+  // Missing when the server is older than kicks, and null on a paper that can't be kicked.
+  kick?: Kick | null;
   // Missing when the server is older than revisions, and null on a pull request.
   revision?: ShownRevision | null;
   // Missing when the server is older than looks.
@@ -276,6 +282,29 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
+}
+
+/** The kick button, and beside it when Peter last kicked and what went wrong, if anything did. */
+function kickControl(paper: Paper, kick: Kick): HTMLElement[] {
+  const kickButton = button(kick.label, async () => {
+    // A delivery can take a few seconds, and a second press mustn't start another.
+    kickButton.disabled = true;
+    kickButton.classList.add("is-sending");
+    const view = await send("POST", "/api/papers/kick", { paper_id: paper.id });
+    kickButton.classList.remove("is-sending");
+    kickButton.disabled = !kick.can_kick;
+    if (!view) return;
+    drawWhatPeterDid(view, [paper.id]);
+    // The tablet was rebuilt if the kick changed anything: put the keyboard back on its kick button.
+    built.get(paper.id)?.el.querySelector<HTMLElement>(".kick")?.focus();
+  });
+  kickButton.className = "kick";
+  kickButton.disabled = !kick.can_kick;
+  kickButton.title = kick.tooltip;
+  kickButton.setAttribute("aria-label", `${kick.label} ${paper.agent_label}: ${paper.title}`);
+  const said = el("span", "kick-said");
+  said.append(el("span", "kick-outcome"), el("span", "kick-problem", kick.problem));
+  return [kickButton, said];
 }
 
 /**
@@ -876,7 +905,8 @@ function buildPaper(paper: Paper): HTMLElement {
     body.append(links);
   }
   const note = paper.editable_note;
-  if (paper.mute_groups.length || paper.can_put_away || note) {
+  const kick = paper.kick;
+  if (paper.mute_groups.length || paper.can_put_away || note || kick) {
     const actions = el("div", "actions");
     if (note) {
       const edit = button("Edit", () => editNote(tablet, paper, note));
@@ -889,6 +919,7 @@ function buildPaper(paper: Paper): HTMLElement {
       if (control) actions.append(control);
     }
     if (paper.can_put_away) actions.append(button("Put away", () => act("put-away", { paper_id: paper.id })));
+    if (kick) actions.append(...kickControl(paper, kick));
     body.append(actions);
   }
   const footer = el("footer", "status-footer");
@@ -931,6 +962,8 @@ function updateVolatile(tablet: HTMLElement, volatile: Volatile): void {
   }
   const choiceOutcome = tablet.querySelector<HTMLElement>(".choice-outcome");
   if (choiceOutcome) choiceOutcome.textContent = volatile.choice_outcome_label ?? "";
+  const kickOutcome = tablet.querySelector<HTMLElement>(".kick-outcome");
+  if (kickOutcome) kickOutcome.textContent = volatile.kick_outcome_label ?? "";
   for (const age of tablet.querySelectorAll<HTMLElement>(".entry-age")) {
     age.textContent = volatile.entry_age_by_id?.[age.dataset.entryId ?? ""] ?? "";
   }

@@ -281,6 +281,12 @@ def create_app(desk: Desk, pr_refresh_seconds: float | None, allowed_hosts: list
         desk.choose(body.paper_id, body.revision, body.label, body.ticked)
         return asdict(desk.view())
 
+    @app.post("/api/papers/kick")
+    def api_kick(body: PaperRequest) -> Any:
+        # A kick that isn't delivered is in the view, on its paper, not an HTTP error.
+        desk.kick(body.paper_id)
+        return asdict(desk.view())
+
     @app.post("/api/papers/marks")
     def api_mark(body: MarkRequest) -> Any:
         mark_id = desk.mark_text(body.paper_id, body.revision, body.kind, body.block_index, body.start, body.quote)

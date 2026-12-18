@@ -188,6 +188,15 @@ LineTyped = Delivered | NotEntered | NotConfirmed
 
 
 @dataclass(frozen=True)
+class KickAttempt:
+    """Peter's latest kick of one revision of a status update, and what became of it. A kick asks
+    the agent whether the status update is still how things are."""
+
+    attempted_at: float
+    outcome: DeliveryOutcome
+
+
+@dataclass(frozen=True)
 class ChoiceAttempt:
     """Peter's latest press of a choice that's kept with one revision of a status update, and what
     became of it. A press of an earlier revision's choice is kept with the latest revision, as `Superseded`."""
@@ -253,6 +262,8 @@ class StatusUpdate:
     agent_session_id: str | None = None
     # None: Peter hasn't pressed a choice on this revision.
     choice_attempt: ChoiceAttempt | None = None
+    # None: Peter hasn't kicked this revision.
+    kick_attempt: KickAttempt | None = None
 
     @property
     def key(self) -> StatusKey:
@@ -450,6 +461,7 @@ HistoryKind = Literal[
     "undo",
     "redo",
     "choose",
+    "kick",
     "write_note",
     "rewrite_note",
     "look",

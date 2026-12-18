@@ -922,7 +922,7 @@ def test_a_status_update_at_an_earlier_revision_says_what_it_said_then_with_no_a
     assert asked["revision"] == {"number": 2, "label": "r2 of 3", "is_latest": False, "previous_number": 1}
     assert asked["volatile"] == {
         "age": "3d", "wait_note": "", "freshness": "posted 3 days ago", "freshness_tone": "idle",
-        "choice_outcome_label": "", "entry_age_by_id": {}, "mark_label_by_id": {},
+        "choice_outcome_label": "", "kick_outcome_label": "", "entry_age_by_id": {}, "mark_label_by_id": {},
     }
     assert (asked["flag"], asked["tone"]) == (None, "")
     assert (asked["mute_groups"], asked["can_put_away"], asked["editable_note"]) == ([], False, None)
@@ -1803,6 +1803,59 @@ def test_choosing_delivers_the_line_to_the_pane_and_the_paper_says_what_was_chos
     assert outcome_label(fx) == 'You chose "Merge now" \u00b7 delivered 0s ago'
     fx.clock.now += 12
     assert outcome_label(fx) == 'You chose "Merge now" \u00b7 delivered 12s ago'
+
+
+KICK_LINE = (
+    "[desk] Peter kicked your status update fix-auth: he thinks it may be out of date. "
+    "Check how things are now, do what you can do without him, and post the status update again as it is now."
+)
+
+
+def kick_of(fx: Fixture) -> tuple[bool, str, str]:
+    """Whether the status update can be kicked, what went wrong with the last kick, and when it was."""
+    paper = fx.papers()[STATUS_PAPER_ID]
+    return paper["kick"]["can_kick"], paper["kick"]["problem"], paper["volatile"]["kick_outcome_label"]
+
+
+def test_a_kick_is_typed_into_the_agents_pane_once_for_each_revision(fx: Fixture) -> None:
+    fx.put(doc(), **FROM_PANE)  # any status update can be kicked: it needn't offer choices
+    assert kick_of(fx) == (True, "", "")
+
+    reply = fx.client.post("/api/papers/kick", json={"paper_id": STATUS_PAPER_ID})
+
+    assert reply.status_code == 200
+    assert reply.json() == fx.client.get("/api/desk").json()
+    assert fx.delivery.asked == [(PANE_ID, KICK_LINE)]
+    assert fx.delivery.agent_session_ids == [SESSION_ID]
+    assert kick_of(fx) == (False, "", "Kicked 0s ago")
+    # Kicking again changes nothing, and isn't an error.
+    assert fx.client.post("/api/papers/kick", json={"paper_id": STATUS_PAPER_ID}).status_code == 200
+    assert len(fx.delivery.asked) == 1
+    # The agent posts again, which can be kicked again.
+    fx.put(doc(body="# Tests pass\n"), **FROM_PANE)
+    assert kick_of(fx) == (True, "", "")
+    assert fx.client.get("/api/history").text.count("Kicked the agent of") == 1
+
+
+def test_a_kick_that_is_not_delivered_says_why_and_can_be_tried_again(fx: Fixture) -> None:
+    fx.put(doc(), **FROM_PANE)
+    fx.delivery.outcome = AgentNotWaiting("working")
+    fx.client.post("/api/papers/kick", json={"paper_id": STATUS_PAPER_ID})
+    assert kick_of(fx) == (True, "Not delivered: able-crane is busy. Try again when it's waiting.", "Tried to kick 0s ago")
+    fx.delivery.outcome = Delivered()
+    fx.client.post("/api/papers/kick", json={"paper_id": STATUS_PAPER_ID})
+    assert kick_of(fx) == (False, "", "Kicked 0s ago")
+    assert len(fx.delivery.asked) == 2
+
+
+def test_a_status_update_posted_outside_a_pane_cannot_be_kicked_and_other_papers_have_no_kick(fx: Fixture) -> None:
+    fx.put(doc())
+    kick = fx.papers()[STATUS_PAPER_ID]["kick"]
+    assert (kick["can_kick"], kick["tooltip"]) == (False, "able-crane posted this outside herdr, so there's no pane to kick it in.")
+    assert fx.client.post("/api/papers/kick", json={"paper_id": STATUS_PAPER_ID}).status_code == 409
+    assert fx.delivery.asked == []
+    note = fx.client.post("/api/notes", json={"text": "# Buy milk"})
+    assert [paper["kick"] for paper in fx.papers().values() if paper["kind"] == "note"] == [None], note.text
 
 
 def test_the_text_to_send_follows_the_choice_in_the_line(fx: Fixture) -> None:

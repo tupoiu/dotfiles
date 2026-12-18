@@ -28,6 +28,7 @@ _KIND_LABELS: dict[HistoryKind, str] = {
     "mute": "Muted a paper",
     "unmute": "Unmuted a paper",
     "choose": "Pressed a desk choice",
+    "kick": "Kicked an agent",
     "explain": "Asked an agent to explain",
     "pay_grade": "Marked text below my pay grade",
     "write_note": "Wrote a note",
@@ -182,6 +183,9 @@ def _sentence(event: HistoryEvent) -> str:
         case "choose":
             outcome = "" if detail.get("delivered") else " (not delivered)"
             return f'Chose "{detail["label"]}" on {paper}{outcome}'
+        case "kick":
+            outcome = "" if detail.get("delivered") else " (not delivered)"
+            return f"Kicked the agent of {paper}{outcome}"
         case "write_note":
             return f"Wrote the note {paper}"
         case "rewrite_note":
